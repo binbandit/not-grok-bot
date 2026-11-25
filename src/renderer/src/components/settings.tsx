@@ -366,10 +366,7 @@ function Connectors() {
     );
   }
   return (
-    <Group
-      caption="Connectors are MCP servers. Turn them on per bot in the bot's details."
-      title="Connectors"
-    >
+    <Group caption="Connectors are MCP servers. Turn them on per bot in the bot's details.">
       {connectors.map((connector) => (
         <Row key={connector.id} onClick={() => setEditing(connector)}>
           <Cable className="text-fg-2" size={16} />
@@ -394,10 +391,7 @@ function Connectors() {
 function Skills() {
   const skills = useStore((state) => state.skills);
   return (
-    <Group
-      caption="Cite a skill with / in any chat. Bots load them with read_skill. Teach one by recording a task in a bot's computer view."
-      title="Skills"
-    >
+    <Group caption="Cite a skill with / in any chat. Bots load them with read_skill. Teach one by recording a task in a bot's computer view.">
       {skills.map((skill) => (
         <Row
           key={skill.id}

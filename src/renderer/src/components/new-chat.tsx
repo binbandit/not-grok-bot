@@ -93,10 +93,11 @@ function GroupPicker() {
   );
 }
 
-async function addProject() {
+/** Picks a repo folder and opens its chief. Returns whether a project was opened. */
+export async function addProject() {
   const result = await api.addProject();
   if (!result) {
-    return;
+    return false;
   }
   if ("error" in result) {
     await confirmDialog({
@@ -104,10 +105,11 @@ async function addProject() {
       message: result.error,
       cancellable: false,
     });
-    return;
+    return false;
   }
   actions.openModal(null);
   await actions.select(result.conversationId);
+  return true;
 }
 
 export function NewChatModal() {

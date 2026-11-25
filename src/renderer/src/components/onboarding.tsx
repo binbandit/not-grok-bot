@@ -1,8 +1,8 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, FolderGit2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { GatewayForm } from "@/components/gateway-form";
 import { MarkGlyph } from "@/components/mark";
-import { hireTemplate } from "@/components/new-chat";
+import { addProject, hireTemplate } from "@/components/new-chat";
 import { Button, cx, Field, IconButton, inputClass } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { actions, useStore } from "@/lib/store";
@@ -289,6 +289,17 @@ function MeetFirstBot() {
           type="button"
         >
           Create My Own
+        </button>
+        <button
+          className="text-fg-3 hover:text-fg-2 mx-auto mt-1.5 flex items-center gap-1.5 text-[12.5px]"
+          onClick={async () => {
+            if (await addProject()) {
+              await api.saveSettings({ onboarded: true });
+            }
+          }}
+          type="button"
+        >
+          <FolderGit2 size={13} /> Or start with a git repo
         </button>
       </div>
     </div>
