@@ -156,7 +156,8 @@ function ConversationRow({
         <span className="flex items-center gap-1.5">
           <span
             className={cx(
-              "max-w-[70%] shrink-0 truncate text-[14px]",
+              "truncate text-[14px]",
+              nested ? "min-w-0" : "max-w-[70%] shrink-0",
               conversation.unread ? "font-semibold" : "font-medium"
             )}
           >
@@ -304,6 +305,19 @@ function ProjectSection({
         .map((bot) => bot.id)
     )
   );
+  // "2 working · 1 ready": where the project's task bots stand.
+  const ready = useStore(
+    (state) =>
+      state.bots.filter(
+        (bot) => bot.projectId === project.id && bot.task?.status === "review"
+      ).length
+  );
+  const taskSummary = [
+    taskBotIds.length - ready > 0 ? `${taskBotIds.length - ready} working` : "",
+    ready > 0 ? `${ready} ready` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const chief = conversations.find(
     (conversation) => conversation.id === `dm:${project.chiefBotId}`
   );
@@ -354,8 +368,8 @@ function ProjectSection({
         />
         <FolderGit2 size={14} />
         <span className="truncate">{project.name}</span>
-        {tasks.length > 0 ? (
-          <span className="text-fg-3 ml-auto">{tasks.length} working</span>
+        {taskSummary ? (
+          <span className="text-fg-3 ml-auto">{taskSummary}</span>
         ) : null}
       </button>
       {open ? (
@@ -434,7 +448,7 @@ export function Sidebar() {
       {searching ? (
         <SearchPanel />
       ) : (
-        <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <nav className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3">
           {ordered.length === 0 && projects.length === 0 ? (
             <div className="text-fg-3 px-6 py-16 text-center text-[13px]">
               No conversations yet.
