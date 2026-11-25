@@ -1,0 +1,182 @@
+import type { ModelMessage } from "ai";
+import type { Bot, Item } from "@/shared/types";
+
+// Bots see a conversation as a transcript built from the chat items, not as raw
+// tool-call logs. That keeps history compact, works with any provider, and lets
+// every bot in a group read the same conversation from its own point of view.
+
+const LETTERS = "ABCDEFGHIJ";
+const KEEP_PAGE_RESULTS = 2;
+
+type Line = { role: "user" | "assistant"; text: string };
+
+function describe(
+  item: Item,
+  self: Bot,
+  bots: ReadonlyMap<string, Bot>,
+  userName: string,
+  group: boolean
+): Line | null {
+  const nameOf = (botId: string | null) =>
+    (botId && bots.get(botId)?.name) || "A teammate";
+  const mine = "botId" in item && item.botId === self.id;
+  switch (item.kind) {
+    case "user": {
+      const reply = item.replyTo ? "(replying to an earlier message) " : "";
+      const files =
+        item.attachments.length > 0
+          ? `\n(Attached: ${item.attachments.map((file) => file.path).join(", ")})`
+          : "";
+      return {
+        role: "user",
+        text: `${group ? `${userName}: ` : ""}${reply}${item.text}${files}`,
+      };
+    }
+    case "bot":
+      return mine
+        ? { role: "assistant", text: item.text }
+        : { role: "user", text: `${nameOf(item.botId)}: ${item.text}` };
+    case "event": {
+      const text = item.detail ? `${item.text}: ${item.detail}` : item.text;
+      return mine
+        ? { role: "assistant", text: `[${text}]` }
+        : {
+            role: "user",
+            text: `[${item.botId ? `${nameOf(item.botId)}: ` : ""}${text}]`,
+          };
+    }
+    case "file":
+      return mine
+        ? { role: "assistant", text: `[Sent file ${item.file.path}]` }
+        : {
+            role: "user",
+            text: `[${nameOf(item.botId)} sent file ${item.file.path}]`,
+          };
+    case "choice": {
+      if (!mine) {
+        return null;
+      }
+      const options = item.options
+        .map((option, i) => `${LETTERS[i]}) ${option}`)
+        .join(" ");
+      return {
+        role: "assistant",
+        text: `[Asked: ${item.question} (options: ${options})]`,
+      };
+    }
+    case "approval":
+      return mine
+        ? {
+            role: "assistant",
+            text: `[Asked for approval to ${item.title}: ${item.detail} → ${item.status}]`,
+          }
+        : null;
+    case "takeover":
+      return mine
+        ? {
+            role: "assistant",
+            text: `[Asked the human to take over the computer: ${item.reason} → ${item.status}]`,
+          }
+        : null;
+    case "error":
+      return null;
+  }
+}
+
+export function buildHistory(
+  items: readonly Item[],
+  self: Bot,
+  bots: ReadonlyMap<string, Bot>,
+  options: { userName: string; group: boolean }
+): ModelMessage[] {
+  const userName = options.userName || "The human";
+  const lines = items
+    .filter((item) => !(item.kind === "bot" && item.streaming))
+    .map((item) => describe(item, self, bots, userName, options.group))
+    .filter((line): line is Line => line !== null && line.text.trim() !== "");
+
+  // Providers want alternating turns, so consecutive lines from one side merge.
+  const messages: ModelMessage[] = [];
+  for (const line of lines) {
+    const previous = messages.at(-1);
+    if (
+      previous &&
+      previous.role === line.role &&
+      typeof previous.content === "string"
+    ) {
+      previous.content += `\n\n${line.text}`;
+    } else {
+      messages.push({ role: line.role, content: line.text });
+    }
+  }
+  if (messages[0]?.role === "assistant") {
+    messages.unshift({
+      role: "user",
+      content: "(Earlier in this conversation)",
+    });
+  }
+  return messages;
+}
+
+/** Appends the reason this run started as the last user turn. */
+export function withTrigger(
+  messages: ModelMessage[],
+  trigger: string | null
+): ModelMessage[] {
+  if (!trigger) {
+    return messages;
+  }
+  const last = messages.at(-1);
+  if (last?.role === "user" && typeof last.content === "string") {
+    return [
+      ...messages.slice(0, -1),
+      { role: "user", content: `${last.content}\n\n${trigger}` },
+    ];
+  }
+  return [...messages, { role: "user", content: trigger }];
+}
+
+/**
+ * Browser tools return whole page snapshots. Only the latest couple matter, so
+ * older ones are swapped for a stub before each step to keep long runs affordable.
+ */
+export function compactOldPages(
+  messages: ModelMessage[]
+): ModelMessage[] | undefined {
+  const pages: string[] = [];
+  messages.forEach((message, i) => {
+    if (message.role === "tool") {
+      message.content.forEach((part, j) => {
+        if (
+          part.type === "tool-result" &&
+          part.toolName.startsWith("browser_")
+        ) {
+          pages.push(`${i}:${j}`);
+        }
+      });
+    }
+  });
+  if (pages.length <= KEEP_PAGE_RESULTS) {
+    return;
+  }
+  const stale = new Set(pages.slice(0, -KEEP_PAGE_RESULTS));
+  return messages.map((message, i) =>
+    message.role === "tool"
+      ? {
+          ...message,
+          content: message.content.map((part, j) =>
+            part.type === "tool-result" && stale.has(`${i}:${j}`)
+              ? {
+                  ...part,
+                  output: {
+                    type: "text" as const,
+                    value:
+                      "[Older page snapshot removed. Take a new snapshot if you need it.]",
+                  },
+                }
+              : part
+          ),
+        }
+      : message
+  );
+}

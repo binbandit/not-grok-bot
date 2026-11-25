@@ -1,0 +1,497 @@
+import { randomUUID } from "node:crypto";
+import { isAbsolute, relative } from "node:path";
+import type { ToolSet } from "ai";
+import { tool } from "ai";
+import { Cron } from "croner";
+import { z } from "zod";
+import { waitFor } from "@/agent/waiters";
+import { formatSnapshot } from "@/computer/page-script";
+import type { Services } from "@/services";
+import { commandRuleFor } from "@/shared/approval-rules";
+import type { Bot, EventIcon } from "@/shared/types";
+
+export type Run = {
+  bot: Bot;
+  conversationId: string;
+  signal: AbortSignal;
+  vision: boolean;
+  /** Bots waiting on this one's reply (they asked it for something). */
+  waitingOnMe: string[];
+  /** Hands a message to a teammate and resolves with their reply. */
+  delegate: (to: Bot, message: string) => Promise<string>;
+  /** Starts another bot's turn in its own chat without waiting for it. */
+  wake: (botId: string, trigger: string) => void;
+};
+
+const COMMAND_TIMEOUT_MS = 120_000;
+const TAKEOVER_TTL_MS = 15 * 60_000;
+const FILE_READ_LIMIT = 30_000;
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+};
+
+const OPTION_LETTER = /^\s*\(?[A-Ja-j1-9]\s*[).:\]-]\s+/u;
+const LEADING_AT = /^@/u;
+
+/** Models sometimes letter their own options ("A) Vegetarian"); the card already does. */
+export const stripOptionLetter = (option: string) =>
+  option.replace(OPTION_LETTER, "").trim() || option;
+
+const clip = (text: string, limit: number) =>
+  text.length > limit
+    ? `${text.slice(0, limit)}\n…(${text.length - limit} more characters)`
+    : text;
+
+export function createTools(services: Services, run: Run): ToolSet {
+  const { store, chat, screens } = services;
+  const { bot, conversationId, signal } = run;
+  const workspace = services.workspaceFor(bot);
+
+  const event = (
+    icon: EventIcon,
+    text: string,
+    extra: { detail?: string; targetBotId?: string } = {}
+  ) =>
+    chat.post({
+      kind: "event",
+      conversationId,
+      botId: bot.id,
+      icon,
+      text,
+      ...extra,
+    });
+  const page = async () => formatSnapshot(await screens.snapshot(bot.id));
+  const teammates = () =>
+    store.bots.all().filter((other) => other.id !== bot.id);
+
+  const browser: ToolSet = {
+    browser_open: tool({
+      description:
+        "Open a URL on your browser screen and return a snapshot of the page.",
+      inputSchema: z.object({
+        url: z.string().describe("A full URL, or words to search the web for"),
+      }),
+      execute: async ({ url }) => {
+        await screens.navigate(bot.id, url);
+        event("browser", `Opened ${hostOf(screens.info(bot.id).url || url)}`);
+        return page();
+      },
+    }),
+    browser_snapshot: tool({
+      description:
+        "Read the current page: its text and the interactive elements with their refs.",
+      inputSchema: z.object({}),
+      execute: () => page(),
+    }),
+    browser_click: tool({
+      description:
+        "Click an element by its ref from the latest snapshot. Returns the updated page.",
+      inputSchema: z.object({
+        ref: z.string().describe("Element ref, e.g. e12"),
+      }),
+      execute: async ({ ref }) => {
+        await screens.click(bot.id, ref);
+        return page();
+      },
+    }),
+    browser_type: tool({
+      description:
+        "Replace the contents of a text field with text. Set submit to press Enter afterwards.",
+      inputSchema: z.object({
+        ref: z.string(),
+        text: z.string(),
+        submit: z.boolean().default(false),
+      }),
+      execute: async ({ ref, text, submit }) => {
+        await screens.type(bot.id, ref, text, submit);
+        return page();
+      },
+    }),
+    browser_press: tool({
+      description:
+        "Press a key on the page, e.g. Enter, Tab, Escape, ArrowDown.",
+      inputSchema: z.object({ key: z.string() }),
+      execute: async ({ key }) => {
+        await screens.press(bot.id, key);
+        return page();
+      },
+    }),
+    browser_scroll: tool({
+      description: "Scroll the page up or down by most of a screen.",
+      inputSchema: z.object({ direction: z.enum(["up", "down"]) }),
+      execute: async ({ direction }) => {
+        await screens.scroll(bot.id, direction);
+        return page();
+      },
+    }),
+    browser_back: tool({
+      description: "Go back to the previous page.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        await screens.back(bot.id);
+        return page();
+      },
+    }),
+  };
+
+  if (run.vision) {
+    browser.browser_screenshot = tool({
+      description: "Look at your browser screen as an image.",
+      inputSchema: z.object({}),
+      // Base64 JPEG, or "" when the screen hasn't painted yet.
+      execute: async () =>
+        (await screens.screenshot(bot.id))?.toString("base64") ?? "",
+      toModelOutput: ({ output }) =>
+        output
+          ? {
+              type: "content",
+              value: [
+                {
+                  type: "file",
+                  mediaType: "image/jpeg",
+                  data: { type: "data", data: output },
+                },
+              ],
+            }
+          : {
+              type: "error-text",
+              value: "The screen has nothing to show yet.",
+            },
+    });
+  }
+
+  // Bots write only in their own folder; they can also read the shared computer (uploads, downloads).
+  const readable = (path: string) =>
+    isAbsolute(path) && services.workspace.contains(path)
+      ? services.workspace
+      : workspace;
+  const shown = (absolute: string) => relative(workspace.root, absolute) || ".";
+
+  const files: ToolSet = {
+    list_files: tool({
+      description:
+        "List files in a folder of your workspace (default: its root).",
+      inputSchema: z.object({ dir: z.string().default("") }),
+      execute: async ({ dir }) => {
+        const entries = await readable(dir).list(dir);
+        return entries.length === 0
+          ? "(empty)"
+          : entries
+              .map(
+                (entry) =>
+                  `${entry.dir ? "📁" : "📄"} ${shown(entry.path)}${entry.dir ? "/" : ` (${entry.size} bytes)`}`
+              )
+              .join("\n");
+      },
+    }),
+    read_file: tool({
+      description:
+        "Read a text file from your workspace (or an absolute path the human attached).",
+      inputSchema: z.object({ path: z.string() }),
+      execute: async ({ path }) => {
+        const file = await readable(path).read(path);
+        if (file.kind === "text") {
+          return clip(file.text, FILE_READ_LIMIT);
+        }
+        return file.kind === "image"
+          ? `${path} is an image (${file.mediaType}).`
+          : `${path} is a binary file.`;
+      },
+    }),
+    write_file: tool({
+      description:
+        "Create or overwrite a text file in your workspace. Folders are created as needed.",
+      inputSchema: z.object({ path: z.string(), content: z.string() }),
+      execute: async ({ path, content }) => {
+        const file = await workspace.write(path, content);
+        event("file", `Saved ${shown(file.path)}`);
+        return `Saved ${shown(file.path)} (${file.size} bytes).`;
+      },
+    }),
+    edit_file: tool({
+      description:
+        "Replace one exact snippet in a text file. old_text must appear exactly once; include enough surrounding lines to make it unique.",
+      inputSchema: z.object({
+        path: z.string(),
+        old_text: z.string(),
+        new_text: z.string(),
+      }),
+      execute: async ({ path, old_text, new_text }) => {
+        const file = await workspace.read(path);
+        if (file.kind !== "text") {
+          return `${path} isn't a text file.`;
+        }
+        const count = file.text.split(old_text).length - 1;
+        if (count !== 1) {
+          return count === 0
+            ? "old_text wasn't found. Read the file again and copy the snippet exactly."
+            : `old_text appears ${count} times. Include more surrounding lines so it's unique.`;
+        }
+        const saved = await workspace.write(
+          path,
+          file.text.replace(old_text, () => new_text)
+        );
+        event("file", `Edited ${shown(saved.path)}`);
+        return `Edited ${shown(saved.path)}.`;
+      },
+    }),
+    send_file: tool({
+      description: "Share a file in the chat so the human can open it.",
+      inputSchema: z.object({ path: z.string() }),
+      execute: async ({ path }) => {
+        const file = await readable(path).ref(path);
+        chat.post({ kind: "file", conversationId, botId: bot.id, file });
+        return `Shared ${file.name}.`;
+      },
+    }),
+  };
+
+  const human: ToolSet = {
+    run_command: tool({
+      description:
+        "Run one shell command (zsh) on the human's Mac, starting in your workspace folder. Returns combined output and the exit code. Run commands one at a time rather than chaining them with && or ;, so the human's \"Always allow\" choices apply.",
+      inputSchema: z.object({
+        command: z.string(),
+        timeout_seconds: z.number().int().min(1).max(600).optional(),
+      }),
+      execute: async ({ command, timeout_seconds }) => {
+        const allowed = await services.approvals.request({
+          botId: bot.id,
+          conversationId,
+          signal,
+          tool: "run_command",
+          title: "run a command",
+          detail: command,
+          rule: commandRuleFor(command),
+        });
+        if (!allowed) {
+          return "The human did not approve this command. Don't retry it; find another way or ask them.";
+        }
+        event(
+          "terminal",
+          `Ran ${command.length > 60 ? `${command.slice(0, 57)}…` : command}`
+        );
+        const result = await services.terminal.run(bot.id, command, {
+          cwd: workspace.root,
+          timeoutMs: (timeout_seconds ?? 0) * 1000 || COMMAND_TIMEOUT_MS,
+          signal,
+        });
+        const status = result.timedOut
+          ? "timed out"
+          : `exit code ${result.exitCode}`;
+        return `${clip(result.output.trim() || "(no output)", 12_000)}\n[${status}]`;
+      },
+    }),
+    ask_user: tool({
+      description:
+        "Ask the human to pick between 2-5 short options. Shows lettered choices in the chat. After calling this, stop and wait for their answer.",
+      inputSchema: z.object({
+        question: z.string(),
+        options: z
+          .array(z.string())
+          .min(2)
+          .max(5)
+          .describe("Short labels only; the app adds the letters"),
+      }),
+      execute: ({ question, options }) => {
+        chat.post({
+          kind: "choice",
+          conversationId,
+          botId: bot.id,
+          question,
+          options: options.map(stripOptionLetter),
+          answer: null,
+        });
+        return "Question posted. End your turn now; their answer will arrive as a new message.";
+      },
+    }),
+    request_takeover: tool({
+      description:
+        "Ask the human to take over your browser screen for a step only they should do: signing in, 2FA, CAPTCHAs, payments. Waits until they hand control back.",
+      inputSchema: z.object({
+        reason: z
+          .string()
+          .describe('What they need to do, e.g. "Sign in to Zendesk"'),
+      }),
+      execute: async ({ reason }) => {
+        const item = chat.post({
+          kind: "takeover",
+          conversationId,
+          botId: bot.id,
+          reason,
+          status: "pending",
+        });
+        services.emit("openComputer", { botId: bot.id });
+        const outcome = await waitFor<true>(item.id, {
+          timeoutMs: TAKEOVER_TTL_MS,
+          signal,
+        });
+        if (outcome.status === "aborted") {
+          return "Stopped.";
+        }
+        const done = outcome.status === "resolved";
+        chat.update({ ...item, status: done ? "done" : "expired" });
+        screens.setControl(bot.id, "bot");
+        return done
+          ? `The human finished: ${reason}. The screen is yours again.`
+          : "The human didn't take over in time.";
+      },
+    }),
+  };
+
+  const memory: ToolSet = {
+    remember: tool({
+      description:
+        "Save a durable fact or preference to your memory. Keep it to one short sentence.",
+      inputSchema: z.object({ fact: z.string() }),
+      execute: ({ fact }) => {
+        store.memories.put({
+          id: randomUUID(),
+          botId: bot.id,
+          text: fact,
+          createdAt: Date.now(),
+        });
+        event("memory", "Saved to memory", { detail: fact });
+        return "Saved.";
+      },
+    }),
+    create_routine: tool({
+      description:
+        "Schedule work you will do on your own. The cron expression has 5 fields (minute hour day month weekday) in local time, e.g. '41 8 * * 0' for Sundays at 8:41.",
+      inputSchema: z.object({
+        name: z.string().describe('Short name, e.g. "Weekly meal prep"'),
+        cron: z.string(),
+        instructions: z
+          .string()
+          .describe("What to do on each run, written to your future self"),
+      }),
+      execute: ({ name, cron, instructions }) => {
+        new Cron(cron, { paused: true }).stop();
+        // Asking twice for the same routine updates it rather than doubling it.
+        const existing = store.routines
+          .all()
+          .find(
+            (routine) =>
+              routine.botId === bot.id &&
+              routine.name.toLowerCase() === name.toLowerCase()
+          );
+        store.routines.put({
+          id: existing?.id ?? randomUUID(),
+          botId: bot.id,
+          name,
+          cron,
+          instructions,
+          enabled: true,
+          lastRunAt: existing?.lastRunAt ?? null,
+          createdAt: existing?.createdAt ?? Date.now(),
+        });
+        services.syncRoutines();
+        event("routine", `${existing ? "Updated" : "New"} routine "${name}"`);
+        return `Routine "${name}" ${existing ? "updated" : "scheduled"} (${cron}).`;
+      },
+    }),
+    delete_routine: tool({
+      description: "Delete one of your routines by name.",
+      inputSchema: z.object({ name: z.string() }),
+      execute: ({ name }) => {
+        const routine = store.routines
+          .all()
+          .find(
+            (candidate) =>
+              candidate.botId === bot.id &&
+              candidate.name.toLowerCase() === name.toLowerCase()
+          );
+        if (!routine) {
+          return `You have no routine named "${name}".`;
+        }
+        store.routines.delete(routine.id);
+        services.syncRoutines();
+        event("routine", `Deleted routine "${routine.name}"`);
+        return "Deleted.";
+      },
+    }),
+    read_skill: tool({
+      description: "Load a saved skill's step-by-step instructions.",
+      inputSchema: z.object({ name: z.string() }),
+      execute: ({ name }) => {
+        const skill = store.skills
+          .all()
+          .find(
+            (candidate) => candidate.name.toLowerCase() === name.toLowerCase()
+          );
+        return skill ? skill.body : `No skill named "${name}".`;
+      },
+    }),
+    save_skill: tool({
+      description:
+        "Save a reusable how-to (a skill) that any teammate can load later.",
+      inputSchema: z.object({
+        name: z.string(),
+        description: z.string(),
+        body: z.string(),
+      }),
+      execute: ({ name, description, body }) => {
+        const existing = store.skills
+          .all()
+          .find((skill) => skill.name.toLowerCase() === name.toLowerCase());
+        store.skills.put({
+          id: existing?.id ?? randomUUID(),
+          name,
+          description,
+          body,
+          createdAt: existing?.createdAt ?? Date.now(),
+        });
+        event("skill", `Saved skill "${name}"`);
+        return "Saved.";
+      },
+    }),
+  };
+
+  const team: ToolSet = {
+    message_bot: tool({
+      description:
+        "Send a teammate a message and wait for their reply. Hand over only the part that is theirs; keep doing your own part.",
+      inputSchema: z.object({
+        to: z.string().describe("The teammate's name"),
+        message: z.string(),
+      }),
+      execute: async ({ to, message }) => {
+        const name = to.replace(LEADING_AT, "").trim().toLowerCase();
+        const target = teammates().find(
+          (other) => other.name.toLowerCase() === name
+        );
+        if (!target) {
+          return `There is no teammate named "${to}". Teammates: ${
+            teammates()
+              .map((other) => other.name)
+              .join(", ") || "none"
+          }.`;
+        }
+        const here = store.conversations.get(conversationId);
+        if (here?.kind === "group" && here.botIds.includes(target.id)) {
+          return `${target.name} is in this group chat. @mention them in your reply instead of messaging them privately.`;
+        }
+        if (run.waitingOnMe.includes(target.id)) {
+          return `${target.name} is waiting on your reply. Do the work yourself and answer them in your reply instead of messaging them.`;
+        }
+        event("message-out", `Messaged ${target.name}`, {
+          detail: message,
+          targetBotId: target.id,
+        });
+        const reply = await run.delegate(target, message);
+        event("message-in", `Message from ${target.name}`, {
+          detail: reply,
+          targetBotId: target.id,
+        });
+        return reply || `${target.name} didn't reply.`;
+      },
+    }),
+  };
+
+  return { ...browser, ...files, ...human, ...memory, ...team };
+}

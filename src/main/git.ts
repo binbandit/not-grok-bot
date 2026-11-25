@@ -1,0 +1,174 @@
+import { execFile } from "node:child_process";
+import { basename } from "node:path";
+import { promisify } from "node:util";
+
+// Thin wrappers over git and the GitHub CLI for repos and task worktrees.
+
+const run = promisify(execFile);
+const ORIGIN_PREFIX = /^origin\//u;
+
+async function git(cwd: string, args: string[], timeout = 60_000) {
+  const { stdout } = await run("git", args, {
+    cwd,
+    timeout,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  return stdout.trim();
+}
+
+const succeeds = (promise: Promise<unknown>) =>
+  promise.then(
+    () => true,
+    () => false
+  );
+
+/** Reads a folder as a repo: its top level, a display name, and the branch work should branch from. */
+export async function inspectRepo(path: string) {
+  const root = await git(path, ["rev-parse", "--show-toplevel"]).catch(() => {
+    throw new Error("That folder isn't a git repository.");
+  });
+  const remoteHead = await git(root, [
+    "symbolic-ref",
+    "--short",
+    "refs/remotes/origin/HEAD",
+  ]).catch(() => "");
+  const current = await git(root, ["branch", "--show-current"]).catch(() => "");
+  const baseBranch = remoteHead.replace(ORIGIN_PREFIX, "") || current || "main";
+  return { root, name: basename(root), baseBranch };
+}
+
+/**
+ * Starts a branch from the freshest base available, checked out in its own
+ * worktree. Returns the commit it started from.
+ */
+export async function createWorktree(
+  repo: string,
+  branch: string,
+  base: string,
+  path: string
+) {
+  // Best effort: an offline or remote-less repo still works from the local base.
+  await git(repo, ["fetch", "origin", base], 20_000).catch(() => undefined);
+  const from = (await succeeds(
+    git(repo, ["rev-parse", "--verify", "--quiet", `origin/${base}`])
+  ))
+    ? `origin/${base}`
+    : base;
+  await git(repo, ["worktree", "add", "-b", branch, path, from]);
+  return git(path, ["rev-parse", "HEAD"]);
+}
+
+export async function removeWorktree(
+  repo: string,
+  path: string,
+  branch: string
+) {
+  await git(repo, ["worktree", "remove", "--force", path]).catch(
+    () => undefined
+  );
+  await git(repo, ["worktree", "prune"]).catch(() => undefined);
+  await git(repo, ["branch", "-D", branch]).catch(() => undefined);
+}
+
+/**
+ * True once the branch has work of its own and that work is on the base
+ * branch (merged locally, or pulled after a merge commit).
+ */
+export async function isMergedLocally(
+  repo: string,
+  branch: string,
+  base: string,
+  startCommit: string
+) {
+  const tip = await git(repo, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    branch,
+  ]).catch(() => "");
+  if (!tip || tip === startCommit) {
+    return false;
+  }
+  return succeeds(git(repo, ["merge-base", "--is-ancestor", tip, base]));
+}
+
+/** True when the worktree's branch has moved past where it started. */
+export async function hasNewCommits(worktree: string, startCommit: string) {
+  const count = await git(worktree, [
+    "rev-list",
+    "--count",
+    `${startCommit}..HEAD`,
+  ]).catch(() => "0");
+  return count !== "0";
+}
+
+/** "OPEN", "MERGED" or "CLOSED", or null when gh can't tell. */
+export async function pullRequestState(cwd: string, url: string) {
+  try {
+    const { stdout } = await run(
+      "gh",
+      ["pr", "view", url, "--json", "state", "--jq", ".state"],
+      { cwd, timeout: 30_000 }
+    );
+    return stdout.trim() as "OPEN" | "MERGED" | "CLOSED";
+  } catch {
+    return null;
+  }
+}
+
+/** Pushes the task branch and opens a pull request into the base branch. Returns its URL. */
+export async function openPullRequest(
+  worktree: string,
+  branch: string,
+  base: string,
+  title: string,
+  body: string
+) {
+  const dirty = await git(worktree, ["status", "--porcelain"]);
+  if (dirty) {
+    throw new Error("There are uncommitted changes. Commit them first.");
+  }
+  const ahead = await git(worktree, [
+    "rev-list",
+    "--count",
+    `${base}..HEAD`,
+  ]).catch(() => "0");
+  if (ahead === "0") {
+    throw new Error(`The branch has no commits ahead of ${base} yet.`);
+  }
+  await git(worktree, ["push", "-u", "origin", branch], 120_000).catch(
+    (error: Error) => {
+      throw new Error(
+        `Couldn't push the branch: ${error.message.split("\n").slice(-3).join(" ")}`
+      );
+    }
+  );
+  try {
+    const { stdout } = await run(
+      "gh",
+      [
+        "pr",
+        "create",
+        "--base",
+        base,
+        "--head",
+        branch,
+        "--title",
+        title,
+        "--body",
+        body,
+      ],
+      {
+        cwd: worktree,
+        timeout: 60_000,
+      }
+    );
+    return stdout.trim().split("\n").pop() ?? "";
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `gh couldn't open the pull request: ${detail.split("\n").slice(-3).join(" ")}`,
+      { cause: error }
+    );
+  }
+}

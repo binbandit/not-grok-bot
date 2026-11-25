@@ -1,0 +1,534 @@
+import { hasToolCall, isStepCount, streamText } from "ai";
+import { buildHistory, compactOldPages, withTrigger } from "@/agent/history";
+import type { ProjectRole } from "@/agent/instructions";
+import { buildInstructions } from "@/agent/instructions";
+import { createProjectTools } from "@/agent/project-tools";
+import type { Run } from "@/agent/tools";
+import { createTools } from "@/agent/tools";
+import type { Chat } from "@/chat";
+import { describeError } from "@/errors";
+import { configuredModel } from "@/gateway";
+import { hasNewCommits } from "@/git";
+import { isTaskBot } from "@/projects";
+import type { Services } from "@/services";
+import { findMentions } from "@/shared/mentions";
+import type { Bot, BotItem, Routine } from "@/shared/types";
+import { directConversationId } from "@/store";
+
+const HISTORY_ITEMS = 80;
+const MAX_STEPS = 40;
+/** How many bots may be waiting on each other before the next one has to finish itself. */
+const MAX_DELEGATION_DEPTH = 3;
+/** How many times bots may pull each other into a group conversation per human message. */
+const MAX_GROUP_HOPS = 4;
+/** Streaming text reaches the window at most this often. */
+const STREAM_FLUSH_MS = 50;
+
+type Job = {
+  botId: string;
+  conversationId: string;
+  kind: "user" | "routine" | "mention" | "intro" | "wake";
+  /** Appended to the history as the latest user turn. */
+  trigger: string | null;
+  hops: number;
+};
+
+/** Each text segment of a run becomes its own chat bubble, streamed as it's written. */
+function createBubbles(chat: Chat, conversationId: string, botId: string) {
+  const texts: string[] = [];
+  let current: BotItem | null = null;
+  let flushedAt = 0;
+  return {
+    texts,
+    append(text: string) {
+      if (!current) {
+        if (!text.trim()) {
+          return;
+        }
+        current = chat.post({
+          kind: "bot",
+          conversationId,
+          botId,
+          text: "",
+          streaming: true,
+        });
+      }
+      current.text += text;
+      if (Date.now() - flushedAt > STREAM_FLUSH_MS) {
+        flushedAt = Date.now();
+        chat.update(current, { quiet: true });
+      }
+    },
+    finish() {
+      if (current) {
+        current.text = current.text.trim();
+        current.streaming = false;
+        chat.update(current);
+        texts.push(current.text);
+        current = null;
+      }
+    },
+  };
+}
+
+export function createRunner(services: Services) {
+  const { store, chat, emit } = services;
+  const queues = new Map<string, Job[]>();
+  const draining = new Set<string>();
+  const controllers = new Map<string, AbortController>();
+  const working = new Map<string, Map<string, number>>();
+
+  const keyOf = (botId: string, conversationId: string) =>
+    `${botId}|${conversationId}`;
+  const workingSnapshot = () =>
+    Object.fromEntries(
+      [...working]
+        .filter(([, bots]) => bots.size > 0)
+        .map(([id, bots]) => [id, [...bots.keys()]])
+    );
+
+  function setWorking(conversationId: string, botId: string, delta: 1 | -1) {
+    const counts = working.get(conversationId) ?? new Map<string, number>();
+    const next = (counts.get(botId) ?? 0) + delta;
+    if (next > 0) {
+      counts.set(botId, next);
+    } else {
+      counts.delete(botId);
+    }
+    working.set(conversationId, counts);
+    emit("snapshot", { working: workingSnapshot() });
+  }
+
+  /**
+   * Who a bot works with: a task bot sees its chief and fellow task bots; a chief
+   * sees its task bots plus the rest of the team; everyone else sees the team.
+   */
+  function teammatesOf(bot: Bot, bots: Bot[]) {
+    const others = bots.filter((other) => other.id !== bot.id);
+    if (bot.task) {
+      return others.filter((other) => other.projectId === bot.projectId);
+    }
+    return others.filter(
+      (other) => !other.task || other.task.chiefId === bot.id
+    );
+  }
+
+  function projectRole(bot: Bot): ProjectRole | null {
+    const project = bot.projectId
+      ? store.projects.get(bot.projectId)
+      : undefined;
+    if (!project) {
+      return null;
+    }
+    if (project.chiefBotId === bot.id) {
+      return {
+        kind: "chief",
+        project,
+        taskBots: services.projects.taskBotsOf(project.id),
+      };
+    }
+    return bot.task
+      ? {
+          kind: "task",
+          project,
+          task: bot.task,
+          chiefName: store.bots.get(bot.task.chiefId)?.name ?? "your chief",
+        }
+      : null;
+  }
+
+  /** Everything a run needs from the store, or why it can't start. */
+  async function prepare(
+    bot: Bot,
+    conversationId: string,
+    trigger: string | null,
+    signal: AbortSignal,
+    chain: string[]
+  ): Promise<Parameters<typeof streamText>[0] | { error: string }> {
+    const configured = configuredModel(store);
+    if ("error" in configured) {
+      return configured;
+    }
+    const settings = store.settings();
+    const bots = store.bots.all();
+    const byId = new Map(bots.map((other) => [other.id, other]));
+    const conversation = store.conversations.get(conversationId);
+    const groupWith =
+      conversation?.kind === "group"
+        ? conversation.botIds
+            .filter((id) => id !== bot.id)
+            .flatMap((id) => byId.get(id) ?? [])
+        : null;
+
+    const history = buildHistory(
+      store.items.recent(conversationId, HISTORY_ITEMS),
+      bot,
+      byId,
+      { userName: settings.userName, group: groupWith !== null }
+    );
+    const messages = withTrigger(history, trigger);
+    if (messages.at(-1)?.role !== "user") {
+      messages.push({ role: "user", content: "(It's your turn.)" });
+    }
+
+    const connected = await services.connectors.toolsFor(bot);
+    for (const failure of connected.failures) {
+      chat.post({
+        kind: "event",
+        conversationId,
+        botId: bot.id,
+        icon: "connector",
+        text: `Couldn't reach ${failure}`,
+      });
+    }
+    const run: Run = {
+      bot,
+      conversationId,
+      signal,
+      vision: settings.gateway.vision,
+      waitingOnMe: chain,
+      delegate: (to, message) =>
+        delegate(bot, to, message, signal, [...chain, bot.id]),
+      wake: (botId, wakeTrigger) =>
+        enqueue({
+          botId,
+          conversationId: directConversationId(botId),
+          kind: "wake",
+          trigger: wakeTrigger,
+          hops: 0,
+        }),
+    };
+
+    return {
+      model: configured.model,
+      instructions: buildInstructions({
+        bot,
+        teammates: teammatesOf(bot, bots),
+        groupWith,
+        memories: store.memories
+          .all()
+          .filter((memory) => memory.botId === bot.id),
+        routines: store.routines
+          .all()
+          .filter((routine) => routine.botId === bot.id),
+        skills: store.skills.all(),
+        userName: settings.userName,
+        workspaceDir: services.workspaceFor(bot).root,
+        sharedDir: services.workspace.root,
+        project: projectRole(bot),
+        connectorNames: connected.names,
+        vision: settings.gateway.vision,
+        now: new Date(),
+      }),
+      messages,
+      tools: {
+        ...createTools(services, run),
+        ...createProjectTools(services, run),
+        ...connected.tools,
+      },
+      stopWhen: [isStepCount(MAX_STEPS), hasToolCall("ask_user")],
+      abortSignal: signal,
+      prepareStep: ({ messages: stepMessages }) => {
+        const compacted = compactOldPages(stepMessages);
+        return compacted ? { messages: compacted } : undefined;
+      },
+    };
+  }
+
+  /** Runs one bot turn and returns everything it said. */
+  async function execute(
+    bot: Bot,
+    conversationId: string,
+    trigger: string | null,
+    signal: AbortSignal,
+    chain: string[]
+  ) {
+    const bubbles = createBubbles(chat, conversationId, bot.id);
+    setWorking(conversationId, bot.id, 1);
+    try {
+      const prepared = await prepare(
+        bot,
+        conversationId,
+        trigger,
+        signal,
+        chain
+      );
+      if ("error" in prepared) {
+        chat.post({
+          kind: "error",
+          conversationId,
+          botId: bot.id,
+          text: prepared.error,
+        });
+        return "";
+      }
+      for await (const part of streamText(prepared).stream) {
+        if (part.type === "text-delta") {
+          bubbles.append(part.text);
+        } else if (part.type === "text-end") {
+          bubbles.finish();
+        } else if (part.type === "error") {
+          throw part.error;
+        }
+      }
+    } catch (error) {
+      bubbles.finish();
+      chat.post(
+        signal.aborted
+          ? {
+              kind: "event",
+              conversationId,
+              botId: bot.id,
+              icon: "info",
+              text: `${bot.name} stopped`,
+            }
+          : {
+              kind: "error",
+              conversationId,
+              botId: bot.id,
+              text: describeError(error),
+            }
+      );
+    } finally {
+      bubbles.finish();
+      setWorking(conversationId, bot.id, -1);
+    }
+    return bubbles.texts.join("\n\n");
+  }
+
+  /**
+   * Bot-to-bot messages run right away (not queued), so two bots waiting on
+   * each other can't deadlock. `chain` lists the bots already waiting, outermost first.
+   */
+  function delegate(
+    from: Bot,
+    to: Bot,
+    message: string,
+    signal: AbortSignal,
+    chain: string[]
+  ) {
+    if (chain.length > MAX_DELEGATION_DEPTH) {
+      return Promise.resolve(
+        `${to.name} is busy with a chain of hand-offs. Finish this yourself or ask the human.`
+      );
+    }
+    const conversationId = directConversationId(to.id);
+    chat.post({
+      kind: "event",
+      conversationId,
+      botId: from.id,
+      icon: "message-in",
+      text: `Message from ${from.name}`,
+      targetBotId: from.id,
+    });
+    chat.post({ kind: "bot", conversationId, botId: from.id, text: message });
+    const trigger = `[${from.name} just sent you the message above and is waiting on your reply. Earlier messages in this chat are already handled. Do what this one asks yourself, then answer in one short message. Don't hand the work back to them.]`;
+    return execute(to, conversationId, trigger, signal, chain);
+  }
+
+  async function drain(key: string) {
+    if (draining.has(key)) {
+      return;
+    }
+    draining.add(key);
+    try {
+      for (
+        let job = queues.get(key)?.shift();
+        job;
+        job = queues.get(key)?.shift()
+      ) {
+        const bot = store.bots.get(job.botId);
+        if (!bot) {
+          continue;
+        }
+        const controller = new AbortController();
+        controllers.set(key, controller);
+        const startedAt = Date.now();
+        // biome-ignore lint/performance/noAwaitInLoops: a bot answers one turn at a time, in order.
+        const reply = await execute(
+          bot,
+          job.conversationId,
+          job.trigger,
+          controller.signal,
+          []
+        );
+        controllers.delete(key);
+        if (!controller.signal.aborted) {
+          followMentions(job, bot, reply);
+          if (job.kind === "wake") {
+            await relayToChief(bot, reply, startedAt);
+          }
+        }
+      }
+    } finally {
+      draining.delete(key);
+    }
+  }
+
+  function enqueue(job: Job) {
+    const key = keyOf(job.botId, job.conversationId);
+    const queue = queues.get(key) ?? [];
+    // A pending user turn already sees every newer message, so don't stack another.
+    if (
+      job.kind === "user" &&
+      queue.some((pending) => pending.kind === "user")
+    ) {
+      return;
+    }
+    queue.push(job);
+    queues.set(key, queue);
+    void drain(key);
+  }
+
+  /**
+   * A task bot should report_to_chief when it finishes an assignment. If its
+   * turn ends without a report, its last words go to the chief anyway, so the
+   * chief always hears back.
+   */
+  async function relayToChief(bot: Bot, reply: string, startedAt: number) {
+    if (!isTaskBot(bot)) {
+      return;
+    }
+    // Finishing an assignment with commits on the branch means it's waiting to be merged.
+    if (
+      bot.task.status === "working" &&
+      (await hasNewCommits(bot.task.worktreePath, bot.task.startCommit))
+    ) {
+      services.projects.setTask(bot, { status: "review" });
+    }
+    const chiefConversation = directConversationId(bot.task.chiefId);
+    const reported = store.items
+      .recent(chiefConversation, 30)
+      .some(
+        (item) =>
+          item.kind === "bot" &&
+          item.botId === bot.id &&
+          item.createdAt >= startedAt
+      );
+    if (reported || !store.bots.get(bot.task.chiefId)) {
+      return;
+    }
+    chat.post({
+      kind: "event",
+      conversationId: chiefConversation,
+      botId: bot.id,
+      icon: "message-in",
+      text: `Message from ${bot.name}`,
+      targetBotId: bot.id,
+    });
+    chat.post({
+      kind: "bot",
+      conversationId: chiefConversation,
+      botId: bot.id,
+      text: reply || `${bot.name} finished its turn without saying anything.`,
+    });
+    enqueue({
+      botId: bot.task.chiefId,
+      conversationId: chiefConversation,
+      kind: "wake",
+      trigger: `[Task bot ${bot.name} finished its turn (above). Decide what's next. If the work needs the human's review, a merge, or a decision, tell them plainly.]`,
+      hops: 0,
+    });
+  }
+
+  /** In group chats, a bot @mentioning a teammate hands them the floor. */
+  function followMentions(job: Job, bot: Bot, reply: string) {
+    const conversation = store.conversations.get(job.conversationId);
+    if (
+      conversation?.kind !== "group" ||
+      !reply ||
+      job.hops >= MAX_GROUP_HOPS
+    ) {
+      return;
+    }
+    const members = conversation.botIds
+      .flatMap((id) => store.bots.get(id) ?? [])
+      .filter((member) => member.id !== bot.id);
+    for (const mentioned of findMentions(reply, members)) {
+      enqueue({
+        botId: mentioned.id,
+        conversationId: conversation.id,
+        kind: "mention",
+        trigger: null,
+        hops: job.hops + 1,
+      });
+    }
+  }
+
+  return {
+    /** Routes a new human message to whoever should answer it. */
+    onUserMessage(conversationId: string, text: string) {
+      const conversation = store.conversations.get(conversationId);
+      if (!conversation) {
+        return;
+      }
+      const members = conversation.botIds.flatMap(
+        (id) => store.bots.get(id) ?? []
+      );
+      const mentioned =
+        conversation.kind === "group" ? findMentions(text, members) : [];
+      const targets = mentioned.length > 0 ? mentioned : members.slice(0, 1);
+      for (const bot of targets) {
+        enqueue({
+          botId: bot.id,
+          conversationId,
+          kind: "user",
+          trigger: null,
+          hops: 0,
+        });
+      }
+    },
+
+    introduce(bot: Bot) {
+      enqueue({
+        botId: bot.id,
+        conversationId: directConversationId(bot.id),
+        kind: "intro",
+        trigger:
+          "[You were just added to the team. Say hi in one short message and ask what to start on. Don't use tools.]",
+        hops: 0,
+      });
+    },
+
+    runRoutine(routine: Routine) {
+      const conversationId = directConversationId(routine.botId);
+      chat.post({
+        kind: "event",
+        conversationId,
+        botId: routine.botId,
+        icon: "routine",
+        text: `Running routine "${routine.name}"`,
+      });
+      store.routines.put({ ...routine, lastRunAt: Date.now() });
+      enqueue({
+        botId: routine.botId,
+        conversationId,
+        kind: "routine",
+        trigger: `[Your routine "${routine.name}" is running now. Do it end to end, then report back briefly.]\n${routine.instructions}`,
+        hops: 0,
+      });
+    },
+
+    stop(conversationId: string) {
+      for (const [key, queue] of queues) {
+        if (key.endsWith(`|${conversationId}`)) {
+          queue.length = 0;
+          controllers.get(key)?.abort();
+        }
+      }
+    },
+
+    stopAll() {
+      for (const queue of queues.values()) {
+        queue.length = 0;
+      }
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+    },
+
+    working: workingSnapshot,
+  };
+}
+
+export type Runner = ReturnType<typeof createRunner>;

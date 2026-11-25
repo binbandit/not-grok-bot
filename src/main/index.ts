@@ -1,0 +1,223 @@
+import { join } from "node:path";
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Notification,
+  nativeImage,
+  nativeTheme,
+  shell,
+} from "electron";
+import { createApprovals } from "@/agent/approvals";
+import { createRunner } from "@/agent/runner";
+import { createApi } from "@/api";
+import { createChat } from "@/chat";
+import { createScreens } from "@/computer/screens";
+import { createTerminal } from "@/computer/terminal";
+import type { Workspace } from "@/computer/workspace";
+import { createWorkspace } from "@/computer/workspace";
+import { createConnectors } from "@/connectors";
+import { useLoginShellPath } from "@/env";
+import { createProjects } from "@/projects";
+import { createScheduler } from "@/scheduler";
+import type { Emit, Services } from "@/services";
+import type { Handlers } from "@/shared/api";
+import type { Bot } from "@/shared/types";
+import type { Store } from "@/store";
+import { openStore } from "@/store";
+
+app.setName("Not Grok Bot");
+// Tests (and anyone who wants a separate profile) can point the app at another data folder.
+if (process.env.NGB_DATA_DIR) {
+  app.setPath("userData", process.env.NGB_DATA_DIR);
+}
+
+const ICON = join(import.meta.dirname, "../../resources/icon.png");
+/** How often task bots are checked for merged work. */
+const MERGE_CHECK_MS = 45_000;
+let mainWindow: BrowserWindow | null = null;
+let viewing: string | null = null;
+
+const emit: Emit = (event, payload) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(`ev:${event}`, payload);
+  }
+};
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1320,
+    height: 860,
+    minWidth: 920,
+    minHeight: 620,
+    show: false,
+    title: "Not Grok Bot",
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 18, y: 18 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#000000" : "#ffffff",
+    icon: ICON,
+    webPreferences: {
+      preload: join(import.meta.dirname, "../preload/index.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  mainWindow.once("ready-to-show", () => mainWindow?.show());
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+    viewing = null;
+    if (process.platform !== "darwin") {
+      app.quit();
+    }
+  });
+  // Links in chat open in the user's browser, never inside the app.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (url !== mainWindow?.webContents.getURL()) {
+      event.preventDefault();
+      void shell.openExternal(url);
+    }
+  });
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+  } else {
+    void mainWindow.loadFile(
+      join(import.meta.dirname, "../renderer/index.html")
+    );
+  }
+}
+
+/** Nothing survives a restart mid-wait: close out what the last session left open. */
+function settleUnfinished(store: Store) {
+  for (const item of store.items.unfinished()) {
+    if (item.kind === "approval" || item.kind === "takeover") {
+      store.items.put({ ...item, status: "expired" });
+    } else if (item.kind === "bot") {
+      store.items.put({ ...item, streaming: false });
+    }
+  }
+}
+
+function notify(conversationId: string, title: string, body: string) {
+  if (!Notification.isSupported()) {
+    return;
+  }
+  const notification = new Notification({ title, body: body.slice(0, 180) });
+  notification.on("click", () => {
+    if (!mainWindow) {
+      createWindow();
+    }
+    mainWindow?.show();
+    mainWindow?.focus();
+    emit("focusConversation", { conversationId });
+  });
+  notification.show();
+}
+
+app.whenReady().then(async () => {
+  useLoginShellPath();
+  if (process.platform === "darwin") {
+    app.dock?.setIcon(nativeImage.createFromPath(ICON));
+  }
+  const store = openStore(
+    join(app.getPath("userData"), "not-grok-bot.db"),
+    emit
+  );
+  const workspace = createWorkspace(join(app.getPath("userData"), "Computer"));
+  await workspace.ensure();
+
+  const applyTheme = () => {
+    nativeTheme.themeSource = store.settings().theme;
+  };
+  applyTheme();
+
+  const chat = createChat(store, {
+    isViewing: (conversationId) =>
+      conversationId === viewing && mainWindow?.isFocused() === true,
+    notify,
+  });
+  const scheduler = createScheduler(store, (routine) =>
+    runner.runRoutine(routine)
+  );
+  const screens = createScreens(emit, join(workspace.root, "downloads"));
+  const syncRoutines = () => scheduler.sync();
+
+  // Task bots work in their worktree, a chief in its repo, everyone else on the shared computer.
+  const workspaces = new Map<string, Workspace>([[workspace.root, workspace]]);
+  const workspaceFor = (bot: Bot) => {
+    const root =
+      bot.task?.worktreePath ??
+      (bot.projectId
+        ? store.projects.get(bot.projectId)?.repoPath
+        : undefined) ??
+      workspace.root;
+    const existing = workspaces.get(root);
+    if (existing) {
+      return existing;
+    }
+    const created = createWorkspace(root);
+    workspaces.set(root, created);
+    return created;
+  };
+
+  const services: Services = {
+    store,
+    chat,
+    emit,
+    workspace,
+    screens,
+    terminal: createTerminal((entry) => emit("terminal", entry)),
+    connectors: createConnectors(store),
+    approvals: createApprovals(store, chat),
+    syncRoutines,
+    workspaceFor,
+    projects: createProjects(
+      { store, chat, screens, syncRoutines },
+      join(app.getPath("userData"), "Worktrees"),
+      (conversationId) => runner.stop(conversationId)
+    ),
+  };
+  const runner = createRunner(services);
+  const mergeWatch = setInterval(
+    () => void services.projects.checkMerges(),
+    MERGE_CHECK_MS
+  );
+  scheduler.sync();
+  settleUnfinished(store);
+
+  const api = createApi(services, runner, {
+    setViewing: (conversationId) => {
+      viewing = conversationId;
+    },
+    applyTheme,
+  });
+  for (const [method, handler] of Object.entries(api) as [
+    keyof Handlers,
+    (...args: unknown[]) => unknown,
+  ][]) {
+    ipcMain.handle(`api:${method}`, (_event, ...args: unknown[]) =>
+      handler(...args)
+    );
+  }
+
+  app.on("before-quit", () => {
+    clearInterval(mergeWatch);
+    runner.stopAll();
+    scheduler.stop();
+    services.screens.closeAll();
+    void services.connectors.closeAll();
+  });
+  // Bots keep working with the window closed; clicking the dock icon brings it back.
+  app.on("activate", () => {
+    if (!mainWindow) {
+      createWindow();
+    }
+  });
+
+  createWindow();
+});

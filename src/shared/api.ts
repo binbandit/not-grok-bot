@@ -1,0 +1,196 @@
+import type {
+  Bot,
+  Connector,
+  Conversation,
+  FileRef,
+  GatewayPresetId,
+  Item,
+  Mark,
+  Routine,
+  ScreenInfo,
+  SearchResult,
+  Settings,
+  Skill,
+  Snapshot,
+  TerminalEntry,
+  WorkspaceEntry,
+} from "@/shared/types";
+
+export type BotDraft = Pick<Bot, "name" | "role" | "instructions" | "mark">;
+export type RoutineDraft = Pick<
+  Routine,
+  "botId" | "name" | "instructions" | "cron"
+>;
+export type SkillDraft = Pick<Skill, "name" | "description" | "body">;
+export type ConnectorDraft = DistributiveOmit<Connector, "id">;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+
+export type GatewayDraft = {
+  preset: GatewayPresetId;
+  baseURL: string;
+  model: string;
+  vision: boolean;
+  /** `undefined` keeps the saved key, `""` clears it. */
+  apiKey?: string;
+};
+
+export type GatewayTest =
+  | { ok: true; reply: string; ms: number }
+  | { ok: false; error: string };
+
+/** Pointer and keyboard input forwarded from the computer view into a bot's screen. */
+export type ScreenInput =
+  | {
+      type: "mouseDown" | "mouseUp" | "mouseMove";
+      x: number;
+      y: number;
+      button: "left" | "right";
+      clickCount: number;
+    }
+  | { type: "wheel"; x: number; y: number; deltaX: number; deltaY: number }
+  | {
+      type: "keyDown" | "keyUp";
+      keyCode: string;
+      modifiers: ("shift" | "control" | "alt" | "meta")[];
+    }
+  | { type: "char"; keyCode: string };
+
+/**
+ * Everything the renderer can ask of the main process. Each method becomes an
+ * `ipcMain.handle` channel, so arguments and results must be structured-cloneable.
+ */
+export type Api = {
+  bootstrap: () => Promise<Snapshot>;
+  listItems: (conversationId: string) => Promise<Item[]>;
+  search: (query: string) => Promise<SearchResult[]>;
+
+  saveSettings: (
+    patch: Partial<
+      Pick<Settings, "userName" | "theme" | "commandPolicy" | "onboarded">
+    >
+  ) => Promise<void>;
+  saveGateway: (draft: GatewayDraft) => Promise<void>;
+  testGateway: (draft: GatewayDraft) => Promise<GatewayTest>;
+  listModels: (
+    draft: Pick<GatewayDraft, "baseURL" | "apiKey">
+  ) => Promise<string[]>;
+
+  createBot: (
+    draft: BotDraft
+  ) => Promise<{ bot: Bot; conversation: Conversation }>;
+  updateBot: (
+    id: string,
+    patch: Partial<BotDraft & { connectorIds: string[] }>
+  ) => Promise<void>;
+  /** Removing a task bot discards its work; removing a chief removes its project. */
+  deleteBot: (id: string) => Promise<void>;
+  suggestMark: () => Promise<Mark>;
+
+  /** Picks a git repo folder and gives it a chief. Resolves null if the picker is cancelled. */
+  addProject: () => Promise<
+    { conversationId: string } | { error: string } | null
+  >;
+  removeProject: (id: string) => Promise<void>;
+  /** The human says a task bot's work is merged (or done): it retires. */
+  retireTask: (botId: string, outcome: "merged" | "discarded") => Promise<void>;
+  checkMerges: () => Promise<void>;
+  createGroup: (botIds: string[], name: string | null) => Promise<Conversation>;
+  updateConversation: (
+    id: string,
+    patch: Partial<Pick<Conversation, "pinned" | "unread" | "name">>
+  ) => Promise<void>;
+  deleteConversation: (id: string) => Promise<void>;
+
+  /** Tells main which chat is on screen so it isn't marked unread or notified. */
+  setViewing: (conversationId: string | null) => Promise<void>;
+  send: (
+    conversationId: string,
+    message: { text: string; attachments: FileRef[]; replyTo?: string }
+  ) => Promise<void>;
+  stop: (conversationId: string) => Promise<void>;
+  answerChoice: (itemId: string, option: number) => Promise<void>;
+  resolveApproval: (
+    itemId: string,
+    decision: "once" | "always" | "deny"
+  ) => Promise<void>;
+  resolveTakeover: (itemId: string) => Promise<void>;
+  react: (itemId: string, emoji: string | null) => Promise<void>;
+  pickAttachments: () => Promise<FileRef[]>;
+
+  saveRoutine: (
+    id: string | null,
+    draft: RoutineDraft & { enabled?: boolean }
+  ) => Promise<Routine>;
+  deleteRoutine: (id: string) => Promise<void>;
+  runRoutine: (id: string) => Promise<void>;
+  describeCron: (
+    cron: string
+  ) => Promise<{ ok: true; next: number } | { ok: false; error: string }>;
+
+  deleteMemory: (id: string) => Promise<void>;
+
+  saveSkill: (id: string | null, draft: SkillDraft) => Promise<Skill>;
+  deleteSkill: (id: string) => Promise<void>;
+
+  saveConnector: (
+    id: string | null,
+    draft: ConnectorDraft
+  ) => Promise<Connector>;
+  deleteConnector: (id: string) => Promise<void>;
+  testConnector: (
+    draft: ConnectorDraft
+  ) => Promise<{ ok: true; tools: string[] } | { ok: false; error: string }>;
+
+  deleteApprovalRule: (id: string) => Promise<void>;
+
+  watchScreen: (botId: string | null) => Promise<ScreenInfo | null>;
+  screenInput: (botId: string, input: ScreenInput) => Promise<void>;
+  setScreenControl: (botId: string, by: "bot" | "user") => Promise<void>;
+  navigateScreen: (botId: string, url: string) => Promise<void>;
+  /** Teach a task: record what the human does on a bot's screen, then draft a skill from it. */
+  startTeaching: (botId: string) => Promise<void>;
+  finishTeaching: (
+    botId: string,
+    goal: string
+  ) => Promise<Skill | { error: string }>;
+  cancelTeaching: (botId: string) => Promise<void>;
+  terminalLog: () => Promise<TerminalEntry[]>;
+  /** Browse a bot's folder (its worktree, repo, or the shared computer). `dir` defaults to the root. */
+  listFiles: (
+    botId: string | null,
+    dir: string | null
+  ) => Promise<{ root: string; dir: string; entries: WorkspaceEntry[] }>;
+  /** `path` is absolute and must be inside one of the bots' folders. */
+  readFile: (
+    path: string
+  ) => Promise<
+    | { kind: "text"; text: string }
+    | { kind: "image"; dataUrl: string }
+    | { kind: "binary" }
+  >;
+  revealInFinder: (path: string) => Promise<void>;
+};
+
+/** Push events from main to the renderer. */
+export type Events = {
+  snapshot: Partial<Omit<Snapshot, "workspaceDir">>;
+  items: { conversationId: string; upserts: Item[] };
+  /** A JPEG frame of a bot's screen, sent only while the computer view watches it. */
+  frame: { botId: string; jpeg: Uint8Array; width: number; height: number };
+  screen: ScreenInfo;
+  terminal: TerminalEntry;
+  focusConversation: { conversationId: string };
+  openComputer: { botId: string };
+};
+
+/**
+ * What main implements: the same methods, except work that doesn't wait can
+ * return its value directly (IPC wraps every result in a promise anyway).
+ */
+export type Handlers = {
+  [K in keyof Api]: (
+    ...args: Parameters<Api[K]>
+  ) => ReturnType<Api[K]> | Awaited<ReturnType<Api[K]>>;
+};

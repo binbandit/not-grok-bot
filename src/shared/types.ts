@@ -1,0 +1,358 @@
+// The domain model shared by the main process (source of truth) and the renderer.
+
+export const MARK_COLORS = {
+  black: "#1c1c1e",
+  brown: "#8e5f3f",
+  red: "#e5484d",
+  orange: "#ef7a2c",
+  amber: "#f2a93b",
+  green: "#5bbd78",
+  teal: "#4fb3a7",
+  blue: "#4a7cf6",
+  purple: "#8b5cf0",
+  pink: "#e0559c",
+  gray: "#6e6e73",
+} as const;
+export type MarkColor = keyof typeof MARK_COLORS;
+
+export const MARK_SHAPES = [
+  "circle",
+  "blob",
+  "square",
+  "pill",
+  "triangle",
+  "hexagon",
+  "cloud",
+  "drop",
+] as const;
+export type MarkShape = (typeof MARK_SHAPES)[number];
+
+/** How a bot looks everywhere: a colored shape with two eyes. */
+export type Mark = { color: MarkColor; shape: MarkShape };
+
+export type Bot = {
+  id: string;
+  name: string;
+  /** Short job label shown as a chip, e.g. "Meal prepping". */
+  role: string;
+  instructions: string;
+  mark: Mark;
+  /** Connectors this bot may use. */
+  connectorIds: string[];
+  createdAt: number;
+  /** Set for a repo's chief and its task bots. */
+  projectId?: string;
+  /** Set only for temporary task bots, which retire once their work is merged. */
+  task?: BotTask;
+};
+
+/** A git repository with a chief bot that hands work to temporary task bots. */
+export type Project = {
+  id: string;
+  name: string;
+  repoPath: string;
+  /** The branch task bots start from and merge back into. */
+  baseBranch: string;
+  chiefBotId: string;
+  createdAt: number;
+};
+
+/**
+ * A temporary bot's assignment. It works on its own branch in its own worktree;
+ * "review" means a pull request is open (or the branch is waiting to be merged).
+ */
+export type BotTask = {
+  description: string;
+  branch: string;
+  worktreePath: string;
+  /** The commit the branch started from; moving past it means there's work to merge. */
+  startCommit: string;
+  chiefId: string;
+  status: "working" | "review";
+  prUrl: string | null;
+};
+
+export type Conversation = {
+  id: string;
+  kind: "direct" | "group";
+  /** Groups can be named; direct chats use the bot's name. */
+  name: string | null;
+  botIds: string[];
+  pinned: boolean;
+  unread: boolean;
+  preview: string;
+  updatedAt: number;
+};
+
+/** A file in the shared computer's workspace. `path` is relative to the workspace root. */
+/** A file on disk. `path` is absolute; bots only ever see their own workspace and the shared computer. */
+export type FileRef = { path: string; name: string; size: number };
+
+export type EventIcon =
+  | "routine"
+  | "message-out"
+  | "message-in"
+  | "memory"
+  | "file"
+  | "terminal"
+  | "browser"
+  | "skill"
+  | "connector"
+  | "spawn"
+  | "retire"
+  | "git"
+  | "info";
+
+type ItemBase = {
+  id: string;
+  conversationId: string;
+  createdAt: number;
+  reaction?: string;
+};
+
+export type UserItem = ItemBase & {
+  kind: "user";
+  text: string;
+  attachments: FileRef[];
+  replyTo?: string;
+};
+export type BotItem = ItemBase & {
+  kind: "bot";
+  botId: string;
+  text: string;
+  streaming?: boolean;
+};
+/** A one-line activity note, e.g. `New routine "Weekly meal prep"`. */
+export type EventItem = ItemBase & {
+  kind: "event";
+  botId: string | null;
+  icon: EventIcon;
+  text: string;
+  /** Who the event points at, e.g. the bot that was messaged. */
+  targetBotId?: string;
+  /** Extra context the bots see in their history (never shown inline). */
+  detail?: string;
+};
+export type FileItem = ItemBase & {
+  kind: "file";
+  botId: string;
+  file: FileRef;
+};
+export type ChoiceItem = ItemBase & {
+  kind: "choice";
+  botId: string;
+  question: string;
+  options: string[];
+  answer: number | null;
+};
+export type ApprovalStatus = "pending" | "allowed" | "denied" | "expired";
+export type ApprovalItem = ItemBase & {
+  kind: "approval";
+  botId: string;
+  title: string;
+  /** The exact thing being approved, e.g. the command line. */
+  detail: string;
+  /** What "Always allow" would save, e.g. `git`. Absent when it can't be generalized. */
+  alwaysLabel?: string;
+  status: ApprovalStatus;
+};
+/** The bot needs the human to drive its computer (logins, 2FA, CAPTCHAs). */
+export type TakeoverItem = ItemBase & {
+  kind: "takeover";
+  botId: string;
+  reason: string;
+  status: "pending" | "done" | "expired";
+};
+export type ErrorItem = ItemBase & {
+  kind: "error";
+  botId: string | null;
+  text: string;
+};
+
+export type Item =
+  | UserItem
+  | BotItem
+  | EventItem
+  | FileItem
+  | ChoiceItem
+  | ApprovalItem
+  | TakeoverItem
+  | ErrorItem;
+export type ItemKind = Item["kind"];
+
+export type Routine = {
+  id: string;
+  botId: string;
+  name: string;
+  instructions: string;
+  /** Standard 5-field cron expression, evaluated in local time. */
+  cron: string;
+  enabled: boolean;
+  lastRunAt: number | null;
+  createdAt: number;
+};
+
+export type Memory = {
+  id: string;
+  botId: string;
+  text: string;
+  createdAt: number;
+};
+
+export type Skill = {
+  id: string;
+  name: string;
+  description: string;
+  body: string;
+  createdAt: number;
+};
+
+export type Connector =
+  | {
+      id: string;
+      name: string;
+      description: string;
+      kind: "http";
+      url: string;
+      headers: Record<string, string>;
+    }
+  | {
+      id: string;
+      name: string;
+      description: string;
+      kind: "stdio";
+      command: string;
+      args: string[];
+      env: Record<string, string>;
+    };
+
+export type ApprovalRule = {
+  id: string;
+  tool: string;
+  match: string;
+  createdAt: number;
+};
+
+export const GATEWAY_PRESETS = [
+  {
+    id: "openai",
+    name: "OpenAI",
+    baseURL: "https://api.openai.com/v1",
+    needsKey: true,
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    baseURL: "https://openrouter.ai/api/v1",
+    needsKey: true,
+  },
+  {
+    id: "vercel",
+    name: "Vercel",
+    baseURL: "https://ai-gateway.vercel.sh/v1",
+    needsKey: true,
+  },
+  {
+    id: "cloudflare",
+    name: "Cloudflare",
+    baseURL:
+      "https://gateway.ai.cloudflare.com/v1/ACCOUNT_ID/GATEWAY_ID/compat",
+    needsKey: true,
+  },
+  {
+    id: "litellm",
+    name: "LiteLLM",
+    baseURL: "http://localhost:4000/v1",
+    needsKey: false,
+  },
+  {
+    id: "ollama",
+    name: "Ollama",
+    baseURL: "http://localhost:11434/v1",
+    needsKey: false,
+  },
+  {
+    id: "lmstudio",
+    name: "LM Studio",
+    baseURL: "http://localhost:1234/v1",
+    needsKey: false,
+  },
+  { id: "custom", name: "Custom", baseURL: "", needsKey: false },
+] as const;
+export type GatewayPresetId = (typeof GATEWAY_PRESETS)[number]["id"];
+
+export type GatewaySettings = {
+  preset: GatewayPresetId;
+  baseURL: string;
+  model: string;
+  /** Whether screenshots may be sent to the model. */
+  vision: boolean;
+  /** The key itself never leaves the main process. */
+  hasApiKey: boolean;
+};
+
+export type Settings = {
+  onboarded: boolean;
+  userName: string;
+  theme: "system" | "light" | "dark";
+  gateway: GatewaySettings;
+  /** Running shell commands on this Mac: ask every time, or just do it. */
+  commandPolicy: "ask" | "allow";
+};
+
+export type TerminalEntry = {
+  id: string;
+  botId: string;
+  command: string;
+  output: string;
+  exitCode: number | null;
+  startedAt: number;
+};
+
+export type ScreenInfo = {
+  botId: string;
+  url: string;
+  title: string;
+  controlledBy: "bot" | "user";
+  working: boolean;
+};
+
+export type Snapshot = {
+  settings: Settings;
+  bots: Bot[];
+  conversations: Conversation[];
+  routines: Routine[];
+  memories: Memory[];
+  skills: Skill[];
+  connectors: Connector[];
+  approvalRules: ApprovalRule[];
+  projects: Project[];
+  /** Conversation id -> bots currently working in it. */
+  working: Record<string, string[]>;
+  workspaceDir: string;
+};
+
+export type SearchResult =
+  | { kind: "group"; conversationId: string; title: string; subtitle: string }
+  | {
+      kind: "agent";
+      conversationId: string;
+      botId: string;
+      title: string;
+      subtitle: string;
+    }
+  | {
+      kind: "message";
+      conversationId: string;
+      itemId: string;
+      title: string;
+      subtitle: string;
+    };
+
+export type WorkspaceEntry = {
+  path: string;
+  name: string;
+  dir: boolean;
+  size: number;
+  modifiedAt: number;
+};
