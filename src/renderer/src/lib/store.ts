@@ -1,0 +1,181 @@
+import { create } from "zustand";
+import { api, on } from "@/lib/bridge";
+import type { Item, ScreenInfo, Snapshot, TerminalEntry } from "@/shared/types";
+
+export type Modal =
+  | { kind: "settings"; tab?: SettingsTab }
+  | { kind: "new-chat" }
+  | { kind: "create-bot" }
+  | { kind: "file"; path: string }
+  | { kind: "skill"; skillId: string | null };
+
+export type SettingsTab =
+  | "general"
+  | "gateway"
+  | "permissions"
+  | "connectors"
+  | "skills";
+
+type State = Snapshot & {
+  ready: boolean;
+  items: Record<string, Item[]>;
+  selectedId: string | null;
+  /** The right-hand inspector: a bot's computer, or the chat's details. */
+  panel: "computer" | "details" | null;
+  computerBotId: string | null;
+  modal: Modal | null;
+  replyTo: Item | null;
+  searching: boolean;
+  screens: Record<string, ScreenInfo>;
+  terminal: TerminalEntry[];
+};
+
+const sortItems = (items: Item[]) =>
+  items.sort((a, b) => a.createdAt - b.createdAt);
+
+export const useStore = create<State>()(() => ({
+  ready: false,
+  settings: {
+    onboarded: false,
+    userName: "",
+    theme: "system",
+    gateway: {
+      preset: "openai",
+      baseURL: "",
+      model: "",
+      vision: true,
+      hasApiKey: false,
+    },
+    commandPolicy: "ask",
+  },
+  bots: [],
+  conversations: [],
+  routines: [],
+  memories: [],
+  skills: [],
+  connectors: [],
+  approvalRules: [],
+  projects: [],
+  working: {},
+  workspaceDir: "",
+  items: {},
+  selectedId: null,
+  panel: null,
+  computerBotId: null,
+  modal: null,
+  replyTo: null,
+  searching: false,
+  screens: {},
+  terminal: [],
+}));
+
+const set = useStore.setState;
+const get = useStore.getState;
+
+let initialized = false;
+
+export const actions = {
+  async init() {
+    // React's strict mode runs effects twice in development; subscribe once.
+    if (initialized) {
+      return;
+    }
+    initialized = true;
+    const snapshot = await api.bootstrap();
+    set({ ...snapshot, ready: true });
+    on("snapshot", (patch) => set(patch));
+    on("items", ({ conversationId, upserts }) => {
+      const current = get().items[conversationId];
+      if (!current) {
+        return;
+      }
+      const next = [...current];
+      for (const item of upserts) {
+        const at = next.findIndex((existing) => existing.id === item.id);
+        if (at === -1) {
+          next.push(item);
+        } else {
+          next[at] = item;
+        }
+      }
+      set({ items: { ...get().items, [conversationId]: sortItems(next) } });
+    });
+    on("screen", (screen) =>
+      set({ screens: { ...get().screens, [screen.botId]: screen } })
+    );
+    on("terminal", (entry) => {
+      const terminal = get().terminal.filter(
+        (existing) => existing.id !== entry.id
+      );
+      set({ terminal: [...terminal, entry].slice(-200) });
+    });
+    on(
+      "focusConversation",
+      ({ conversationId }) => void actions.select(conversationId)
+    );
+    on("openComputer", ({ botId }) =>
+      set({ panel: "computer", computerBotId: botId })
+    );
+    set({ terminal: await api.terminalLog() });
+
+    const [first] = [...get().conversations].sort(
+      (a, b) => b.updatedAt - a.updatedAt
+    );
+    if (first) {
+      await actions.select(first.id);
+    }
+    window.addEventListener(
+      "focus",
+      () => void api.setViewing(get().selectedId)
+    );
+  },
+
+  async select(conversationId: string | null) {
+    const conversation = get().conversations.find(
+      (candidate) => candidate.id === conversationId
+    );
+    set({
+      selectedId: conversationId,
+      replyTo: null,
+      searching: false,
+      // The computer follows the chat you open.
+      computerBotId: conversation?.botIds[0] ?? get().computerBotId,
+    });
+    await api.setViewing(conversationId);
+    if (conversationId && !get().items[conversationId]) {
+      const items = await api.listItems(conversationId);
+      set({ items: { ...get().items, [conversationId]: items } });
+    }
+  },
+
+  togglePanel(panel: "computer" | "details") {
+    set({ panel: get().panel === panel ? null : panel });
+  },
+
+  openComputer(botId: string) {
+    set({ panel: "computer", computerBotId: botId });
+  },
+
+  openModal(modal: Modal | null) {
+    set({ modal });
+  },
+
+  setReplyTo(item: Item | null) {
+    set({ replyTo: item });
+  },
+
+  setSearching(searching: boolean) {
+    set({ searching });
+  },
+};
+
+export const useSelectedConversation = () =>
+  useStore(
+    (state) =>
+      state.conversations.find(
+        (conversation) => conversation.id === state.selectedId
+      ) ?? null
+  );
+
+export const useBot = (botId: string | null | undefined) =>
+  useStore((state) => state.bots.find((bot) => bot.id === botId) ?? null);

@@ -1,0 +1,349 @@
+import { Info, Monitor } from "lucide-react";
+import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
+import { Composer } from "@/components/composer";
+import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
+import {
+  ActivityLine,
+  ApprovalCard,
+  BotBubble,
+  ChoiceCard,
+  ErrorLine,
+  EventLine,
+  FileMessage,
+  messageMenu,
+  TakeoverCard,
+  TypingBubble,
+  UserBubble,
+} from "@/components/messages";
+import { conversationTitle } from "@/components/sidebar";
+import { cx, IconButton } from "@/components/ui";
+import { separatorTime } from "@/lib/format";
+import { actions, useBot, useStore } from "@/lib/store";
+import type { Bot, Conversation, EventItem, Item } from "@/shared/types";
+
+const SEPARATOR_GAP_MS = 15 * 60_000;
+const ACTIVITY_ICONS = new Set(["browser", "terminal", "file"]);
+
+type Row =
+  | { kind: "separator"; key: string; time: number }
+  | { kind: "item"; key: string; item: Item }
+  | { kind: "activity"; key: string; items: EventItem[] };
+
+/** Adds time separators and folds runs of low-level activity into one row. */
+function toRows(items: Item[]): Row[] {
+  const rows: Row[] = [];
+  let previousTime = 0;
+  for (const item of items) {
+    if (item.createdAt - previousTime > SEPARATOR_GAP_MS) {
+      rows.push({
+        kind: "separator",
+        key: `separator-${item.id}`,
+        time: item.createdAt,
+      });
+    }
+    previousTime = item.createdAt;
+    const last = rows.at(-1);
+    if (item.kind === "event" && ACTIVITY_ICONS.has(item.icon)) {
+      if (last?.kind === "activity" && last.items[0]?.botId === item.botId) {
+        last.items.push(item);
+      } else {
+        rows.push({
+          kind: "activity",
+          key: `activity-${item.id}`,
+          items: [item],
+        });
+      }
+      continue;
+    }
+    rows.push({ kind: "item", key: item.id, item });
+  }
+  return rows;
+}
+
+const authorOf = (row: Row | undefined) =>
+  row?.kind === "item" &&
+  (row.item.kind === "bot" ||
+    row.item.kind === "file" ||
+    row.item.kind === "choice" ||
+    row.item.kind === "approval" ||
+    row.item.kind === "takeover")
+    ? row.item.botId
+    : row?.kind === "item" && row.item.kind === "user"
+      ? "user"
+      : null;
+
+function Header({
+  conversation,
+  members,
+}: {
+  conversation: Conversation;
+  members: Bot[];
+}) {
+  const bots = useStore((state) => state.bots);
+  const panel = useStore((state) => state.panel);
+  const [first] = members;
+  return (
+    <header className="drag relative flex h-[54px] shrink-0 items-center justify-end gap-1 px-3">
+      <button
+        className="bg-surface hover:bg-surface-strong absolute left-1/2 flex h-9 max-w-[50%] -translate-x-1/2 items-center gap-2 rounded-full pr-4 pl-1.5 transition"
+        onClick={() => actions.togglePanel("details")}
+        type="button"
+      >
+        {conversation.kind === "group" ? (
+          <GroupAvatar members={members} size={26} />
+        ) : (
+          first && <MarkGlyph mark={first.mark} size={24} />
+        )}
+        <span className="truncate text-[14px] font-semibold">
+          {conversationTitle(conversation, bots)}
+        </span>
+      </button>
+      {first ? (
+        <IconButton
+          className={cx(panel === "computer" && "bg-surface")}
+          label="Computer view"
+          onClick={() => {
+            actions.openComputer(first.id);
+            if (panel === "computer") {
+              actions.togglePanel("computer");
+            }
+          }}
+        >
+          <Monitor size={17} />
+        </IconButton>
+      ) : null}
+      <IconButton
+        className={cx(panel === "details" && "bg-surface")}
+        label="Details"
+        onClick={() => actions.togglePanel("details")}
+      >
+        <Info size={17} />
+      </IconButton>
+    </header>
+  );
+}
+
+function EmptyState({
+  conversation,
+  members,
+}: {
+  conversation: Conversation;
+  members: Bot[];
+}) {
+  const [first] = members;
+  if (conversation.kind === "group") {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 pb-10 text-center">
+        <GroupAvatar members={members} size={76} />
+        <p className="text-fg-2 text-[13px]">
+          @mention a bot to bring them in.
+          <br />
+          {first?.name} answers when nobody is mentioned.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-2 pb-10 text-center">
+      {first ? <BotAvatar mark={first.mark} size={76} /> : null}
+      <div className="mt-2 text-[17px] font-semibold">{first?.name}</div>
+      <div className="text-fg-2 text-[13px]">{first?.role}</div>
+    </div>
+  );
+}
+
+type BotAuthored = Extract<
+  Item,
+  { botId: string; kind: "bot" | "file" | "choice" | "approval" | "takeover" }
+>;
+
+function BotMessageBody({ item }: { item: BotAuthored }) {
+  switch (item.kind) {
+    case "bot":
+      return <BotBubble item={item} />;
+    case "file":
+      return <FileMessage item={item} />;
+    case "choice":
+      return <ChoiceCard item={item} />;
+    case "approval":
+      return <ApprovalCard item={item} />;
+    case "takeover":
+      return <TakeoverCard item={item} />;
+  }
+}
+
+/** In groups, and when another bot drops into a direct chat, bubbles carry a name and mark. */
+function BotMessage({
+  item,
+  labelled,
+  showName,
+  showAvatar,
+}: {
+  item: BotAuthored;
+  labelled: boolean;
+  showName: boolean;
+  showAvatar: boolean;
+}) {
+  const bot = useBot(item.botId);
+  return (
+    <div className={cx("flex flex-col", labelled && "pl-9")}>
+      {showName && bot ? (
+        <span className="text-fg-3 mb-1 ml-3 text-[11.5px]">{bot.name}</span>
+      ) : null}
+      <div className="relative flex">
+        {showAvatar && bot ? (
+          <span className="absolute bottom-0 -left-9">
+            <MarkGlyph mark={bot.mark} size={28} />
+          </span>
+        ) : null}
+        <BotMessageBody item={item} />
+      </div>
+    </div>
+  );
+}
+
+function TimelineItem({
+  item,
+  previousAuthor,
+  nextAuthor,
+  directBotId,
+  quoted,
+}: {
+  item: Item;
+  previousAuthor: string | null;
+  nextAuthor: string | null;
+  /** The chat's own bot, whose messages need no label. */
+  directBotId: string | null;
+  quoted: Item | undefined;
+}) {
+  switch (item.kind) {
+    case "user":
+      return <UserBubble item={item} quoted={quoted} />;
+    case "event":
+      return <EventLine item={item} />;
+    case "error":
+      return <ErrorLine item={item} />;
+    default: {
+      const labelled = item.botId !== directBotId;
+      return (
+        <BotMessage
+          item={item}
+          labelled={labelled}
+          showAvatar={labelled && nextAuthor !== item.botId}
+          showName={labelled && previousAuthor !== item.botId}
+        />
+      );
+    }
+  }
+}
+
+export function ConversationView({
+  conversation,
+}: {
+  conversation: Conversation;
+}) {
+  const items = useStore((state) => state.items[conversation.id]);
+  const bots = useStore((state) => state.bots);
+  const workingIds = useStore((state) => state.working[conversation.id]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+
+  const members = conversation.botIds.flatMap(
+    (id) => bots.find((bot) => bot.id === id) ?? []
+  );
+  const rows = useMemo(() => toRows(items ?? []), [items]);
+  const streamingBots = new Set(
+    (items ?? [])
+      .filter((item) => item.kind === "bot" && item.streaming)
+      .map((item) => (item as { botId: string }).botId)
+  );
+  const typing = (workingIds ?? []).filter((id) => !streamingBots.has(id));
+  const byId = useMemo(
+    () => new Map((items ?? []).map((item) => [item.id, item])),
+    [items]
+  );
+
+  // Stick to the bottom while new messages arrive, unless the reader scrolled up.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element && pinned.current) {
+      element.scrollTop = element.scrollHeight;
+    }
+  });
+  const directBotId =
+    conversation.kind === "direct" ? (conversation.botIds[0] ?? null) : null;
+
+  return (
+    <section className="bg-bg flex min-w-0 flex-1 flex-col">
+      <Header conversation={conversation} members={members} />
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/noNoninteractiveElementInteractions: delegated right-click menu for the message bubbles inside, like long-press in Messages. */}
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-4"
+        data-testid="timeline"
+        onContextMenu={(event) => {
+          // One handler for every bubble: find the message that was right-clicked.
+          const id = (event.target as HTMLElement)
+            .closest("[data-item-id]")
+            ?.getAttribute("data-item-id");
+          const item = id ? byId.get(id) : undefined;
+          if (item) {
+            messageMenu(event, item);
+          }
+        }}
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          pinned.current =
+            element.scrollHeight - element.scrollTop - element.clientHeight <
+            80;
+        }}
+        ref={scroller}
+      >
+        <div className="mx-auto flex min-h-full max-w-[860px] flex-col">
+          {items && items.length === 0 && typing.length === 0 && (
+            <EmptyState conversation={conversation} members={members} />
+          )}
+          {rows.map((row, index) => {
+            const author = authorOf(row);
+            const gap =
+              author !== null && author === authorOf(rows[index - 1])
+                ? "mt-[3px]"
+                : "mt-2.5";
+            return (
+              <Fragment key={row.key}>
+                {row.kind === "separator" ? (
+                  <div className="text-fg-3 mt-4 mb-1 text-center text-[11.5px]">
+                    {separatorTime(row.time)}
+                  </div>
+                ) : row.kind === "activity" ? (
+                  <div className="mt-1.5">
+                    <ActivityLine items={row.items} />
+                  </div>
+                ) : (
+                  <div className={gap}>
+                    <TimelineItem
+                      directBotId={directBotId}
+                      item={row.item}
+                      nextAuthor={authorOf(rows[index + 1])}
+                      previousAuthor={authorOf(rows[index - 1])}
+                      quoted={
+                        row.item.kind === "user" && row.item.replyTo
+                          ? byId.get(row.item.replyTo)
+                          : undefined
+                      }
+                    />
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
+          {typing.map((botId) => (
+            <div className="mt-2.5" key={botId}>
+              <TypingBubble botId={botId} />
+            </div>
+          ))}
+        </div>
+      </div>
+      <Composer conversation={conversation} />
+    </section>
+  );
+}

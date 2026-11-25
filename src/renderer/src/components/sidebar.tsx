@@ -1,0 +1,460 @@
+import {
+  ChevronRight,
+  CircleDot,
+  FolderGit2,
+  FolderOpen,
+  MessageCircle,
+  Pin,
+  PinOff,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { confirmDialog } from "@/components/dialog";
+import { BotAvatar, GroupAvatar } from "@/components/mark";
+import { openMenu } from "@/components/menu";
+import { Chip, cx, IconButton } from "@/components/ui";
+import { api } from "@/lib/bridge";
+import { listTime } from "@/lib/format";
+import { actions, useStore } from "@/lib/store";
+import type { Bot, Conversation, Project, SearchResult } from "@/shared/types";
+
+const WHITESPACE = /\s+/u;
+
+export function conversationTitle(conversation: Conversation, bots: Bot[]) {
+  if (conversation.name) {
+    return conversation.name;
+  }
+  return conversation.botIds
+    .map((id) => bots.find((bot) => bot.id === id)?.name ?? "Bot")
+    .join(", ");
+}
+
+function Initials({ name }: { name: string }) {
+  const letters =
+    name
+      .trim()
+      .split(WHITESPACE)
+      .map((word) => word[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "ME";
+  return (
+    <span className="bg-surface text-fg-2 ring-line inline-flex size-8 items-center justify-center rounded-full text-[11.5px] font-medium ring-1">
+      {letters}
+    </span>
+  );
+}
+
+/** A task bot's chip shows where its work stands instead of a job title. */
+const chipFor = (bot: Bot) => {
+  if (!bot.task) {
+    return bot.role;
+  }
+  return bot.task.status === "review"
+    ? bot.task.prUrl
+      ? "PR open"
+      : "Ready to merge"
+    : "Working";
+};
+
+function ConversationRow({
+  conversation,
+  selected,
+  nested = false,
+}: {
+  conversation: Conversation;
+  selected: boolean;
+  /** Task bots sit indented under their chief. */
+  nested?: boolean;
+}) {
+  const bots = useStore((state) => state.bots);
+  const working = useStore(
+    (state) => (state.working[conversation.id]?.length ?? 0) > 0
+  );
+  const members = conversation.botIds.flatMap(
+    (id) => bots.find((bot) => bot.id === id) ?? []
+  );
+  const [first] = members;
+  const title = conversationTitle(conversation, bots);
+
+  const menu = (event: React.MouseEvent) =>
+    openMenu(event, [
+      {
+        label: conversation.pinned ? "Unpin" : "Pin",
+        icon: conversation.pinned ? <PinOff size={15} /> : <Pin size={15} />,
+        onSelect: () =>
+          void api.updateConversation(conversation.id, {
+            pinned: !conversation.pinned,
+          }),
+      },
+      {
+        label: conversation.unread ? "Mark as read" : "Mark as unread",
+        icon: conversation.unread ? (
+          <MessageCircle size={15} />
+        ) : (
+          <CircleDot size={15} />
+        ),
+        onSelect: () =>
+          void api.updateConversation(conversation.id, {
+            unread: !conversation.unread,
+          }),
+      },
+      { separator: true },
+      {
+        label:
+          conversation.kind === "group" ? "Delete group" : "Clear conversation",
+        icon: <Trash2 size={15} />,
+        danger: true,
+        onSelect: async () => {
+          const group = conversation.kind === "group";
+          const confirmed = await confirmDialog({
+            title: group ? "Delete Conversation?" : "Clear Conversation?",
+            message: group
+              ? `The group "${title}" and its messages will be deleted.`
+              : `Your messages with ${title} will be deleted. The bot stays on your team.`,
+            confirmLabel: group ? "Delete" : "Clear",
+            danger: true,
+          });
+          if (confirmed) {
+            await api.deleteConversation(conversation.id);
+          }
+        },
+      },
+    ]);
+
+  return (
+    <button
+      className={cx(
+        "relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition",
+        nested && "py-2 pl-8",
+        selected ? "bg-surface" : "hover:bg-surface/60"
+      )}
+      data-conversation={conversation.id}
+      onClick={() => void actions.select(conversation.id)}
+      onContextMenu={menu}
+      type="button"
+    >
+      {conversation.unread ? (
+        <span className="bg-link absolute top-1/2 left-0.5 size-2 -translate-y-1/2 rounded-full" />
+      ) : null}
+      {conversation.kind === "group" ? (
+        <GroupAvatar active={working} members={members} size={40} />
+      ) : (
+        first && (
+          <BotAvatar
+            active={working}
+            mark={first.mark}
+            size={nested ? 30 : 40}
+          />
+        )
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span
+            className={cx(
+              "max-w-[70%] shrink-0 truncate text-[14px]",
+              conversation.unread ? "font-semibold" : "font-medium"
+            )}
+          >
+            {title}
+          </span>
+          {conversation.kind === "direct" && first && chipFor(first) ? (
+            <Chip className={first.task ? "ml-auto shrink-0" : undefined}>
+              {chipFor(first)}
+            </Chip>
+          ) : null}
+          {nested ? null : (
+            <span className="text-fg-3 ml-auto shrink-0 pl-1 text-[11.5px]">
+              {listTime(conversation.updatedAt)}
+            </span>
+          )}
+        </span>
+        <span className="text-fg-2 mt-0.5 block truncate text-[12.5px]">
+          {working ? (
+            <span className="text-fg-3">Working…</span>
+          ) : (
+            conversation.preview || " "
+          )}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+const KIND_LABEL: Record<SearchResult["kind"], string> = {
+  group: "Group",
+  agent: "Agent",
+  message: "Message",
+};
+
+function SearchPanel() {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const bots = useStore((state) => state.bots);
+  const conversations = useStore((state) => state.conversations);
+
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => {
+      void api.search(query).then((found) => live && setResults(found));
+    }, 120);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
+
+  const avatarFor = (result: SearchResult) => {
+    const conversation = conversations.find(
+      (candidate) => candidate.id === result.conversationId
+    );
+    const members =
+      conversation?.botIds.flatMap(
+        (id) => bots.find((bot) => bot.id === id) ?? []
+      ) ?? [];
+    if (conversation?.kind === "group") {
+      return <GroupAvatar members={members} size={34} />;
+    }
+    return members[0] ? <BotAvatar mark={members[0].mark} size={34} /> : null;
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-2 px-3 pb-2">
+        <div className="bg-surface flex h-9 flex-1 items-center gap-2 rounded-full px-3">
+          <Search className="text-fg-3" size={15} />
+          <input
+            autoFocus
+            className="selectable placeholder:text-fg-3 h-full flex-1 bg-transparent text-[13.5px] outline-none"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) =>
+              event.key === "Escape" && actions.setSearching(false)
+            }
+            placeholder="Search bots, groups and messages"
+            value={query}
+          />
+        </div>
+        <IconButton
+          label="Close search"
+          onClick={() => actions.setSearching(false)}
+        >
+          <X size={16} />
+        </IconButton>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {query && results.length === 0 && (
+          <p className="text-fg-3 px-3 py-6 text-center text-[13px]">
+            No results
+          </p>
+        )}
+        {results.map((result) => (
+          <button
+            className="hover:bg-surface flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left"
+            key={`${result.kind}-${"itemId" in result ? result.itemId : result.conversationId}`}
+            onClick={() => void actions.select(result.conversationId)}
+            type="button"
+          >
+            {avatarFor(result)}
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2">
+                <span className="truncate text-[13.5px] font-medium">
+                  {result.title}
+                </span>
+                <span className="text-fg-3 ml-auto shrink-0 text-[11.5px]">
+                  {KIND_LABEL[result.kind]}
+                </span>
+              </span>
+              <span className="text-fg-2 block truncate text-[12.5px]">
+                {result.subtitle}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A repo: its chief, with the chief's task bots nested underneath. */
+function ProjectSection({
+  project,
+  selectedId,
+}: {
+  project: Project;
+  selectedId: string | null;
+}) {
+  const [open, setOpen] = useState(true);
+  const conversations = useStore((state) => state.conversations);
+  const taskBotIds = useStore(
+    useShallow((state) =>
+      state.bots
+        .filter((bot) => bot.projectId === project.id && bot.task)
+        .map((bot) => bot.id)
+    )
+  );
+  const chief = conversations.find(
+    (conversation) => conversation.id === `dm:${project.chiefBotId}`
+  );
+  const tasks = taskBotIds.flatMap(
+    (id) =>
+      conversations.find((conversation) => conversation.id === `dm:${id}`) ?? []
+  );
+
+  const menu = (event: React.MouseEvent) =>
+    openMenu(event, [
+      {
+        label: "Show in Finder",
+        icon: <FolderOpen size={15} />,
+        onSelect: () => void api.revealInFinder(project.repoPath),
+      },
+      { separator: true },
+      {
+        label: "Remove project",
+        icon: <Trash2 size={15} />,
+        danger: true,
+        onSelect: async () => {
+          const confirmed = await confirmDialog({
+            title: `Remove ${project.name}?`,
+            message:
+              "Its chief goes, and its task bots are discarded along with their worktrees and branches. The repo itself is untouched.",
+            confirmLabel: "Remove",
+            danger: true,
+          });
+          if (confirmed) {
+            await api.removeProject(project.id);
+          }
+        },
+      },
+    ]);
+
+  return (
+    <section className="mb-1">
+      <button
+        className="text-fg-2 hover:text-fg flex h-8 w-full items-center gap-1.5 px-3 text-[12px] font-medium"
+        onClick={() => setOpen(!open)}
+        onContextMenu={menu}
+        title={project.repoPath}
+        type="button"
+      >
+        <ChevronRight
+          className={cx("transition", open && "rotate-90")}
+          size={13}
+        />
+        <FolderGit2 size={14} />
+        <span className="truncate">{project.name}</span>
+        {tasks.length > 0 ? (
+          <span className="text-fg-3 ml-auto">{tasks.length} working</span>
+        ) : null}
+      </button>
+      {open ? (
+        <>
+          {chief ? (
+            <ConversationRow
+              conversation={chief}
+              selected={chief.id === selectedId}
+            />
+          ) : null}
+          {tasks.map((conversation) => (
+            <ConversationRow
+              conversation={conversation}
+              key={conversation.id}
+              nested
+              selected={conversation.id === selectedId}
+            />
+          ))}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+export function Sidebar() {
+  const conversations = useStore((state) => state.conversations);
+  const selectedId = useStore((state) => state.selectedId);
+  const searching = useStore((state) => state.searching);
+  const userName = useStore((state) => state.settings.userName);
+
+  const projects = useStore((state) => state.projects);
+  const projectBots = useStore(
+    useShallow((state) =>
+      state.bots.filter((bot) => bot.projectId).map((bot) => bot.id)
+    )
+  );
+
+  // Project bots live in their repo's section; everything else is a regular chat.
+  const ordered = useMemo(() => {
+    const inProjects = new Set(projectBots.map((id) => `dm:${id}`));
+    return conversations
+      .filter((conversation) => !inProjects.has(conversation.id))
+      .sort(
+        (a, b) =>
+          Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt
+      );
+  }, [conversations, projectBots]);
+
+  return (
+    <aside className="border-line bg-sidebar flex h-full w-[318px] shrink-0 flex-col border-r">
+      <header className="drag flex h-[54px] shrink-0 items-center gap-1 pr-3 pl-[86px]">
+        <button
+          className="rounded-full"
+          onClick={() =>
+            actions.openModal({ kind: "settings", tab: "general" })
+          }
+          title="Settings"
+          type="button"
+        >
+          <Initials name={userName} />
+        </button>
+        <div className="flex-1" />
+        <IconButton
+          label="Search (⌘F)"
+          onClick={() => actions.setSearching(true)}
+        >
+          <Search size={17} />
+        </IconButton>
+        <IconButton
+          label="New chat (⌘N)"
+          onClick={() => actions.openModal({ kind: "new-chat" })}
+        >
+          <Plus size={19} />
+        </IconButton>
+      </header>
+      {searching ? (
+        <SearchPanel />
+      ) : (
+        <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+          {ordered.length === 0 && projects.length === 0 ? (
+            <div className="text-fg-3 px-6 py-16 text-center text-[13px]">
+              No conversations yet.
+              <br />
+              Press + to add a bot.
+            </div>
+          ) : null}
+          {projects.map((project) => (
+            <ProjectSection
+              key={project.id}
+              project={project}
+              selectedId={selectedId}
+            />
+          ))}
+          {projects.length > 0 && ordered.length > 0 ? (
+            <div className="text-fg-2 flex h-8 items-center px-3 text-[12px] font-medium">
+              Chats
+            </div>
+          ) : null}
+          {ordered.map((conversation) => (
+            <ConversationRow
+              conversation={conversation}
+              key={conversation.id}
+              selected={conversation.id === selectedId}
+            />
+          ))}
+        </nav>
+      )}
+    </aside>
+  );
+}

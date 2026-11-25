@@ -1,0 +1,581 @@
+import {
+  Bot as BotIcon,
+  Cable,
+  ChevronRight,
+  KeyRound,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  User,
+  X,
+} from "lucide-react";
+import type { ReactNode } from "react";
+import { useState } from "react";
+import { GatewayForm } from "@/components/gateway-form";
+import {
+  Button,
+  cx,
+  Field,
+  Group,
+  IconButton,
+  inputClass,
+  Row,
+  Segmented,
+  textareaClass,
+} from "@/components/ui";
+import { api } from "@/lib/bridge";
+import type { SettingsTab } from "@/lib/store";
+import { actions, useStore } from "@/lib/store";
+import type { ConnectorDraft } from "@/shared/api";
+import type { Connector } from "@/shared/types";
+
+const KEY_VALUE_SEPARATOR = /[:=]/u;
+const WHITESPACE = /\s+/u;
+
+const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
+  { id: "general", label: "General", icon: <User size={15} /> },
+  { id: "gateway", label: "AI Gateway", icon: <BotIcon size={15} /> },
+  { id: "permissions", label: "Permissions", icon: <ShieldCheck size={15} /> },
+  { id: "connectors", label: "Connectors", icon: <Cable size={15} /> },
+  { id: "skills", label: "Skills", icon: <Sparkles size={15} /> },
+];
+
+function General() {
+  const settings = useStore((state) => state.settings);
+  const workspaceDir = useStore((state) => state.workspaceDir);
+  const [name, setName] = useState(settings.userName);
+  return (
+    <>
+      <Field
+        hint="Your bots use this when they talk about you."
+        label="Your name"
+      >
+        {(id) => (
+          <input
+            className={inputClass}
+            id={id}
+            onBlur={() => void api.saveSettings({ userName: name.trim() })}
+            onChange={(event) => setName(event.target.value)}
+            value={name}
+          />
+        )}
+      </Field>
+      <Field label="Appearance">
+        {() => (
+          <Segmented
+            onChange={(theme) => void api.saveSettings({ theme })}
+            options={[
+              { value: "system", label: "System" },
+              { value: "light", label: "Light" },
+              { value: "dark", label: "Dark" },
+            ]}
+            value={settings.theme}
+          />
+        )}
+      </Field>
+      <Field
+        hint="Bots keep files here. Everything they download lands in downloads/."
+        label="Workspace"
+      >
+        {() => (
+          <div className="flex items-center gap-2">
+            <code className="selectable bg-surface min-w-0 flex-1 truncate rounded-xl px-3 py-2.5 text-[12px]">
+              {workspaceDir}
+            </code>
+            <Button onClick={() => void api.revealInFinder(workspaceDir)}>
+              Show
+            </Button>
+          </div>
+        )}
+      </Field>
+    </>
+  );
+}
+
+function Permissions() {
+  const policy = useStore((state) => state.settings.commandPolicy);
+  const rules = useStore((state) => state.approvalRules);
+  return (
+    <>
+      <Group
+        caption="Bots run commands in a terminal on this Mac, starting in the workspace folder."
+        title="Execution on this computer"
+      >
+        <Row>
+          <span className="flex-1">Running commands</span>
+          <Segmented
+            onChange={(commandPolicy) =>
+              void api.saveSettings({ commandPolicy })
+            }
+            options={[
+              { value: "ask", label: "Ask every time" },
+              { value: "allow", label: "Always allow" },
+            ]}
+            value={policy}
+          />
+        </Row>
+      </Group>
+      <Group
+        caption="Saved when you choose “Always allow” on an approval."
+        title="Always allowed"
+      >
+        {rules.length === 0 && (
+          <Row className="text-fg-3 justify-center">No saved rules</Row>
+        )}
+        {rules.map((rule) => (
+          <Row key={rule.id}>
+            <KeyRound className="text-fg-3" size={15} />
+            <span className="flex-1">
+              {rule.tool === "run_command"
+                ? "Commands starting with "
+                : `${rule.tool}: `}
+              <code className="font-mono text-[12.5px]">{rule.match}</code>
+            </span>
+            <IconButton
+              className="text-fg-3 size-7"
+              label="Remove rule"
+              onClick={() => void api.deleteApprovalRule(rule.id)}
+            >
+              <X size={14} />
+            </IconButton>
+          </Row>
+        ))}
+      </Group>
+    </>
+  );
+}
+
+const pairs = (text: string) =>
+  Object.fromEntries(
+    text
+      .split("\n")
+      .map((line) => line.split(KEY_VALUE_SEPARATOR))
+      .filter(([key, ...rest]) => key?.trim() && rest.length > 0)
+      .map(([key, ...rest]) => [key?.trim() ?? "", rest.join(":").trim()])
+  );
+const unpairs = (record: Record<string, string>, separator: string) =>
+  Object.entries(record)
+    .map(([key, value]) => `${key}${separator}${value}`)
+    .join("\n");
+
+function ConnectorEditor({
+  connector,
+  onDone,
+}: {
+  connector: Connector | null;
+  onDone: () => void;
+}) {
+  const [kind, setKind] = useState<Connector["kind"]>(
+    connector?.kind ?? "http"
+  );
+  const [name, setName] = useState(connector?.name ?? "");
+  const [description, setDescription] = useState(connector?.description ?? "");
+  const [url, setUrl] = useState(
+    connector?.kind === "http" ? connector.url : ""
+  );
+  const [headers, setHeaders] = useState(
+    connector?.kind === "http" ? unpairs(connector.headers, ": ") : ""
+  );
+  const [command, setCommand] = useState(
+    connector?.kind === "stdio"
+      ? [connector.command, ...connector.args].join(" ")
+      : ""
+  );
+  const [env, setEnv] = useState(
+    connector?.kind === "stdio" ? unpairs(connector.env, "=") : ""
+  );
+  const [result, setResult] = useState<string | null>(null);
+
+  const draft = (): ConnectorDraft => {
+    if (kind === "http") {
+      return {
+        kind,
+        name: name.trim(),
+        description: description.trim(),
+        url: url.trim(),
+        headers: pairs(headers),
+      };
+    }
+    const [program = "", ...args] = command.trim().split(WHITESPACE);
+    return {
+      kind,
+      name: name.trim(),
+      description: description.trim(),
+      command: program,
+      args,
+      env: pairs(env),
+    };
+  };
+
+  return (
+    <div>
+      <button
+        className="text-link mb-3 text-[13px]"
+        onClick={onDone}
+        type="button"
+      >
+        ‹ Connectors
+      </button>
+      <Field label="Name">
+        {(id) => (
+          <input
+            className={inputClass}
+            id={id}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Google Calendar"
+            value={name}
+          />
+        )}
+      </Field>
+      <Field label="What it's for">
+        {(id) => (
+          <input
+            className={inputClass}
+            id={id}
+            onChange={(event) => setDescription(event.target.value)}
+            placeholder="List, search and create events"
+            value={description}
+          />
+        )}
+      </Field>
+      <Field label="Type">
+        {() => (
+          <Segmented
+            onChange={setKind}
+            options={[
+              { value: "http", label: "Remote (URL)" },
+              { value: "stdio", label: "Local (command)" },
+            ]}
+            value={kind}
+          />
+        )}
+      </Field>
+      {kind === "http" ? (
+        <>
+          <Field label="MCP server URL">
+            {(id) => (
+              <input
+                className={`${inputClass} font-mono text-[12.5px]`}
+                id={id}
+                onChange={(event) => setUrl(event.target.value)}
+                placeholder="https://mcp.example.com/mcp"
+                value={url}
+              />
+            )}
+          </Field>
+          <Field
+            hint="One per line, e.g. Authorization: Bearer …"
+            label="Headers"
+          >
+            {(id) => (
+              <textarea
+                className={`${textareaClass} font-mono text-[12.5px]`}
+                id={id}
+                onChange={(event) => setHeaders(event.target.value)}
+                rows={3}
+                value={headers}
+              />
+            )}
+          </Field>
+        </>
+      ) : (
+        <>
+          <Field label="Command">
+            {(id) => (
+              <input
+                className={`${inputClass} font-mono text-[12.5px]`}
+                id={id}
+                onChange={(event) => setCommand(event.target.value)}
+                placeholder="npx -y @modelcontextprotocol/server-memory"
+                value={command}
+              />
+            )}
+          </Field>
+          <Field hint="One per line, e.g. API_TOKEN=…" label="Environment">
+            {(id) => (
+              <textarea
+                className={`${textareaClass} font-mono text-[12.5px]`}
+                id={id}
+                onChange={(event) => setEnv(event.target.value)}
+                rows={3}
+                value={env}
+              />
+            )}
+          </Field>
+        </>
+      )}
+      {result ? (
+        <p className="selectable bg-surface text-fg-2 mt-4 rounded-xl px-3 py-2 text-[12.5px]">
+          {result}
+        </p>
+      ) : null}
+      <div className="mt-5 flex gap-2">
+        <Button
+          onClick={async () => {
+            setResult("Connecting…");
+            const outcome = await api.testConnector(draft());
+            setResult(
+              outcome.ok
+                ? `Connected. ${outcome.tools.length} tools: ${outcome.tools.join(", ")}`
+                : `Couldn't connect: ${outcome.error}`
+            );
+          }}
+        >
+          Test
+        </Button>
+        {connector ? (
+          <Button
+            onClick={() => {
+              void api.deleteConnector(connector.id);
+              onDone();
+            }}
+            variant="danger"
+          >
+            Delete
+          </Button>
+        ) : null}
+        <div className="flex-1" />
+        <Button
+          disabled={
+            !name.trim() || (kind === "http" ? !url.trim() : !command.trim())
+          }
+          onClick={async () => {
+            await api.saveConnector(connector?.id ?? null, draft());
+            onDone();
+          }}
+          variant="primary"
+        >
+          Save
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Connectors() {
+  const connectors = useStore((state) => state.connectors);
+  const [editing, setEditing] = useState<Connector | "new" | null>(null);
+  if (editing) {
+    return (
+      <ConnectorEditor
+        connector={editing === "new" ? null : editing}
+        onDone={() => setEditing(null)}
+      />
+    );
+  }
+  return (
+    <Group
+      caption="Connectors are MCP servers. Turn them on per bot in the bot's details."
+      title="Connectors"
+    >
+      {connectors.map((connector) => (
+        <Row key={connector.id} onClick={() => setEditing(connector)}>
+          <Cable className="text-fg-2" size={16} />
+          <span className="flex-1">
+            <span className="block">{connector.name}</span>
+            <span className="text-fg-3 block truncate text-[12px]">
+              {connector.kind === "http"
+                ? connector.url
+                : [connector.command, ...connector.args].join(" ")}
+            </span>
+          </span>
+          <ChevronRight className="text-fg-3" size={16} />
+        </Row>
+      ))}
+      <Row className="text-link" onClick={() => setEditing("new")}>
+        <Plus size={16} /> Add connector
+      </Row>
+    </Group>
+  );
+}
+
+function Skills() {
+  const skills = useStore((state) => state.skills);
+  return (
+    <Group
+      caption="Cite a skill with / in any chat. Bots load them with read_skill. Teach one by recording a task in a bot's computer view."
+      title="Skills"
+    >
+      {skills.map((skill) => (
+        <Row
+          key={skill.id}
+          onClick={() =>
+            actions.openModal({ kind: "skill", skillId: skill.id })
+          }
+        >
+          <Sparkles className="text-fg-2" size={16} />
+          <span className="flex-1">
+            <span className="block">{skill.name}</span>
+            <span className="text-fg-3 block truncate text-[12px]">
+              {skill.description}
+            </span>
+          </span>
+          <ChevronRight className="text-fg-3" size={16} />
+        </Row>
+      ))}
+      <Row
+        className="text-link"
+        onClick={() => actions.openModal({ kind: "skill", skillId: null })}
+      >
+        <Plus size={16} /> New skill
+      </Row>
+    </Group>
+  );
+}
+
+export function SettingsModal({
+  tab: initial = "general",
+}: {
+  tab?: SettingsTab;
+}) {
+  const [tab, setTab] = useState<SettingsTab>(initial);
+  const close = () => actions.openModal(null);
+  return (
+    <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-6">
+      <button
+        aria-label="Close"
+        className="absolute inset-0 cursor-default"
+        onClick={close}
+        onKeyDown={(event) => event.key === "Escape" && close()}
+        type="button"
+      />
+      <div
+        className="animate-rise bg-raised shadow-float ring-line relative flex h-[min(640px,100%)] w-[min(860px,100%)] overflow-hidden rounded-[22px] ring-1"
+        role="dialog"
+      >
+        <nav className="border-line bg-sidebar flex w-[210px] shrink-0 flex-col gap-0.5 border-r p-3">
+          <div className="mb-3 flex items-center gap-2 px-1">
+            <IconButton
+              className="bg-surface"
+              label="Close settings"
+              onClick={close}
+            >
+              <X size={16} />
+            </IconButton>
+            <span className="text-[15px] font-semibold">Settings</span>
+          </div>
+          {TABS.map((entry) => (
+            <button
+              className={cx(
+                "flex h-9 items-center gap-2.5 rounded-xl px-3 text-left text-[13.5px] transition",
+                tab === entry.id
+                  ? "bg-surface font-medium"
+                  : "text-fg-2 hover:bg-surface/60 hover:text-fg"
+              )}
+              key={entry.id}
+              onClick={() => setTab(entry.id)}
+              type="button"
+            >
+              {entry.icon}
+              {entry.label}
+            </button>
+          ))}
+        </nav>
+        <div className="min-w-0 flex-1 overflow-y-auto p-6">
+          <h2 className="mb-5 text-[20px] font-semibold">
+            {TABS.find((entry) => entry.id === tab)?.label}
+          </h2>
+          {tab === "general" && <General />}
+          {tab === "gateway" && <GatewayForm submitLabel="Save" />}
+          {tab === "permissions" && <Permissions />}
+          {tab === "connectors" && <Connectors />}
+          {tab === "skills" && <Skills />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SkillModal({ skillId }: { skillId: string | null }) {
+  const skill = useStore((state) =>
+    state.skills.find((candidate) => candidate.id === skillId)
+  );
+  const [name, setName] = useState(skill?.name ?? "");
+  const [description, setDescription] = useState(skill?.description ?? "");
+  const [body, setBody] = useState(skill?.body ?? "");
+  const close = () => actions.openModal({ kind: "settings", tab: "skills" });
+  return (
+    <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-6">
+      <div
+        className="animate-rise bg-raised shadow-float ring-line relative flex max-h-full w-[640px] flex-col overflow-hidden rounded-[22px] ring-1"
+        role="dialog"
+      >
+        <div className="flex h-14 shrink-0 items-center gap-2 px-4">
+          <IconButton
+            className="bg-surface"
+            label="Close"
+            onClick={() => actions.openModal(null)}
+          >
+            <X size={16} />
+          </IconButton>
+          <span className="flex-1 text-center text-[15px] font-semibold">
+            {skill ? "Skill" : "New skill"}
+          </span>
+          <Button
+            disabled={!(name.trim() && body.trim())}
+            onClick={async () => {
+              await api.saveSkill(skillId, {
+                name: name.trim(),
+                description: description.trim(),
+                body,
+              });
+              close();
+            }}
+            size="sm"
+            variant="primary"
+          >
+            Save
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+          <Field label="Name">
+            {(id) => (
+              <input
+                className={inputClass}
+                id={id}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Export weekly signups"
+                value={name}
+              />
+            )}
+          </Field>
+          <Field label="When to use it">
+            {(id) => (
+              <input
+                className={inputClass}
+                id={id}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder="Every Monday, or when asked for signup numbers"
+                value={description}
+              />
+            )}
+          </Field>
+          <Field label="Steps">
+            {(id) => (
+              <textarea
+                className={`${textareaClass} font-mono text-[12.5px]`}
+                id={id}
+                onChange={(event) => setBody(event.target.value)}
+                rows={14}
+                value={body}
+              />
+            )}
+          </Field>
+          {skill && (
+            <Button
+              className="mt-4"
+              onClick={() => {
+                void api.deleteSkill(skill.id);
+                close();
+              }}
+              variant="danger"
+            >
+              <Trash2 size={14} /> Delete skill
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,573 @@
+import {
+  AlarmClock,
+  AlertCircle,
+  Brain,
+  Check,
+  ChevronDown,
+  CircleCheck,
+  Copy,
+  FileText,
+  GitPullRequest,
+  Globe,
+  Info,
+  KeyRound,
+  Monitor,
+  Plug,
+  Reply,
+  ShieldCheck,
+  Sparkles,
+  SquareTerminal,
+} from "lucide-react";
+import type { ReactNode } from "react";
+import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { BotAvatar, MarkGlyph } from "@/components/mark";
+import { Markdown } from "@/components/markdown";
+import { closeMenu, openMenu } from "@/components/menu";
+import { Button, cx } from "@/components/ui";
+import { api } from "@/lib/bridge";
+import { bytes } from "@/lib/format";
+import { actions, useBot, useStore } from "@/lib/store";
+import { splitMentions } from "@/shared/mentions";
+import type {
+  ApprovalItem,
+  BotItem,
+  ChoiceItem,
+  ErrorItem,
+  EventIcon,
+  EventItem,
+  FileItem,
+  Item,
+  TakeoverItem,
+  UserItem,
+} from "@/shared/types";
+
+const LETTERS = "ABCDEFGHIJ";
+const REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮"];
+
+/** What "Copy" puts on the clipboard for each kind of message. */
+function copyText(item: Item) {
+  switch (item.kind) {
+    case "user":
+    case "bot":
+    case "event":
+    case "error":
+      return item.text;
+    case "file":
+      return item.file.path;
+    case "choice":
+      return item.question;
+    case "approval":
+      return item.detail;
+    case "takeover":
+      return item.reason;
+  }
+}
+
+/** Reactions, Reply, Copy and Mark as unread, like a long-press in Messages. */
+export function messageMenu(event: React.MouseEvent, item: Item) {
+  const text = copyText(item);
+  openMenu(
+    event,
+    [
+      {
+        label: "Reply",
+        icon: <Reply size={15} />,
+        onSelect: () => actions.setReplyTo(item),
+      },
+      {
+        label: "Copy",
+        icon: <Copy size={15} />,
+        onSelect: () => void navigator.clipboard.writeText(text),
+      },
+      {
+        label: "Mark as unread",
+        icon: <span className="bg-link size-2 rounded-full" />,
+        onSelect: () => {
+          void api.updateConversation(item.conversationId, { unread: true });
+          void actions.select(null);
+        },
+      },
+    ],
+    <div className="border-line mb-1 flex gap-0.5 border-b px-1 pb-1.5">
+      {REACTIONS.map((emoji) => (
+        <button
+          className={cx(
+            "flex size-9 items-center justify-center rounded-full text-[19px] transition hover:scale-110 hover:bg-surface",
+            item.reaction === emoji && "bg-surface-strong"
+          )}
+          key={emoji}
+          onClick={() => {
+            void api.react(item.id, item.reaction === emoji ? null : emoji);
+            closeMenu();
+          }}
+          type="button"
+        >
+          {emoji}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Reaction({ emoji, side }: { emoji?: string; side: "left" | "right" }) {
+  if (!emoji) {
+    return null;
+  }
+  return (
+    <span
+      className={cx(
+        "absolute -top-3 flex size-7 items-center justify-center rounded-full bg-raised text-[15px] shadow-float ring-1 ring-line",
+        side === "right" ? "-left-3" : "-right-3"
+      )}
+    >
+      {emoji}
+    </span>
+  );
+}
+
+function MentionText({ text }: { text: string }) {
+  const names = useStore(
+    useShallow((state) => state.bots.map((bot) => bot.name))
+  );
+  return (
+    <>
+      {splitMentions(text, names).map((part) => (
+        <span
+          className={part.mention ? "font-semibold" : undefined}
+          key={part.at}
+        >
+          {part.text}
+        </span>
+      ))}
+    </>
+  );
+}
+
+export function UserBubble({
+  item,
+  quoted,
+}: {
+  item: UserItem;
+  quoted?: Item;
+}) {
+  return (
+    <div className="flex flex-col items-end gap-1">
+      {item.attachments.map((file) => (
+        <FileChip align="right" file={file} key={file.path} />
+      ))}
+      {item.text ? (
+        <div
+          className="bubble-user selectable bg-bubble-user relative max-w-[72%] rounded-[19px] px-3.5 py-2 text-[14.5px] leading-[1.42] break-words whitespace-pre-wrap text-white"
+          data-item-id={item.id}
+        >
+          {quoted ? (
+            <div className="mb-1 truncate border-l-2 border-white/40 pl-2 text-[12.5px] text-white/75">
+              {quotedText(quoted)}
+            </div>
+          ) : null}
+          <MentionText text={item.text} />
+          <Reaction emoji={item.reaction} side="right" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function quotedText(item: Item) {
+  switch (item.kind) {
+    case "user":
+    case "bot":
+      return item.text;
+    case "file":
+      return item.file.name;
+    case "choice":
+      return item.question;
+    default:
+      return "Message";
+  }
+}
+
+export function BotBubble({ item }: { item: BotItem }) {
+  return (
+    <div
+      className="bg-bubble relative max-w-[72%] rounded-[19px] px-3.5 py-2 text-[14.5px] leading-[1.42] break-words"
+      data-item-id={item.id}
+    >
+      <Markdown text={item.text} />
+      {item.streaming ? (
+        <span className="bg-fg-2 ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-[blink_1s_steps(1)_infinite]" />
+      ) : null}
+      <Reaction emoji={item.reaction} side="left" />
+    </div>
+  );
+}
+
+export function FileChip({
+  file,
+  align = "left",
+}: {
+  file: { path: string; name: string; size: number };
+  align?: "left" | "right";
+}) {
+  const extension = file.name.includes(".")
+    ? (file.name.split(".").pop() ?? "").toLowerCase()
+    : "";
+  return (
+    <button
+      className={cx(
+        "flex max-w-[300px] items-center gap-2.5 rounded-2xl bg-bubble py-2 pr-4 pl-2 text-left transition hover:bg-surface-strong",
+        align === "right" && "self-end"
+      )}
+      onClick={() => actions.openModal({ kind: "file", path: file.path })}
+      type="button"
+    >
+      <span className="bg-raised text-fg-2 ring-line flex h-9 w-8 items-center justify-center rounded-lg text-[9.5px] font-semibold uppercase ring-1">
+        {extension === "md"
+          ? "M↓"
+          : extension.slice(0, 4) || <FileText size={14} />}
+      </span>
+      <span className="min-w-0">
+        <span className="block truncate text-[13.5px] font-medium">
+          {file.name}
+        </span>
+        <span className="text-fg-3 block text-[11.5px]">
+          {bytes(file.size)}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+export function FileMessage({ item }: { item: FileItem }) {
+  return (
+    <div data-item-id={item.id}>
+      <FileChip file={item.file} />
+    </div>
+  );
+}
+
+export function ChoiceCard({ item }: { item: ChoiceItem }) {
+  const answered = item.answer !== null;
+  return (
+    <div
+      className="bg-bubble w-[min(420px,72%)] rounded-[19px] p-2"
+      data-item-id={item.id}
+    >
+      <div className="selectable px-1.5 pt-0.5 pb-2 text-[14.5px] leading-[1.42]">
+        {item.question}
+      </div>
+      <div className="bg-raised overflow-hidden rounded-xl">
+        {item.options.map((option, i) => {
+          const chosen = item.answer === i;
+          return (
+            <button
+              className={cx(
+                "flex min-h-10 w-full items-center gap-2.5 px-3 py-2 text-left text-[13.5px] not-last:border-line not-last:border-b",
+                !answered && "hover:bg-surface",
+                answered && !chosen && "text-fg-3",
+                chosen && "font-medium"
+              )}
+              disabled={answered}
+              key={option}
+              onClick={() => void api.answerChoice(item.id, i)}
+              type="button"
+            >
+              <span
+                className={cx(
+                  "flex size-5 shrink-0 items-center justify-center rounded-md text-[11px]",
+                  chosen ? "bg-accent text-accent-fg" : "bg-surface text-fg-2"
+                )}
+              >
+                {chosen ? <Check size={12} strokeWidth={3} /> : LETTERS[i]}
+              </span>
+              {option}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function StatusPill({
+  tone,
+  children,
+}: {
+  tone: "good" | "bad" | "muted";
+  children: ReactNode;
+}) {
+  return (
+    <span
+      className={cx(
+        "inline-flex h-6 items-center gap-1 rounded-full px-2.5 font-medium text-[12px]",
+        tone === "good" && "bg-success/15 text-success",
+        tone === "bad" && "bg-danger/12 text-danger",
+        tone === "muted" && "bg-surface-strong text-fg-2"
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function ApprovalCard({ item }: { item: ApprovalItem }) {
+  const bot = useBot(item.botId);
+  const pending = item.status === "pending";
+  return (
+    <div className="bg-bubble w-[min(440px,78%)] rounded-[19px] p-3.5">
+      <div className="flex items-center gap-2 text-[14px] font-medium">
+        <ShieldCheck className="text-fg-2" size={16} />
+        Allow {bot?.name ?? "this bot"} to {item.title}?
+      </div>
+      <pre className="selectable bg-raised ring-line mt-2.5 max-h-48 overflow-auto rounded-xl px-3 py-2 font-mono text-[12.5px] break-all whitespace-pre-wrap ring-1">
+        {item.detail}
+      </pre>
+      {pending ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button
+            onClick={() => void api.resolveApproval(item.id, "once")}
+            size="sm"
+            variant="primary"
+          >
+            Allow once
+          </Button>
+          {item.alwaysLabel ? (
+            <Button
+              className="bg-raised ring-line ring-1"
+              onClick={() => void api.resolveApproval(item.id, "always")}
+              size="sm"
+            >
+              Always allow{" "}
+              <code className="font-mono text-[11.5px]">
+                {item.alwaysLabel}
+              </code>
+            </Button>
+          ) : null}
+          <Button
+            onClick={() => void api.resolveApproval(item.id, "deny")}
+            size="sm"
+            variant="ghost"
+          >
+            Deny
+          </Button>
+        </div>
+      ) : (
+        <div className="mt-3">
+          {item.status === "allowed" && (
+            <StatusPill tone="good">
+              <Check size={12} strokeWidth={3} /> Allowed
+            </StatusPill>
+          )}
+          {item.status === "denied" && (
+            <StatusPill tone="bad">Denied</StatusPill>
+          )}
+          {item.status === "expired" && (
+            <StatusPill tone="muted">Expired</StatusPill>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TakeoverCard({ item }: { item: TakeoverItem }) {
+  const bot = useBot(item.botId);
+  const pending = item.status === "pending";
+  return (
+    <div className="bg-bubble w-[min(420px,78%)] rounded-[19px] p-3.5">
+      <div className="flex items-center gap-2 text-[14px] font-medium">
+        <KeyRound className="text-fg-2" size={16} />
+        {bot?.name ?? "Your bot"} needs you on its computer
+      </div>
+      <p className="selectable text-fg-2 mt-1.5 text-[13.5px]">{item.reason}</p>
+      {pending ? (
+        <div className="mt-3 flex gap-2">
+          <Button
+            onClick={() => {
+              actions.openComputer(item.botId);
+              void api.setScreenControl(item.botId, "user");
+            }}
+            size="sm"
+            variant="primary"
+          >
+            <Monitor size={14} /> Take over
+          </Button>
+          <Button
+            className="bg-raised ring-line ring-1"
+            onClick={() => void api.resolveTakeover(item.id)}
+            size="sm"
+          >
+            Done, hand back
+          </Button>
+        </div>
+      ) : (
+        <div className="mt-3">
+          {item.status === "done" ? (
+            <StatusPill tone="good">Handed back</StatusPill>
+          ) : (
+            <StatusPill tone="muted">Expired</StatusPill>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const EVENT_ICONS: Record<EventIcon, ReactNode> = {
+  routine: <AlarmClock size={13} />,
+  "message-out": null,
+  "message-in": null,
+  memory: <Brain size={13} />,
+  file: <FileText size={13} />,
+  terminal: <SquareTerminal size={13} />,
+  browser: <Globe size={13} />,
+  skill: <Sparkles size={13} />,
+  connector: <Plug size={13} />,
+  spawn: null,
+  retire: <CircleCheck size={13} />,
+  git: <GitPullRequest size={13} />,
+  info: <Info size={13} />,
+};
+
+/** Events about another bot read as a sentence with that bot's mark inline. */
+const TARGET_VERBS: Partial<Record<EventIcon, string>> = {
+  "message-out": "Messaged",
+  "message-in": "Message from",
+  spawn: "Spawned",
+};
+
+function EventText({ item }: { item: EventItem }) {
+  const target = useBot(item.targetBotId);
+  const verb = TARGET_VERBS[item.icon];
+  if (verb && target) {
+    return (
+      <>
+        {verb}
+        <MarkGlyph
+          className="mx-0.5 inline-block"
+          mark={target.mark}
+          size={14}
+        />
+        <span className="text-fg-2">{target.name}</span>
+      </>
+    );
+  }
+  return (
+    <>
+      {EVENT_ICONS[item.icon]}
+      <span>{item.text}</span>
+    </>
+  );
+}
+
+export function EventLine({ item }: { item: EventItem }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex flex-col items-center py-1">
+      <button
+        className={cx(
+          "flex max-w-[80%] items-center gap-1.5 text-[12px] text-fg-3",
+          item.detail && "hover:text-fg-2"
+        )}
+        disabled={!item.detail}
+        onClick={() => setOpen(!open)}
+        type="button"
+      >
+        <EventText item={item} />
+        {item.detail ? (
+          <ChevronDown
+            className={cx("transition", open && "rotate-180")}
+            size={12}
+          />
+        ) : null}
+      </button>
+      {open && item.detail ? (
+        <div className="selectable animate-rise bg-surface text-fg-2 mt-1.5 max-w-[70%] rounded-xl px-3 py-2 text-[12.5px] whitespace-pre-wrap">
+          {item.detail}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Several browser/terminal/file steps in a row collapse into one expandable line. */
+export function ActivityLine({ items }: { items: EventItem[] }) {
+  const [open, setOpen] = useState(false);
+  const last = items.at(-1);
+  if (!last) {
+    return null;
+  }
+  if (items.length === 1) {
+    return <EventLine item={last} />;
+  }
+  return (
+    <div className="flex flex-col items-center py-1">
+      <button
+        className="text-fg-3 hover:text-fg-2 flex items-center gap-1.5 text-[12px]"
+        onClick={() => setOpen(!open)}
+        type="button"
+      >
+        {EVENT_ICONS[last.icon]}
+        <span className="max-w-[420px] truncate">{last.text}</span>
+        <span className="bg-surface rounded-full px-1.5 text-[11px]">
+          +{items.length - 1}
+        </span>
+        <ChevronDown
+          className={cx("transition", open && "rotate-180")}
+          size={12}
+        />
+      </button>
+      {open ? (
+        <div className="animate-rise mt-1 flex flex-col items-center gap-0.5">
+          {items.slice(0, -1).map((item) => (
+            <span
+              className="text-fg-3 flex items-center gap-1.5 text-[12px]"
+              key={item.id}
+            >
+              {EVENT_ICONS[item.icon]}
+              {item.text}
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function ErrorLine({ item }: { item: ErrorItem }) {
+  return (
+    <div className="flex justify-center py-1">
+      <div className="selectable bg-danger/10 text-danger flex max-w-[80%] items-start gap-1.5 rounded-xl px-3 py-2 text-[12.5px]">
+        <AlertCircle className="mt-px shrink-0" size={14} />
+        <span>{item.text}</span>
+      </div>
+    </div>
+  );
+}
+
+export function TypingBubble({ botId }: { botId: string }) {
+  const bot = useBot(botId);
+  if (!bot) {
+    return null;
+  }
+  return (
+    <div className="flex items-end gap-2">
+      <BotAvatar mark={bot.mark} size={26} />
+      <div
+        className="bg-bubble flex h-9 items-center gap-1 rounded-[19px] px-3.5"
+        title={`${bot.name} is working`}
+      >
+        {[0, 1, 2].map((dot) => (
+          <span
+            className="bg-fg-3 size-[7px] rounded-full"
+            key={dot}
+            style={{
+              animation: `typing 1.2s ${dot * 0.15}s infinite ease-in-out`,
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}

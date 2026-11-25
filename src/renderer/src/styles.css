@@ -1,0 +1,294 @@
+@import "tailwindcss";
+
+/* Tokens follow the system appearance; Settings → Appearance flips it from main. */
+:root {
+  --bg: #ffffff;
+  --sidebar: #ffffff;
+  --surface: #f2f2f4;
+  --surface-strong: #e8e8eb;
+  --raised: #ffffff;
+  --bubble: #f0f0f2;
+  --bubble-user: #2f7cf6;
+  --text: #1c1c1e;
+  --text-2: #6e6e73;
+  --text-3: #a1a1a6;
+  --line: rgb(60 60 67 / 0.12);
+  --accent: #111113;
+  --accent-text: #ffffff;
+  --link: #2f7cf6;
+  --danger: #e5484d;
+  --success: #34a853;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 28px rgb(0 0 0 / 0.08);
+  --overlay: rgb(0 0 0 / 0.18);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --sidebar: #0b0b0c;
+    --surface: #1c1c1e;
+    --surface-strong: #2c2c2e;
+    --raised: #1c1c1e;
+    --bubble: #232326;
+    --bubble-user: #2f7cf6;
+    --text: #f5f5f7;
+    --text-2: #98989f;
+    --text-3: #636366;
+    --line: rgb(84 84 88 / 0.45);
+    --accent: #f5f5f7;
+    --accent-text: #000000;
+    --link: #5a9bff;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.5);
+    --overlay: rgb(0 0 0 / 0.5);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-surface-strong: var(--surface-strong);
+  --color-raised: var(--raised);
+  --color-bubble: var(--bubble);
+  --color-bubble-user: var(--bubble-user);
+  --color-fg: var(--text);
+  --color-fg-2: var(--text-2);
+  --color-fg-3: var(--text-3);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-text);
+  --color-link: var(--link);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
+    system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --shadow-float: var(--shadow);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    color: var(--text);
+    cursor: default;
+    /* biome-ignore lint/suspicious/useBaseline: Electron ships Chromium, which supports it unprefixed. */
+    user-select: none;
+    background: var(--bg);
+  }
+
+  /* Text people may want to copy stays selectable. */
+  .selectable,
+  input,
+  textarea {
+    cursor: auto;
+    /* biome-ignore lint/suspicious/useBaseline: Electron ships Chromium, which supports it unprefixed. */
+    user-select: text;
+  }
+
+  /* The window has no title bar, so these strips drag it around. */
+  .drag {
+    -webkit-app-region: drag;
+  }
+  .no-drag,
+  .drag button,
+  .drag input,
+  .drag a {
+    -webkit-app-region: no-drag;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--line);
+    background-clip: padding-box;
+    border: 3px solid transparent;
+    border-radius: 999px;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--link);
+    outline-offset: 2px;
+  }
+}
+
+@keyframes float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(var(--tilt, 0deg));
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) rotate(calc(var(--tilt, 0deg) + 4deg));
+  }
+}
+
+@keyframes typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.animate-rise {
+  animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.animate-fade {
+  animation: fade 0.18s ease-out both;
+}
+
+/* Black marks get a faint outline so they don't vanish on dark backgrounds. */
+@media (prefers-color-scheme: dark) {
+  .mark-black {
+    filter: drop-shadow(0 0 0.75px rgb(255 255 255 / 0.6));
+  }
+}
+
+/* Markdown inside chat bubbles and the file viewer. */
+.prose-chat > :first-child {
+  margin-top: 0;
+}
+.prose-chat > :last-child {
+  margin-bottom: 0;
+}
+.prose-chat p {
+  margin: 0.45em 0;
+}
+.prose-chat ul,
+.prose-chat ol {
+  padding-left: 1.3em;
+  margin: 0.4em 0;
+}
+.prose-chat ul {
+  list-style: disc;
+}
+.prose-chat ol {
+  list-style: decimal;
+}
+.prose-chat li {
+  margin: 0.15em 0;
+}
+.prose-chat a {
+  color: var(--link);
+  text-decoration: none;
+}
+.prose-chat a:hover {
+  text-decoration: underline;
+}
+.prose-chat code {
+  padding: 0.1em 0.35em;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  border-radius: 5px;
+}
+.prose-chat pre {
+  padding: 10px 12px;
+  margin: 0.5em 0;
+  overflow-x: auto;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border-radius: 10px;
+}
+.prose-chat pre code {
+  padding: 0;
+  background: none;
+}
+.prose-chat h1,
+.prose-chat h2,
+.prose-chat h3 {
+  margin: 0.9em 0 0.35em;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.prose-chat h1 {
+  font-size: 1.35em;
+}
+.prose-chat h2 {
+  font-size: 1.15em;
+}
+.prose-chat h3 {
+  font-size: 1em;
+}
+.prose-chat table {
+  width: 100%;
+  margin: 0.6em 0;
+  font-size: 0.92em;
+  border-collapse: collapse;
+}
+.prose-chat th {
+  font-weight: 600;
+  text-align: left;
+}
+.prose-chat th,
+.prose-chat td {
+  padding: 6px 8px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.prose-chat td {
+  color: var(--text-2);
+}
+.prose-chat blockquote {
+  padding-left: 10px;
+  margin: 0.5em 0;
+  color: var(--text-2);
+  border-left: 3px solid var(--line);
+}
+.prose-chat hr {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.bubble-user .prose-chat a {
+  color: inherit;
+  text-decoration: underline;
+}
+.bubble-user .prose-chat code,
+.bubble-user .prose-chat pre {
+  background: rgb(255 255 255 / 0.16);
+}
