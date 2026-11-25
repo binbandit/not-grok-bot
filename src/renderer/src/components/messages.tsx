@@ -313,6 +313,9 @@ function StatusPill({
 
 export function ApprovalCard({ item }: { item: ApprovalItem }) {
   const bot = useBot(item.botId);
+  const project = useStore((state) =>
+    state.projects.find((candidate) => candidate.id === bot?.projectId)
+  );
   const pending = item.status === "pending";
   return (
     <div className="bg-bubble w-[min(440px,78%)] rounded-[19px] p-3.5">
@@ -351,6 +354,18 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
           >
             Deny
           </Button>
+          {project && item.tool === "run_command" ? (
+            <button
+              className="text-link w-full pt-0.5 text-left text-[12.5px] hover:underline"
+              onClick={async () => {
+                await api.updateProject(project.id, { commandPolicy: "allow" });
+                await api.resolveApproval(item.id, "once");
+              }}
+              type="button"
+            >
+              Allow all commands in {project.name}
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="mt-3">

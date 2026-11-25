@@ -10,7 +10,7 @@ import {
   X,
 } from "lucide-react";
 import type { KeyboardEvent, MouseEvent, WheelEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog } from "@/components/dialog";
 import { MarkGlyph } from "@/components/mark";
 import { Button, cx, IconButton, inputClass, Segmented } from "@/components/ui";
@@ -18,7 +18,7 @@ import { api, on } from "@/lib/bridge";
 import { bytes } from "@/lib/format";
 import { actions, useBot, useStore } from "@/lib/store";
 import type { ScreenInput } from "@/shared/api";
-import type { ScreenInfo, WorkspaceEntry } from "@/shared/types";
+import type { Changes, ScreenInfo, WorkspaceEntry } from "@/shared/types";
 
 const SPECIAL_KEYS: Record<string, string> = {
   Enter: "Enter",
@@ -525,12 +525,161 @@ function Files({ botId }: { botId: string }) {
   );
 }
 
+type DiffLine = { text: string; kind: "add" | "remove" | "hunk" | "context" };
+type FileDiff = { path: string; lines: DiffLine[] };
+
+const DIFF_HEADER = /^diff --git a\/(?<path>.+?) b\//u;
+const META_LINE =
+  /^(?:index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (?:from|to) )/u;
+
+/** Splits a unified diff into files, dropping the header noise people don't read. */
+function parsePatch(patch: string): FileDiff[] {
+  const files: FileDiff[] = [];
+  for (const line of patch.split("\n")) {
+    const header = DIFF_HEADER.exec(line);
+    if (header?.groups) {
+      files.push({ path: header.groups.path ?? "", lines: [] });
+      continue;
+    }
+    const current = files.at(-1);
+    if (!current || META_LINE.test(line)) {
+      continue;
+    }
+    const kind = line.startsWith("@@")
+      ? "hunk"
+      : line.startsWith("+")
+        ? "add"
+        : line.startsWith("-")
+          ? "remove"
+          : "context";
+    current.lines.push({ text: line, kind });
+  }
+  return files;
+}
+
+/** A project bot's work for review: commits on its branch, then the diff file by file. */
+function ChangesView({ botId }: { botId: string }) {
+  const [changes, setChanges] = useState<Changes | null | undefined>(undefined);
+  const terminal = useStore((state) => state.terminal);
+  const items = useStore((state) => state.items);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: terminal and chat activity are refresh triggers.
+  useEffect(() => {
+    void api.changes(botId).then(setChanges);
+  }, [botId, terminal, items]);
+
+  const files = useMemo(
+    () => parsePatch(changes?.patch ?? ""),
+    [changes?.patch]
+  );
+  if (changes === undefined) {
+    return (
+      <Loader2 className="text-fg-3 mx-auto mt-10 animate-spin" size={18} />
+    );
+  }
+  if (
+    !changes ||
+    (changes.files.length === 0 &&
+      changes.untracked.length === 0 &&
+      changes.commits.length === 0)
+  ) {
+    return (
+      <p className="text-fg-3 py-10 text-center text-[13px]">No changes yet.</p>
+    );
+  }
+  const added = changes.files.reduce((sum, file) => sum + file.added, 0);
+  const removed = changes.files.reduce((sum, file) => sum + file.removed, 0);
+  return (
+    <div
+      className="selectable min-h-0 flex-1 overflow-y-auto px-4 pb-6"
+      data-testid="changes"
+    >
+      <p className="text-fg-2 py-3 text-[12.5px]">
+        {changes.commits.length}{" "}
+        {changes.commits.length === 1 ? "commit" : "commits"} ·{" "}
+        {changes.files.length} {changes.files.length === 1 ? "file" : "files"} ·{" "}
+        <span className="text-success">+{added}</span>{" "}
+        <span className="text-danger">-{removed}</span>
+      </p>
+      {changes.commits.length > 0 ? (
+        <div className="bg-surface mb-4 overflow-hidden rounded-xl">
+          {changes.commits.map((commit) => (
+            <div
+              className="not-last:border-line flex gap-2.5 px-3 py-2 text-[12.5px] not-last:border-b"
+              key={commit.hash}
+            >
+              <code className="text-fg-3 font-mono">{commit.hash}</code>
+              <span className="min-w-0 flex-1 truncate">{commit.subject}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {changes.untracked.length > 0 ? (
+        <p className="text-fg-2 mb-3 text-[12.5px]">
+          New files not yet committed:{" "}
+          <span className="font-mono">{changes.untracked.join(", ")}</span>
+        </p>
+      ) : null}
+      {files.map((file) => {
+        const stats = changes.files.find((entry) => entry.path === file.path);
+        return (
+          <section
+            className="ring-line mb-3 overflow-hidden rounded-xl ring-1"
+            key={file.path}
+          >
+            <header className="bg-surface flex items-center gap-2 px-3 py-2 text-[12.5px]">
+              <span className="min-w-0 flex-1 truncate font-mono">
+                {file.path}
+              </span>
+              {stats ? (
+                <span className="font-mono text-[11.5px]">
+                  <span className="text-success">+{stats.added}</span>{" "}
+                  <span className="text-danger">-{stats.removed}</span>
+                </span>
+              ) : null}
+            </header>
+            <pre className="overflow-x-auto py-1 font-mono text-[11.5px] leading-[1.55]">
+              {file.lines.map((line, i) => (
+                <div
+                  className={cx(
+                    "px-3 whitespace-pre",
+                    line.kind === "add" && "bg-success/12 text-success",
+                    line.kind === "remove" && "bg-danger/10 text-danger",
+                    line.kind === "hunk" && "text-link bg-link/5"
+                  )}
+                  // biome-ignore lint/suspicious/noArrayIndexKey: diff lines have no identity besides their position.
+                  key={i}
+                >
+                  {line.text || " "}
+                </div>
+              ))}
+            </pre>
+          </section>
+        );
+      })}
+      {changes.truncated ? (
+        <p className="text-fg-3 text-center text-[12px]">
+          The diff is too long to show in full.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+type Tab = "screen" | "terminal" | "files" | "changes";
+
 export function ComputerPanel({ botId }: { botId: string }) {
   const bot = useBot(botId);
-  const [tab, setTab] = useState<"screen" | "terminal" | "files">("screen");
+  const [tab, setTab] = useState<Tab>("screen");
   if (!bot) {
     return null;
   }
+  const tabs: { value: Tab; label: string }[] = [
+    { value: "screen", label: "Screen" },
+    { value: "terminal", label: "Terminal" },
+    { value: "files", label: "Files" },
+    ...(bot.projectId ? [{ value: "changes" as const, label: "Changes" }] : []),
+  ];
   return (
     <aside
       className="border-line bg-bg flex h-full w-[560px] shrink-0 flex-col border-l"
@@ -538,17 +687,14 @@ export function ComputerPanel({ botId }: { botId: string }) {
     >
       <header className="drag flex h-[54px] shrink-0 items-center gap-2 px-3">
         <MarkGlyph mark={bot.mark} size={22} />
-        <span className="text-[14px] font-semibold">{bot.name}'s computer</span>
+        <span
+          className="min-w-0 truncate text-[14px] font-semibold"
+          title={`${bot.name}'s computer`}
+        >
+          {bot.name}
+        </span>
         <div className="flex-1" />
-        <Segmented
-          onChange={setTab}
-          options={[
-            { value: "screen", label: "Screen" },
-            { value: "terminal", label: "Terminal" },
-            { value: "files", label: "Files" },
-          ]}
-          value={tab}
-        />
+        <Segmented onChange={setTab} options={tabs} value={tab} />
         <IconButton
           label="Close"
           onClick={() => actions.togglePanel("computer")}
@@ -559,6 +705,7 @@ export function ComputerPanel({ botId }: { botId: string }) {
       {tab === "screen" && <Screen botId={botId} />}
       {tab === "terminal" && <TerminalLog botId={botId} />}
       {tab === "files" && <Files botId={botId} />}
+      {tab === "changes" && <ChangesView botId={botId} />}
     </aside>
   );
 }

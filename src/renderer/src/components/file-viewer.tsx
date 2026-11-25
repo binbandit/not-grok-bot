@@ -1,11 +1,13 @@
 import { FolderOpen, Loader2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Markdown } from "@/components/markdown";
-import { IconButton } from "@/components/ui";
+import { IconButton, useEscape } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { actions } from "@/lib/store";
 
 const MARKDOWN_FILE = /\.(?:md|markdown)$/iu;
+
+const close = () => actions.openModal(null);
 
 type Contents =
   | Awaited<ReturnType<typeof api.readFile>>
@@ -15,7 +17,6 @@ type Contents =
 export function FileViewer({ path }: { path: string }) {
   const [contents, setContents] = useState<Contents | null>(null);
   const name = path.split("/").pop() ?? path;
-  const close = () => actions.openModal(null);
 
   useEffect(() => {
     void api
@@ -29,11 +30,7 @@ export function FileViewer({ path }: { path: string }) {
       );
   }, [path]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  useEscape(close);
 
   return (
     <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-8">

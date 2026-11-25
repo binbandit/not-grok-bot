@@ -11,6 +11,7 @@ import {
   Monitor,
   Play,
   Plus,
+  SquareTerminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -514,7 +515,10 @@ function ProjectCard({ project }: { project: Project }) {
   );
   return (
     <>
-      <Group title="Project">
+      <Group
+        caption="Task bots work in their own worktrees, but their commands still run on this Mac."
+        title="Project"
+      >
         <Row onClick={() => void api.revealInFinder(project.repoPath)}>
           <FolderGit2 className="text-fg-2" size={16} />
           <span className="min-w-0 flex-1">
@@ -530,6 +534,19 @@ function ProjectCard({ project }: { project: Project }) {
           <code className="text-fg-2 font-mono text-[12.5px]">
             {project.baseBranch}
           </code>
+        </Row>
+        <Row>
+          <SquareTerminal className="text-fg-2" size={16} />
+          <span className="flex-1">Run commands without asking</span>
+          <Toggle
+            checked={project.commandPolicy === "allow"}
+            label="Run commands without asking"
+            onChange={(allow) =>
+              void api.updateProject(project.id, {
+                commandPolicy: allow ? "allow" : "ask",
+              })
+            }
+          />
         </Row>
       </Group>
       <Group

@@ -23,6 +23,7 @@ import {
   Row,
   Segmented,
   textareaClass,
+  useEscape,
 } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import type { SettingsTab } from "@/lib/store";
@@ -424,20 +425,24 @@ function Skills() {
   );
 }
 
+const closeModals = () => actions.openModal(null);
+const backToSkills = () =>
+  actions.openModal({ kind: "settings", tab: "skills" });
+
 export function SettingsModal({
   tab: initial = "general",
 }: {
   tab?: SettingsTab;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initial);
-  const close = () => actions.openModal(null);
+  const close = closeModals;
+  useEscape(close);
   return (
     <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-6">
       <button
         aria-label="Close"
         className="absolute inset-0 cursor-default"
         onClick={close}
-        onKeyDown={(event) => event.key === "Escape" && close()}
         type="button"
       />
       <div
@@ -494,7 +499,8 @@ export function SkillModal({ skillId }: { skillId: string | null }) {
   const [name, setName] = useState(skill?.name ?? "");
   const [description, setDescription] = useState(skill?.description ?? "");
   const [body, setBody] = useState(skill?.body ?? "");
-  const close = () => actions.openModal({ kind: "settings", tab: "skills" });
+  const close = backToSkills;
+  useEscape(closeModals);
   return (
     <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-6">
       <div
