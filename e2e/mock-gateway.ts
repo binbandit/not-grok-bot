@@ -60,20 +60,25 @@ async function body(request: IncomingMessage) {
   return JSON.parse(Buffer.concat(parts).toString("utf8") || "{}") as {
     messages?: Message[];
     stream?: boolean;
+    model?: string;
   };
 }
 
 export async function startMockGateway(): Promise<{
   url: string;
   server: Server;
+  /** The model each chat request asked for, in order. */
+  models: string[];
 }> {
+  const models: string[] = [];
   const server = createServer(async (request, response) => {
     if (request.url?.endsWith("/models")) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ data: [{ id: "mock-model" }] }));
       return;
     }
-    const { messages = [], stream } = await body(request);
+    const { messages = [], stream, model } = await body(request);
+    models.push(model ?? "");
     const answer = textOf(messages.at(-1)).includes("single word")
       ? { text: "ready" }
       : reply(messages);
@@ -126,5 +131,6 @@ export async function startMockGateway(): Promise<{
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
     server,
+    models,
   };
 }
