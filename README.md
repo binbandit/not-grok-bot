@@ -1,0 +1,69 @@
+# Not Grok Bot
+
+AI teammates that do real work, on any AI gateway you already use.
+
+Not Grok Bot is a macOS desktop app in the spirit of xAI's Grok Bot, but it isn't Grok Bot. You message bots like coworkers. Each one has a job, a computer of its own (a browser screen, a terminal and a folder), memory, and routines. Bots hand work to each other, and anything risky waits for your approval. It runs on whatever OpenAI-compatible endpoint you point it at.
+
+## What it does
+
+- **Bots you can text.** iMessage-style chats. Each bot has its own mark (a colored shape with eyes), a job and instructions you can edit. Seven ready-made bots ship with the app, or you can make your own.
+- **A computer per bot.** Every bot gets a Chromium screen it drives with snapshot refs, so any tool-calling model can use it. All screens share one browser profile, so a login done once works for every bot. Open the computer view to watch it live, take control for logins and CAPTCHAs, or **Teach a task**: do it once while recording, and the bot drafts a reusable skill from your demonstration.
+- **Approvals.** Shell commands ask first (Allow once / Always allow `git` / Deny). An "Always allow" rule never covers chained commands like `git status && rm -rf ~`. Opening pull requests and discarding work also need your OK.
+- **Teamwork.** Bots message each other (`message_bot`), and group chats route by `@mention`. A bot can't bounce work back to someone who is waiting on it.
+- **Memory, routines and skills.** Bots save facts they learn, run cron routines while the app is open, and load skills you cite with `/` in the composer.
+- **Connectors.** Add MCP servers (remote URL or local command) and switch them on per bot.
+
+### Projects: a chief per repo, with temporary task bots
+
+Add a git repo from **New chat → Add a project**. Each project gets a **Chief** that works in the repo's main checkout. Ask the chief for work and it splits it into focused tasks, then spawns a **task bot** for each one:
+
+- Each task bot gets its own branch (`ngb/<task>`) and its own git worktree, so they work in parallel without touching your checkout.
+- A task bot reads the code, makes the change, runs your tests and lint, commits, opens a pull request with `gh` (after you approve), and reports back to the chief. If it forgets to report, its last message is passed to the chief anyway.
+- **When the work is merged, the task bot retires.** The app checks every 45 seconds: the PR state via `gh` for GitHub repos, or whether the branch has landed on the base branch for local ones. A retired bot's worktree, branch and chat are removed, and a note stays in the chief's chat. You can also retire or discard a task bot yourself from its details.
+
+## Any AI gateway
+
+Settings → AI Gateway takes a base URL, a key and a model. Presets:
+
+| Gateway               | Base URL                                                          |
+| --------------------- | ----------------------------------------------------------------- |
+| OpenAI                | `https://api.openai.com/v1`                                       |
+| OpenRouter            | `https://openrouter.ai/api/v1`                                    |
+| Vercel AI Gateway     | `https://ai-gateway.vercel.sh/v1`                                 |
+| Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat` |
+| LiteLLM               | `http://localhost:4000/v1`                                        |
+| Ollama                | `http://localhost:11434/v1`                                       |
+| LM Studio             | `http://localhost:1234/v1`                                        |
+
+Anything else that speaks the Chat Completions API works with **Custom**. The model needs tool calling. "Model can see images" lets bots look at screenshots of their screen. The key is encrypted with the macOS keychain (Electron `safeStorage`).
+
+## Running it
+
+```sh
+bun install
+bun run dev        # app with hot reload
+bun run dist       # signed .dmg in release/ (dist:dir builds an unpacked app)
+```
+
+Projects need `git`. Pull requests need the GitHub CLI (`gh auth login`). The app picks up your login shell's `PATH`, so Homebrew tools work when it's opened from Finder.
+
+## Development
+
+```sh
+bun run typecheck  # main/preload and renderer
+bun run check      # Ultracite (Biome) lint + format
+bun run test       # unit tests (bun test)
+bun run e2e        # builds, then drives the real app against a scripted mock gateway
+```
+
+### How it's put together
+
+- `src/main`: the Electron main process, which is the source of truth.
+  - `agent/`: the run loop (AI SDK `streamText` with tools), history building, instructions, approvals, and the project tools for chiefs and task bots.
+  - `computer/`: offscreen Chromium screens, the in-page snapshot script, the terminal, and workspaces.
+  - `projects.ts` and `git.ts`: repos, worktrees, merge detection and retiring.
+  - `store.ts`: everything persists in one SQLite file (`node:sqlite`), as JSON documents plus a chat items table.
+- `src/preload`: a two-function bridge (`invoke`, `on`).
+- `src/renderer`: React, Tailwind and Zustand. The UI talks to main through the typed `Api` contract in `src/shared/api.ts`.
+
+Data lives in `~/Library/Application Support/Not Grok Bot` (set `NGB_DATA_DIR` to use another folder). The shared computer folder is `Computer/` inside it, and task worktrees are in `Worktrees/`.

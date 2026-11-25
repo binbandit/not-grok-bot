@@ -1,0 +1,75 @@
+{
+  "name": "not-grok-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI teammates that do real work, on any AI gateway.",
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "build": "electron-vite build",
+    "check": "ultracite check",
+    "dev": "electron-vite dev",
+    "dist": "electron-vite build && electron-builder --mac",
+    "dist:dir": "electron-vite build && electron-builder --mac --dir",
+    "e2e": "electron-vite build && playwright test",
+    "fix": "ultracite fix",
+    "start": "electron-vite preview",
+    "test": "bun test --tsconfig-override tsconfig.node.json src",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json"
+  },
+  "dependencies": {
+    "@ai-sdk/mcp": "2.0.104",
+    "@ai-sdk/openai-compatible": "3.0.94",
+    "ai": "7.0.181",
+    "croner": "11.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/bun": "1.4.5",
+    "@types/node": "^26.6.10",
+    "@types/react": "19.3.2",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "lucide-react": "1.80.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "ultracite": "8.3.1",
+    "vite": "8.3.8",
+    "zustand": "5.1.0"
+  },
+  "build": {
+    "appId": "dev.notgrokbot.app",
+    "productName": "Not Grok Bot",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "out/**",
+      "resources/icon.png",
+      "package.json"
+    ],
+    "mac": {
+      "icon": "resources/icon.png",
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg"
+      ]
+    }
+  },
+  "productName": "Not Grok Bot",
+  "trustedDependencies": [
+    "electron",
+    "esbuild"
+  ]
+}
