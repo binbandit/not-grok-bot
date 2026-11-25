@@ -163,47 +163,7 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
       targetBotId: bot.id,
     });
 
-  return {
-    open_pull_request: tool({
-      description:
-        "Push your branch and open a pull request into the base branch. Commit your work first. The human approves this.",
-      inputSchema: z.object({
-        title: z.string(),
-        body: z.string().describe("What changed, why, and how you verified it"),
-      }),
-      execute: async ({ title, body }) => {
-        const allowed = await approvals.request({
-          botId: bot.id,
-          conversationId,
-          signal,
-          tool: "open_pull_request",
-          title: "open a pull request",
-          detail: `${title}\n${bot.task.branch} → ${project.baseBranch}`,
-        });
-        if (!allowed) {
-          return "The human didn't approve opening the pull request. Ask them what to change.";
-        }
-        const url = await openPullRequest(
-          bot.task.worktreePath,
-          bot.task.branch,
-          project.baseBranch,
-          title,
-          body
-        );
-        projects.setTask(bot, { status: "review", prUrl: url });
-        chat.post({
-          kind: "event",
-          conversationId,
-          botId: bot.id,
-          icon: "git",
-          text: "Opened a pull request",
-          detail: url,
-        });
-        tellChief(`${bot.name} opened a pull request`, url);
-        return `Opened ${url}. Report to your chief, then wait for review.`;
-      },
-    }),
-
+  const reporting: ToolSet = {
     report_to_chief: tool({
       description:
         "Tell your chief where things stand. Use status done when the work is ready to merge (with or without a pull request), blocked when you need a decision, or update for progress.",
@@ -253,5 +213,52 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
         return "Sent to your chief.";
       },
     }),
+  };
+  if (!project.remote) {
+    // Nowhere to push: the human merges the branch locally.
+    return reporting;
+  }
+  return {
+    open_pull_request: tool({
+      description:
+        "Push your branch and open a pull request into the base branch. Commit your work first. The human approves this.",
+      inputSchema: z.object({
+        title: z.string(),
+        body: z.string().describe("What changed, why, and how you verified it"),
+      }),
+      execute: async ({ title, body }) => {
+        const allowed = await approvals.request({
+          botId: bot.id,
+          conversationId,
+          signal,
+          tool: "open_pull_request",
+          title: "open a pull request",
+          detail: `${title}\n${bot.task.branch} → ${project.baseBranch}`,
+        });
+        if (!allowed) {
+          return "The human didn't approve opening the pull request. Ask them what to change.";
+        }
+        const url = await openPullRequest(
+          bot.task.worktreePath,
+          bot.task.branch,
+          project.baseBranch,
+          title,
+          body
+        );
+        projects.setTask(bot, { status: "review", prUrl: url });
+        chat.post({
+          kind: "event",
+          conversationId,
+          botId: bot.id,
+          icon: "git",
+          text: "Opened a pull request",
+          detail: url,
+        });
+        tellChief(`${bot.name} opened a pull request`, url);
+        return `Opened ${url}. Report to your chief, then wait for review.`;
+      },
+    }),
+
+    ...reporting,
   };
 }

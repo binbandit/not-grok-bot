@@ -55,6 +55,8 @@ export type Project = {
   repoPath: string;
   /** The branch task bots start from and merge back into. */
   baseBranch: string;
+  /** Where `origin` points. Without one, work is merged locally instead of through pull requests. */
+  remote?: string | null;
   chiefBotId: string;
   /** "allow" lets this project's bots run commands without asking. */
   commandPolicy?: "ask" | "allow";

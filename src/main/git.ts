@@ -35,7 +35,20 @@ export async function inspectRepo(path: string) {
   ]).catch(() => "");
   const current = await git(root, ["branch", "--show-current"]).catch(() => "");
   const baseBranch = remoteHead.replace(ORIGIN_PREFIX, "") || current || "main";
-  return { root, name: basename(root), baseBranch };
+  return {
+    root,
+    name: basename(root),
+    baseBranch,
+    remote: await remoteUrl(root),
+  };
+}
+
+/** Where `origin` points, or null for a repo with nowhere to push. */
+export function remoteUrl(repo: string) {
+  return git(repo, ["remote", "get-url", "origin"]).then(
+    (url) => url || null,
+    () => null
+  );
 }
 
 /**

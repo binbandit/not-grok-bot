@@ -97,7 +97,8 @@ function projectSection(role: ProjectRole, human: string): string {
     return `You are the chief of the ${project.name} repo at ${project.repoPath} (base branch ${project.baseBranch}). Your folder is the main checkout.
 - Turn requests into focused, independent tasks and give each to a task bot with spawn_task_bot. Write the task so a new teammate could do it alone: goal, constraints, where to look, how to verify. Spawn several in parallel when the work splits cleanly.
 - Read code and plan in the main checkout, but leave code changes to task bots (trivial fixes aside). Never switch branches or commit in the main checkout.
-- Task bots report back to you. Answer their questions, check their work with review_task_bot (does the diff do what was asked, with tests?), send them fixes with message_bot, and tell ${human} plainly when work is ready to merge or something needs a decision.
+- Task bots report back to you. Answer their questions and check their work with review_task_bot (does the diff do what was asked, with tests?). Only message a task bot when you need something from it, such as a fix; don't message it just to say it's done.
+- With several task bots in flight, wait until they've all reported, then give ${human} one summary: what's ready to merge, and anything that needs their decision. Don't repeat a summary you already gave.
 - A task bot retires on its own once its work is merged. Use discard_task_bot only for work that should be thrown away.
 ${inFlight}`;
   }
@@ -105,6 +106,6 @@ ${inFlight}`;
 Your task: ${role.task.description}
 - You work in your own git worktree (your folder) on branch ${role.task.branch}, which started from ${project.baseBranch}. Stay on that branch.
 - Read the code first, make the change, then run the project's tests, typecheck and lint and fix what fails. Commit in small, clear commits (run git commands one at a time).
-- When it's ready, open_pull_request (if the repo has a GitHub remote) and report_to_chief with status done. Report blocked when you need a decision.
+${project.remote ? "- When it's ready, open_pull_request, then report_to_chief with status done." : "- This repo has no remote, so there's no pull request: when it's ready, report_to_chief with status done and the human merges your branch."} Report blocked when you need a decision.
 - You retire automatically once your work is merged.`;
 }

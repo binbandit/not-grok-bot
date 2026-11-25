@@ -6,6 +6,7 @@ import {
   inspectRepo,
   isMergedLocally,
   pullRequestState,
+  remoteUrl,
   removeWorktree,
 } from "@/git";
 import type { Services } from "@/services";
@@ -134,6 +135,7 @@ export function createProjects(
         name: repo.name,
         repoPath: repo.root,
         baseBranch: repo.baseBranch,
+        remote: repo.remote,
         chiefBotId: chief.id,
         createdAt: Date.now(),
       };
@@ -147,10 +149,15 @@ export function createProjects(
       description: string,
       name?: string
     ): Promise<TaskBot> {
-      const project = projectOf(chief);
-      if (!project) {
+      const found = projectOf(chief);
+      if (!found) {
         throw new Error("Only a project's chief can spawn task bots.");
       }
+      // A remote may have been added since the project was; look again.
+      const project = store.projects.put({
+        ...found,
+        remote: await remoteUrl(found.repoPath),
+      });
       const taken = new Set(store.bots.all().map((other) => other.name));
       const base = taskSlug(name || description);
       let slug = base;
