@@ -349,6 +349,8 @@ export type SearchResult =
       kind: "message";
       conversationId: string;
       itemId: string;
+      /** The bot that wrote it; absent for your own messages. */
+      botId?: string;
       title: string;
       subtitle: string;
     };

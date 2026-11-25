@@ -209,6 +209,14 @@ function SearchPanel() {
   }, [query]);
 
   const avatarFor = (result: SearchResult) => {
+    // A bot's message shows that bot; everything else shows the chat it's in.
+    const author =
+      result.kind === "message" && result.botId
+        ? bots.find((bot) => bot.id === result.botId)
+        : undefined;
+    if (author) {
+      return <BotAvatar mark={author.mark} size={34} />;
+    }
     const conversation = conversations.find(
       (candidate) => candidate.id === result.conversationId
     );

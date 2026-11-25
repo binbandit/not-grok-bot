@@ -14,22 +14,13 @@ import {
 import { changesSince } from "@/git";
 import { isTaskBot } from "@/projects";
 import { nextRun } from "@/scheduler";
+import { search } from "@/search";
 import type { Services } from "@/services";
 import type { Handlers } from "@/shared/api";
-import type { Item, SearchResult } from "@/shared/types";
+import type { Item } from "@/shared/types";
 import { directConversationId } from "@/store";
 
 const LETTERS = "ABCDEFGHIJ";
-const PREVIEW_CHARS = 64;
-
-/** "…you've got no research flag, @Design t…" around the first match. */
-function snippet(text: string, query: string) {
-  const flat = text.replace(/\s+/gu, " ");
-  const at = flat.toLowerCase().indexOf(query.toLowerCase());
-  const start = Math.max(0, at - 24);
-  const piece = flat.slice(start, start + PREVIEW_CHARS);
-  return `${start > 0 ? "…" : ""}${piece}${start + PREVIEW_CHARS < flat.length ? "…" : ""}`;
-}
 
 export function createApi(
   services: Services,
@@ -40,17 +31,6 @@ export function createApi(
   }
 ): Handlers {
   const { store, chat, screens, workspace } = services;
-
-  const conversationTitle = (conversationId: string) => {
-    const conversation = store.conversations.get(conversationId);
-    if (!conversation) {
-      return "";
-    }
-    const names = conversation.botIds.map(
-      (id) => store.bots.get(id)?.name ?? "Bot"
-    );
-    return conversation.name ?? names.join(", ");
-  };
 
   /** The bot folder a path belongs to; the renderer may only touch files inside one. */
   const knownFolder = (path: string) => {
@@ -87,60 +67,7 @@ export function createApi(
 
     listItems: (conversationId) => store.items.recent(conversationId, 600),
 
-    search: (query) => {
-      const needle = query.trim().toLowerCase();
-      if (!needle) {
-        return [];
-      }
-      const results: SearchResult[] = [];
-      for (const conversation of store.conversations.all()) {
-        const title = conversationTitle(conversation.id);
-        if (
-          conversation.kind === "group" &&
-          title.toLowerCase().includes(needle)
-        ) {
-          results.push({
-            kind: "group",
-            conversationId: conversation.id,
-            title,
-            subtitle: "Group chat",
-          });
-        }
-      }
-      for (const bot of store.bots.all()) {
-        if (`${bot.name} ${bot.role}`.toLowerCase().includes(needle)) {
-          results.push({
-            kind: "agent",
-            conversationId: directConversationId(bot.id),
-            botId: bot.id,
-            title: bot.name,
-            subtitle: bot.role,
-          });
-        }
-      }
-      for (const item of store.items.search(needle)) {
-        if (
-          (item.kind === "user" || item.kind === "bot") &&
-          store.conversations.get(item.conversationId)
-        ) {
-          const title = conversationTitle(item.conversationId);
-          const group =
-            store.conversations.get(item.conversationId)?.kind === "group";
-          results.push({
-            kind: "message",
-            conversationId: item.conversationId,
-            itemId: item.id,
-            title: group
-              ? `In ${title}`
-              : item.kind === "user"
-                ? `You to ${title}`
-                : `${title} to you`,
-            subtitle: snippet(item.text, needle),
-          });
-        }
-      }
-      return results;
-    },
+    search: (query) => search(store, query),
 
     saveSettings: (patch) => {
       store.saveSettings({ ...store.settings(), ...patch });
