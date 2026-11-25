@@ -77,6 +77,34 @@ export function createProjects(
     deps.syncRoutines();
   }
 
+  /** A pull request closed without merging sends the task back to work; both chats hear about it. */
+  function closedUnmerged(bot: TaskBot) {
+    const url = bot.task.prUrl ?? "";
+    store.bots.put({
+      ...bot,
+      task: { ...bot.task, status: "working", prUrl: null },
+    });
+    for (const [conversationId, text] of [
+      [
+        directConversationId(bot.task.chiefId),
+        `${bot.name}'s pull request was closed without merging`,
+      ],
+      [
+        directConversationId(bot.id),
+        "Your pull request was closed without merging",
+      ],
+    ] as const) {
+      chat.post({
+        kind: "event",
+        conversationId,
+        botId: bot.id,
+        icon: "git",
+        text,
+        detail: url,
+      });
+    }
+  }
+
   return {
     taskBotsOf,
 
@@ -186,17 +214,24 @@ export function createProjects(
       const checks = store.projects.all().flatMap((project) =>
         taskBotsOf(project.id).map(async (bot) => {
           const { task } = bot;
-          const merged = task.prUrl
-            ? (await pullRequestState(task.worktreePath, task.prUrl)) ===
-              "MERGED"
-            : await isMergedLocally(
+          if (!task.prUrl) {
+            if (
+              await isMergedLocally(
                 project.repoPath,
                 task.branch,
                 project.baseBranch,
                 task.startCommit
-              );
-          if (merged) {
+              )
+            ) {
+              await retire(bot, "merged");
+            }
+            return;
+          }
+          const state = await pullRequestState(task.worktreePath, task.prUrl);
+          if (state === "MERGED") {
             await retire(bot, "merged");
+          } else if (state === "CLOSED") {
+            closedUnmerged(bot);
           }
         })
       );

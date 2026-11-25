@@ -1,11 +1,13 @@
 import type {
   Bot,
+  Changes,
   Connector,
   Conversation,
   FileRef,
   GatewayPresetId,
   Item,
   Mark,
+  Project,
   Routine,
   ScreenInfo,
   SearchResult,
@@ -93,9 +95,15 @@ export type Api = {
     { conversationId: string } | { error: string } | null
   >;
   removeProject: (id: string) => Promise<void>;
+  updateProject: (
+    id: string,
+    patch: Partial<Pick<Project, "commandPolicy">>
+  ) => Promise<void>;
   /** The human says a task bot's work is merged (or done): it retires. */
   retireTask: (botId: string, outcome: "merged" | "discarded") => Promise<void>;
   checkMerges: () => Promise<void>;
+  /** A project bot's work so far, for review. Null for bots outside projects. */
+  changes: (botId: string) => Promise<Changes | null>;
   createGroup: (botIds: string[], name: string | null) => Promise<Conversation>;
   updateConversation: (
     id: string,

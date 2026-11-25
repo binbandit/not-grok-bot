@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { promisify } from "node:util";
+import type { Changes } from "@/shared/types";
 
 // Thin wrappers over git and the GitHub CLI for repos and task worktrees.
 
@@ -171,4 +172,41 @@ export async function openPullRequest(
       { cause: error }
     );
   }
+}
+
+const PATCH_LIMIT = 400_000;
+const TAB = "\t";
+
+/** Everything changed since `base` (a commit, or HEAD for just uncommitted work), including untracked files. */
+export async function changesSince(
+  cwd: string,
+  base: string
+): Promise<Changes> {
+  const [numstat, patch, log, untracked] = await Promise.all([
+    git(cwd, ["diff", "--numstat", base]),
+    git(cwd, ["diff", "--no-color", "--no-ext-diff", base]),
+    base === "HEAD"
+      ? Promise.resolve("")
+      : git(cwd, ["log", "--format=%h%x09%s", `${base}..HEAD`]),
+    git(cwd, ["ls-files", "--others", "--exclude-standard"]),
+  ]);
+  const lines = (text: string) => (text ? text.split("\n") : []);
+  return {
+    commits: lines(log).map((line) => {
+      const [hash = "", ...subject] = line.split(TAB);
+      return { hash, subject: subject.join(TAB) };
+    }),
+    files: lines(numstat).map((line) => {
+      const [added = "0", removed = "0", ...path] = line.split(TAB);
+      // Binary files report "-" for both counts.
+      return {
+        path: path.join(TAB),
+        added: Number(added) || 0,
+        removed: Number(removed) || 0,
+      };
+    }),
+    untracked: lines(untracked),
+    patch: patch.slice(0, PATCH_LIMIT),
+    truncated: patch.length > PATCH_LIMIT,
+  };
 }

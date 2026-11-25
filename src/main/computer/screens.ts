@@ -36,7 +36,12 @@ type Screen = {
   lastFrame: NativeImage | null;
   recording: string[] | null;
   typed: string;
+  /** Keys typed before the page had focus, replayed in order once it does. */
+  pendingKeys: Electron.KeyboardInputEvent[] | null;
 };
+
+/** How long to wait for an offscreen page to take focus before replaying keys anyway. */
+const FOCUS_SETTLE_MS = 150;
 
 const START_PAGE = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
 <html><head><title>New Tab</title><style>
@@ -129,6 +134,7 @@ export function createScreens(emit: Emit, downloadsDir: string) {
       lastFrame: null,
       recording: null,
       typed: "",
+      pendingKeys: null,
     };
     screens.set(botId, screen);
 
@@ -246,6 +252,32 @@ export function createScreens(emit: Emit, downloadsDir: string) {
     return point;
   }
 
+  /**
+   * An offscreen page takes a moment to gain focus, and keys sent before then
+   * vanish. Until it reports focus, hold keys and replay them in order.
+   */
+  function typeKey(screen: Screen, event: Electron.KeyboardInputEvent) {
+    const contents = screen.window.webContents;
+    if (!screen.pendingKeys && contents.isFocused()) {
+      contents.sendInputEvent(event);
+      return;
+    }
+    if (!screen.pendingKeys) {
+      screen.pendingKeys = [];
+      const replay = () => {
+        const keys = screen.pendingKeys ?? [];
+        screen.pendingKeys = null;
+        for (const key of keys) {
+          contents.sendInputEvent(key);
+        }
+      };
+      contents.once("focus", replay);
+      setTimeout(replay, FOCUS_SETTLE_MS);
+      contents.focus();
+    }
+    screen.pendingKeys.push(event);
+  }
+
   function flushTyping(screen: Screen) {
     if (screen.recording && screen.typed) {
       screen.recording.push(`Typed "${screen.typed}"`);
@@ -354,9 +386,10 @@ export function createScreens(emit: Emit, downloadsDir: string) {
         return;
       }
       const contents = screen.window.webContents;
-      contents.focus();
       switch (input.type) {
         case "mouseDown":
+          // Focus follows clicks. Refocusing on every key would drop keystrokes while focus settles.
+          contents.focus();
           if (screen.recording) {
             flushTyping(screen);
             const target = (await contents.executeJavaScript(
@@ -404,7 +437,7 @@ export function createScreens(emit: Emit, downloadsDir: string) {
             flushTyping(screen);
             screen.recording.push(`Pressed ${input.keyCode}`);
           }
-          contents.sendInputEvent({
+          typeKey(screen, {
             type: "keyDown",
             keyCode: input.keyCode,
             modifiers: input.modifiers,
@@ -412,7 +445,7 @@ export function createScreens(emit: Emit, downloadsDir: string) {
           return;
         }
         case "keyUp":
-          contents.sendInputEvent({
+          typeKey(screen, {
             type: "keyUp",
             keyCode: input.keyCode,
             modifiers: input.modifiers,
@@ -420,7 +453,7 @@ export function createScreens(emit: Emit, downloadsDir: string) {
           return;
         case "char":
           screen.typed += input.keyCode;
-          contents.sendInputEvent({ type: "char", keyCode: input.keyCode });
+          typeKey(screen, { type: "char", keyCode: input.keyCode });
           return;
       }
     },
@@ -428,6 +461,9 @@ export function createScreens(emit: Emit, downloadsDir: string) {
     setControl(botId: string, by: "bot" | "user") {
       const screen = open(botId);
       screen.controlledBy = by;
+      if (by === "user") {
+        screen.window.webContents.focus();
+      }
       announce(screen);
     },
 

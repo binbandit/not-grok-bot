@@ -1,12 +1,21 @@
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createWorktree,
   inspectRepo,
   isMergedLocally,
+  openPullRequest,
+  pullRequestState,
   removeWorktree,
 } from "@/git";
 import { taskSlug } from "@/projects";
@@ -59,6 +68,57 @@ test("a task branch counts as merged only once its own work lands on the base br
   await removeWorktree(repo, worktree, "ngb/add-greeting");
   expect(existsSync(worktree)).toBe(false);
   expect(git(repo, "branch", "--list", "ngb/add-greeting")).toBe("");
+});
+
+test("a task branch ships as a pull request, and its state is read back from gh", async () => {
+  const origin = join(scratch, "origin.git");
+  const shipRepo = join(scratch, "ship");
+  const shipTree = join(scratch, "worktrees", "ship-docs");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  execFileSync("git", ["init", "-q", "-b", "main", shipRepo]);
+  writeFileSync(join(shipRepo, "README.md"), "ship\n");
+  git(shipRepo, "add", ".");
+  git(shipRepo, "commit", "-qm", "init");
+  git(shipRepo, "remote", "add", "origin", origin);
+  git(shipRepo, "push", "-q", "origin", "main");
+
+  // A stand-in for the GitHub CLI: "pr create" prints a URL, "pr view" reports whatever state.txt says.
+  const bin = join(scratch, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "state.txt"), "OPEN");
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/bin/sh\nif [ "$2" = "create" ]; then echo "https://github.com/acme/ship/pull/7"; else cat "${join(bin, "state.txt")}"; fi\n`
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+
+  await createWorktree(shipRepo, "ngb/ship-docs", "main", shipTree);
+  await expect(
+    openPullRequest(shipTree, "ngb/ship-docs", "main", "Docs", "Body")
+  ).rejects.toThrow("no commits ahead");
+  writeFileSync(join(shipTree, "DOCS.md"), "docs\n");
+  await expect(
+    openPullRequest(shipTree, "ngb/ship-docs", "main", "Docs", "Body")
+  ).rejects.toThrow("uncommitted");
+  git(shipTree, "add", ".");
+  git(shipTree, "commit", "-qm", "docs");
+
+  expect(
+    await openPullRequest(shipTree, "ngb/ship-docs", "main", "Docs", "Body")
+  ).toBe("https://github.com/acme/ship/pull/7");
+  expect(
+    execFileSync("git", ["ls-remote", origin, "ngb/ship-docs"], {
+      encoding: "utf8",
+    })
+  ).toContain("refs/heads/ngb/ship-docs");
+  expect(
+    await pullRequestState(shipTree, "https://github.com/acme/ship/pull/7")
+  ).toBe("OPEN");
+  writeFileSync(join(bin, "state.txt"), "MERGED");
+  expect(
+    await pullRequestState(shipTree, "https://github.com/acme/ship/pull/7")
+  ).toBe("MERGED");
 });
 
 test("taskSlug turns a task into a short branch-safe name", () => {

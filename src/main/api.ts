@@ -11,6 +11,7 @@ import {
   saveApiKey,
   testGateway,
 } from "@/gateway";
+import { changesSince } from "@/git";
 import { isTaskBot } from "@/projects";
 import { nextRun } from "@/scheduler";
 import type { Services } from "@/services";
@@ -236,6 +237,13 @@ export function createApi(
       }
     },
 
+    updateProject: (id, patch) => {
+      const project = store.projects.get(id);
+      if (project) {
+        store.projects.put({ ...project, ...patch });
+      }
+    },
+
     retireTask: async (botId, outcome) => {
       const bot = store.bots.get(botId);
       if (bot && isTaskBot(bot)) {
@@ -244,6 +252,15 @@ export function createApi(
     },
 
     checkMerges: () => services.projects.checkMerges(),
+
+    changes: (botId) => {
+      const bot = store.bots.get(botId);
+      if (!bot?.projectId) {
+        return null;
+      }
+      const folder = services.workspaceFor(bot).root;
+      return changesSince(folder, bot.task?.startCommit ?? "HEAD");
+    },
 
     createGroup: (botIds, name) =>
       store.conversations.put({

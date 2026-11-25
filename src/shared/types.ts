@@ -54,6 +54,8 @@ export type Project = {
   /** The branch task bots start from and merge back into. */
   baseBranch: string;
   chiefBotId: string;
+  /** "allow" lets this project's bots run commands without asking. */
+  commandPolicy?: "ask" | "allow";
   createdAt: number;
 };
 
@@ -149,6 +151,8 @@ export type ApprovalStatus = "pending" | "allowed" | "denied" | "expired";
 export type ApprovalItem = ItemBase & {
   kind: "approval";
   botId: string;
+  /** The tool asking, e.g. run_command. */
+  tool?: string;
   title: string;
   /** The exact thing being approved, e.g. the command line. */
   detail: string;
@@ -348,6 +352,16 @@ export type SearchResult =
       title: string;
       subtitle: string;
     };
+
+/** What a project bot has changed: commits on its branch plus edits not yet committed. */
+export type Changes = {
+  commits: { hash: string; subject: string }[];
+  files: { path: string; added: number; removed: number }[];
+  untracked: string[];
+  /** Unified diff, cut short when huge. */
+  patch: string;
+  truncated: boolean;
+};
 
 export type WorkspaceEntry = {
   path: string;
