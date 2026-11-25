@@ -1,0 +1,121 @@
+import type { IncomingMessage, Server } from "node:http";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
+// A tiny OpenAI-compatible gateway with scripted replies, so the e2e test is
+// deterministic and free. It speaks just enough of the Chat Completions API.
+
+/** Splits text into words that keep their trailing space, to stream them like tokens. */
+const AFTER_SPACE = /(?<= )/u;
+
+type Message = {
+  role: string;
+  content?: string | { type: string; text?: string }[] | null;
+};
+type Reply = { text: string } | { tool: string; args: Record<string, unknown> };
+
+const textOf = (message: Message | undefined) =>
+  typeof message?.content === "string"
+    ? message.content
+    : (message?.content ?? []).map((part) => part.text ?? "").join("");
+
+/** The script: what the "model" says given the conversation so far. */
+function reply(messages: Message[]): Reply {
+  const last = textOf(messages.findLast((message) => message.role === "user"));
+  if (messages.at(-1)?.role === "tool") {
+    return { text: "Done." };
+  }
+  if (last.includes("just added to the team")) {
+    return { text: "Hi! What should I start on?" };
+  }
+  if (last.includes("Coffee")) {
+    return { text: "Coffee it is." };
+  }
+  if (last.toLowerCase().includes("pick a drink")) {
+    return {
+      tool: "ask_user",
+      args: { question: "Which one?", options: ["Tea", "Coffee"] },
+    };
+  }
+  return { text: "Got it." };
+}
+
+const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
+  `data: ${JSON.stringify({ id: "mock", object: "chat.completion.chunk", created: 0, model: "mock-model", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+
+async function body(request: IncomingMessage) {
+  const parts: Buffer[] = [];
+  for await (const part of request) {
+    parts.push(part as Buffer);
+  }
+  return JSON.parse(Buffer.concat(parts).toString("utf8") || "{}") as {
+    messages?: Message[];
+    stream?: boolean;
+  };
+}
+
+export async function startMockGateway(): Promise<{
+  url: string;
+  server: Server;
+}> {
+  const server = createServer(async (request, response) => {
+    if (request.url?.endsWith("/models")) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ data: [{ id: "mock-model" }] }));
+      return;
+    }
+    const { messages = [], stream } = await body(request);
+    const answer = textOf(messages.at(-1)).includes("single word")
+      ? { text: "ready" }
+      : reply(messages);
+    if (!stream) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: "text" in answer ? answer.text : "",
+              },
+              finish_reason: "stop",
+            },
+          ],
+        })
+      );
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    if ("text" in answer) {
+      for (const word of answer.text.split(AFTER_SPACE)) {
+        response.write(chunk({ role: "assistant", content: word }));
+      }
+      response.write(chunk({}, "stop"));
+    } else {
+      response.write(
+        chunk({
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: "call_1",
+              type: "function",
+              function: {
+                name: answer.tool,
+                arguments: JSON.stringify(answer.args),
+              },
+            },
+          ],
+        })
+      );
+      response.write(chunk({}, "tool_calls"));
+    }
+    response.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+    server,
+  };
+}
