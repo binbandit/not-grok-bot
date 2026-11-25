@@ -1,0 +1,48 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { _electron as electron, expect } from "@playwright/test";
+import { startMockGateway } from "./mock-gateway";
+
+const MODEL_FIELD = /gpt-5.4-mini/u;
+const CONNECTED = /Connected · replied “ready”/u;
+
+/** Launches the built app with a throwaway profile, pointed at a scripted gateway. */
+export async function launchApp() {
+  const gateway = await startMockGateway();
+  const dataDir = mkdtempSync(join(tmpdir(), "ngb-e2e-"));
+  const app = await electron.launch({
+    args: ["."],
+    env: { ...process.env, NGB_DATA_DIR: dataDir },
+  });
+  const page = await app.firstWindow();
+  return {
+    app,
+    page,
+    gateway,
+    async close() {
+      await app.close();
+      gateway.server.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** Walks through onboarding with the mock gateway and hires the first ready-made bot. */
+export async function onboard(page: Page, gatewayUrl: string) {
+  await page.getByRole("button", { name: "Get started" }).click();
+  await page.getByPlaceholder("Your name").fill("Sam");
+  await page.getByRole("button", { name: "Custom" }).click();
+  await page
+    .getByPlaceholder("https://your-gateway.example.com/v1")
+    .fill(gatewayUrl);
+  await page.getByPlaceholder(MODEL_FIELD).fill("mock-model");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText(CONNECTED)).toBeVisible();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Start Chat" }).click();
+  await expect(
+    page.getByTestId("timeline").getByText("Hi! What should I start on?")
+  ).toBeVisible();
+}

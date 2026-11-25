@@ -21,9 +21,15 @@ const textOf = (message: Message | undefined) =>
 
 /** The script: what the "model" says given the conversation so far. */
 function reply(messages: Message[]): Reply {
+  const lastMessage = messages.at(-1);
+  if (lastMessage?.role === "tool") {
+    return { text: `Tool said: ${textOf(lastMessage)}` };
+  }
   const last = textOf(messages.findLast((message) => message.role === "user"));
-  if (messages.at(-1)?.role === "tool") {
-    return { text: "Done." };
+  if (last.includes("Recorded steps")) {
+    return {
+      text: "Name: Weekly report search\nDescription: Find the weekly report.\n---\n1. Open a new tab\n2. Search for the weekly report",
+    };
   }
   if (last.includes("just added to the team")) {
     return { text: "Hi! What should I start on?" };
@@ -36,6 +42,9 @@ function reply(messages: Message[]): Reply {
       tool: "ask_user",
       args: { question: "Which one?", options: ["Tea", "Coffee"] },
     };
+  }
+  if (last.toLowerCase().includes("echo tool")) {
+    return { tool: "echo__echo", args: { text: "hello" } };
   }
   return { text: "Got it." };
 }
