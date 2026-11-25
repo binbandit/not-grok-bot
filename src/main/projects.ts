@@ -174,6 +174,8 @@ export function createProjects(
         role: "Task bot",
         instructions: "",
         mark: freshMark(store),
+        // Task bots think with whatever model their chief uses.
+        model: chief.model,
         projectId: project.id,
         task: {
           description,

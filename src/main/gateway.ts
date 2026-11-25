@@ -49,19 +49,20 @@ export function createModel(
 }
 
 /** The model configured in settings, or an explanation of what is missing. */
+/** The gateway model, or a bot's own choice of model on the same gateway. */
 export function configuredModel(
-  store: Store
+  store: Store,
+  override?: string
 ): { model: LanguageModel } | { error: string } {
   const { gateway } = store.settings();
-  if (!(gateway.baseURL && gateway.model)) {
+  const model = override?.trim() || gateway.model;
+  if (!(gateway.baseURL && model)) {
     return {
       error:
         "No AI gateway is set up yet. Open Settings → AI Gateway to connect one.",
     };
   }
-  return {
-    model: createModel(gateway.baseURL, readApiKey(store), gateway.model),
-  };
+  return { model: createModel(gateway.baseURL, readApiKey(store), model) };
 }
 
 /** Drafts may omit the key to mean "use the saved one". */

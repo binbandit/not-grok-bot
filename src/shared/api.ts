@@ -84,7 +84,7 @@ export type Api = {
   ) => Promise<{ bot: Bot; conversation: Conversation }>;
   updateBot: (
     id: string,
-    patch: Partial<BotDraft & { connectorIds: string[] }>
+    patch: Partial<BotDraft & Pick<Bot, "connectorIds" | "model">>
   ) => Promise<void>;
   /** Removing a task bot discards its work; removing a chief removes its project. */
   deleteBot: (id: string) => Promise<void>;

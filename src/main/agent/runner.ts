@@ -73,13 +73,15 @@ function createBubbles(chat: Chat, conversationId: string, botId: string) {
 
 export function createRunner(services: Services) {
   const { store, chat, emit } = services;
+  // A bot has one computer, so it takes one turn at a time across all its chats.
+  // `busy` holds the bots taking a turn right now, queued or handed a message.
   const queues = new Map<string, Job[]>();
-  const draining = new Set<string>();
-  const controllers = new Map<string, AbortController>();
+  const busy = new Set<string>();
+  const running = new Map<
+    string,
+    { conversationId: string; controller: AbortController }
+  >();
   const working = new Map<string, Map<string, number>>();
-
-  const keyOf = (botId: string, conversationId: string) =>
-    `${botId}|${conversationId}`;
   const workingSnapshot = () =>
     Object.fromEntries(
       [...working]
@@ -145,7 +147,7 @@ export function createRunner(services: Services) {
     signal: AbortSignal,
     chain: string[]
   ): Promise<Parameters<typeof streamText>[0] | { error: string }> {
-    const configured = configuredModel(store);
+    const configured = configuredModel(store, bot.model);
     if ("error" in configured) {
       return configured;
     }
@@ -322,27 +324,56 @@ export function createRunner(services: Services) {
       targetBotId: from.id,
     });
     chat.post({ kind: "bot", conversationId, botId: from.id, text: message });
+    // One bot never runs twice at once (two runs would trip over the same files and
+    // screen). A busy bot gets the message queued and answers when it's free.
+    if (busy.has(to.id)) {
+      enqueue({
+        botId: to.id,
+        conversationId,
+        kind: "wake",
+        trigger: `[${from.name} sent you the message above while you were busy. Handle it now, then send ${from.name} your answer with message_bot.]`,
+        hops: 0,
+      });
+      return Promise.resolve(
+        `${to.name} is busy right now. Your message is queued and they'll message you back when they get to it. Carry on with your own work.`
+      );
+    }
     const trigger = `[${from.name} just sent you the message above and is waiting on your reply. Earlier messages in this chat are already handled. Do what this one asks yourself, then answer in one short message. Don't hand the work back to them.]`;
-    return execute(to, conversationId, trigger, signal, chain);
+    // Stops when the asking bot stops, or when the human hits Stop in this bot's chat.
+    const controller = new AbortController();
+    signal.addEventListener("abort", () => controller.abort(), { once: true });
+    busy.add(to.id);
+    running.set(to.id, { conversationId, controller });
+    return execute(
+      to,
+      conversationId,
+      trigger,
+      controller.signal,
+      chain
+    ).finally(() => {
+      running.delete(to.id);
+      busy.delete(to.id);
+      void drain(to.id);
+    });
   }
 
-  async function drain(key: string) {
-    if (draining.has(key)) {
+  async function drain(botId: string) {
+    if (busy.has(botId)) {
       return;
     }
-    draining.add(key);
+    busy.add(botId);
     try {
       for (
-        let job = queues.get(key)?.shift();
+        let job = queues.get(botId)?.shift();
         job;
-        job = queues.get(key)?.shift()
+        job = queues.get(botId)?.shift()
       ) {
         const bot = store.bots.get(job.botId);
         if (!bot) {
           continue;
         }
         const controller = new AbortController();
-        controllers.set(key, controller);
+        running.set(botId, { conversationId: job.conversationId, controller });
         const startedAt = Date.now();
         // biome-ignore lint/performance/noAwaitInLoops: a bot answers one turn at a time, in order.
         const reply = await execute(
@@ -352,7 +383,7 @@ export function createRunner(services: Services) {
           controller.signal,
           []
         );
-        controllers.delete(key);
+        running.delete(botId);
         if (!controller.signal.aborted) {
           followMentions(job, bot, reply);
           if (job.kind === "wake") {
@@ -361,23 +392,26 @@ export function createRunner(services: Services) {
         }
       }
     } finally {
-      draining.delete(key);
+      busy.delete(botId);
     }
   }
 
   function enqueue(job: Job) {
-    const key = keyOf(job.botId, job.conversationId);
-    const queue = queues.get(key) ?? [];
-    // A pending user turn already sees every newer message, so don't stack another.
+    const queue = queues.get(job.botId) ?? [];
+    // A pending user turn already sees every newer message in its chat, so don't stack another.
     if (
       job.kind === "user" &&
-      queue.some((pending) => pending.kind === "user")
+      queue.some(
+        (pending) =>
+          pending.kind === "user" &&
+          pending.conversationId === job.conversationId
+      )
     ) {
       return;
     }
     queue.push(job);
-    queues.set(key, queue);
-    void drain(key);
+    queues.set(job.botId, queue);
+    void drain(job.botId);
   }
 
   /**
@@ -510,20 +544,23 @@ export function createRunner(services: Services) {
     },
 
     stop(conversationId: string) {
-      for (const [key, queue] of queues) {
-        if (key.endsWith(`|${conversationId}`)) {
-          queue.length = 0;
-          controllers.get(key)?.abort();
+      for (const [botId, queue] of queues) {
+        queues.set(
+          botId,
+          queue.filter((job) => job.conversationId !== conversationId)
+        );
+      }
+      for (const turn of running.values()) {
+        if (turn.conversationId === conversationId) {
+          turn.controller.abort();
         }
       }
     },
 
     stopAll() {
-      for (const queue of queues.values()) {
-        queue.length = 0;
-      }
-      for (const controller of controllers.values()) {
-        controller.abort();
+      queues.clear();
+      for (const turn of running.values()) {
+        turn.controller.abort();
       }
     },
 

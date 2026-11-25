@@ -40,6 +40,8 @@ export type Bot = {
   /** Connectors this bot may use. */
   connectorIds: string[];
   createdAt: number;
+  /** A model on the same gateway to use instead of the default, e.g. a stronger one for a chief. */
+  model?: string;
   /** Set for a repo's chief and its task bots. */
   projectId?: string;
   /** Set only for temporary task bots, which retire once their work is merged. */
