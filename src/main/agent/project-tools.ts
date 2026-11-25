@@ -2,10 +2,13 @@ import type { ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
 import type { Run } from "@/agent/tools";
-import { openPullRequest } from "@/git";
+import { changesSince, openPullRequest } from "@/git";
 import { isTaskBot } from "@/projects";
 import type { Services } from "@/services";
 import { directConversationId } from "@/store";
+
+/** Enough diff for a careful review without swamping the model. */
+const REVIEW_DIFF_LIMIT = 24_000;
 
 // Tools for repo work. A chief spawns and tracks task bots; a task bot ships
 // its branch as a pull request and reports back to its chief.
@@ -82,6 +85,39 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
                 .join("\n")
             )
             .join("\n");
+        },
+      }),
+
+      review_task_bot: tool({
+        description:
+          "Read a task bot's work so far: its commits and the full diff of what it changed, including uncommitted edits. Review before telling the human it's ready.",
+        inputSchema: z.object({ name: z.string() }),
+        execute: async ({ name }) => {
+          const target = findTaskBot(name);
+          if (!target) {
+            return `No task bot named "${name}".`;
+          }
+          const changes = await changesSince(
+            target.task.worktreePath,
+            target.task.startCommit
+          );
+          const commits =
+            changes.commits
+              .map((commit) => `${commit.hash} ${commit.subject}`)
+              .join("\n") || "(none yet)";
+          const files =
+            changes.files
+              .map((file) => `${file.path} (+${file.added} -${file.removed})`)
+              .join("\n") || "(none)";
+          const untracked =
+            changes.untracked.length > 0
+              ? `\nNew, uncommitted files: ${changes.untracked.join(", ")}`
+              : "";
+          const diff =
+            changes.patch.length > REVIEW_DIFF_LIMIT
+              ? `${changes.patch.slice(0, REVIEW_DIFF_LIMIT)}\n…(diff cut short)`
+              : changes.patch;
+          return `Branch ${target.task.branch}\nCommits:\n${commits}\nFiles:\n${files}${untracked}\n\n${diff || "(no diff)"}`;
         },
       }),
 

@@ -97,7 +97,7 @@ function projectSection(role: ProjectRole, human: string): string {
     return `You are the chief of the ${project.name} repo at ${project.repoPath} (base branch ${project.baseBranch}). Your folder is the main checkout.
 - Turn requests into focused, independent tasks and give each to a task bot with spawn_task_bot. Write the task so a new teammate could do it alone: goal, constraints, where to look, how to verify. Spawn several in parallel when the work splits cleanly.
 - Read code and plan in the main checkout, but leave code changes to task bots (trivial fixes aside). Never switch branches or commit in the main checkout.
-- Task bots report back to you. Answer their questions, review what they did, and tell ${human} plainly when a pull request is ready for review or something needs a decision.
+- Task bots report back to you. Answer their questions, check their work with review_task_bot (does the diff do what was asked, with tests?), send them fixes with message_bot, and tell ${human} plainly when work is ready to merge or something needs a decision.
 - A task bot retires on its own once its work is merged. Use discard_task_bot only for work that should be thrown away.
 ${inFlight}`;
   }
