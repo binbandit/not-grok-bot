@@ -96,16 +96,15 @@ function MergeButton({ bot, project }: { bot: Bot; project: Project }) {
   );
 }
 
-/** The one thing a lead does next: merge it here, or open its pull request. */
-function PrimaryAction({
-  bot,
-  task,
-  project,
-}: {
-  bot: Bot;
-  task: BotTask;
-  project: Project;
-}) {
+/**
+ * The one thing a lead does next: merge it here, or open its pull request.
+ * Null while there's nothing to do, so the card leaves no empty row.
+ */
+function primaryAction(
+  bot: Bot,
+  task: BotTask,
+  project: Project
+): ReactNode | null {
   if (task.prUrl) {
     return (
       <a
@@ -144,9 +143,7 @@ export function TaskCard({
       ? `Behind ${project.baseBranch} by ${task.behind} ${task.behind === 1 ? "commit" : "commits"}`
       : null,
   ].filter(Boolean);
-  const action = project ? (
-    <PrimaryAction bot={bot} project={project} task={task} />
-  ) : null;
+  const action = project ? primaryAction(bot, task, project) : null;
   return (
     <Group
       caption={`Ask ${chiefName ?? "the chief"} for anything else: a closer look, changes, or to drop it.`}
