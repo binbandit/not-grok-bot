@@ -21,6 +21,8 @@ import type { Workspace } from "@/computer/workspace";
 import { createWorkspace } from "@/computer/workspace";
 import { createConnectors } from "@/connectors";
 import { useLoginShellPath } from "@/env";
+import { createLocalHandlers } from "@/local-api/handlers";
+import { serveLocalApi } from "@/local-api/server";
 import { log, openLog } from "@/logs";
 import { homeFolder, safeModeRequested } from "@/mods/home";
 import { modsMenu } from "@/mods/menu";
@@ -30,6 +32,7 @@ import { createProjects } from "@/projects";
 import { createScheduler } from "@/scheduler";
 import type { Emit, Services } from "@/services";
 import type { Handlers, MenuCommand } from "@/shared/api";
+import { SOCKET_NAME } from "@/shared/local-api";
 import type { Bot, Conversation } from "@/shared/types";
 import type { Store } from "@/store";
 import { openStore } from "@/store";
@@ -434,7 +437,14 @@ app.whenReady().then(async () => {
     );
   }
 
+  // `ngb` in a terminal, scripts and other agents reach the bots through this socket.
+  const localApi = serveLocalApi(
+    join(app.getPath("userData"), SOCKET_NAME),
+    createLocalHandlers(services, runner)
+  );
+
   app.on("before-quit", () => {
+    localApi.close();
     clearInterval(mergeWatch);
     runner.stopAll();
     scheduler.stop();

@@ -6,17 +6,18 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
-    "build": "electron-vite build",
+    "build": "electron-vite build && bun run build:cli",
+    "build:cli": "bun scripts/build-cli.ts",
     "check": "ultracite check",
-    "dev": "electron-vite dev",
-    "dist": "electron-vite build && electron-builder --mac",
-    "dist:dir": "electron-vite build && electron-builder --mac --dir",
-    "e2e": "electron-vite build && playwright test",
+    "dev": "bun run build:cli && electron-vite dev",
+    "dist": "bun run build && electron-builder --mac",
+    "dist:dir": "bun run build && electron-builder --mac --dir",
+    "e2e": "bun run build && playwright test",
     "fix": "ultracite fix",
     "gate": "bun run check && bun run typecheck && bun run test && bun run e2e",
     "start": "electron-vite preview",
     "test": "bun test --tsconfig-override tsconfig.node.json src",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json"
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.cli.json"
   },
   "dependencies": {
     "@ai-sdk/mcp": "2.0.104",
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/test": "1.65.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/bun": "1.4.5",
@@ -60,7 +62,14 @@
       "out/**",
       "resources/icon.png",
       "package.json",
+      "!out/cli/**",
       "!node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+    ],
+    "extraResources": [
+      {
+        "from": "out/cli",
+        "to": "cli"
+      }
     ],
     "mac": {
       "icon": "resources/icon.png",

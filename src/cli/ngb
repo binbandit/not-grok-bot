@@ -1,0 +1,24 @@
+#!/bin/sh
+# Not Grok Bot's ngb command. It runs ngb.mjs (next to this file) on the app's
+# own Electron as Node, so nothing else needs installing. Installing links this
+# file onto the PATH, so find where it really lives first.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+here=$(cd "$(dirname "$self")" && pwd -P)
+
+# Inside the app, this is Contents/Resources/cli; in a checkout, out/cli.
+for electron in \
+  "$here/../../MacOS/Not Grok Bot" \
+  "$here/../../node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"; do
+  if [ -x "$electron" ]; then
+    ELECTRON_RUN_AS_NODE=1 exec "$electron" "$here/ngb.mjs" "$@"
+  fi
+done
+echo "ngb: can't find Not Grok Bot next to $here. Reinstall the command from Settings > Developer." >&2
+exit 1

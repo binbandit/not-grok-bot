@@ -129,6 +129,8 @@ export type UserItem = ItemBase & {
   text: string;
   attachments: FileRef[];
   replyTo?: string;
+  /** Where a message sent from outside the app came from, e.g. "the terminal" or "Claude Code". */
+  source?: string;
 };
 export type BotItem = ItemBase & {
   kind: "bot";

@@ -27,9 +27,11 @@ function describe(
         item.attachments.length > 0
           ? `\n(Attached: ${item.attachments.map((file) => file.path).join(", ")})`
           : "";
+      // Agents use the local API too, so the bot knows who's really asking.
+      const source = item.source ? `[Sent from ${item.source}] ` : "";
       return {
         role: "user",
-        text: `${group ? `${userName}: ` : ""}${reply}${item.text}${files}`,
+        text: `${group ? `${userName}: ` : ""}${source}${reply}${item.text}${files}`,
       };
     }
     case "bot":

@@ -10,6 +10,7 @@ import { createDataControls } from "@/data";
 import { listModels, saveApiKey, testGateway } from "@/gateway";
 import { changesSince } from "@/git";
 import { createModControls } from "@/mods/api";
+import { createDeveloperControls } from "@/local-api/developer";
 import { isTaskBot } from "@/projects";
 import { nextRun } from "@/scheduler";
 import { search } from "@/search";
@@ -508,5 +509,6 @@ export function createApi(
 
     ...createDataControls(services, runner),
     ...createModControls(services.mods),
+    ...createDeveloperControls(),
   };
 }

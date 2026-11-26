@@ -33,6 +33,11 @@ const STREAM_FLUSH_MS = 50;
 const RESUME_NOTE =
   "[The app closed while you were in the middle of this. Your messages and tool results above show how far you got. Check where things stand, then carry on without redoing finished steps.]";
 
+/** How a queued turn ended, for whoever waits on it (such as `ngb ask`). */
+export type TurnEnd =
+  | { status: "done"; botId: string; startedAt: number; reply: string }
+  | { status: "stopped"; botId: string };
+
 /** Splits items into those that match and those that don't. */
 function partition<T>(items: T[], matches: (item: T) => boolean) {
   const yes: T[] = [];
@@ -97,6 +102,19 @@ export function createRunner(services: Services) {
   const working = new Map<string, Map<string, number>>();
   /** When each task bot last reported to its chief, so its turn's end isn't relayed twice. */
   const reportedAt = new Map<string, number>();
+  /** Each queued or running job's end, settled once it has run or been dropped. */
+  const ends = new Map<string, PromiseWithResolvers<TurnEnd>>();
+  const end = (job: LoggedJob, outcome: TurnEnd) => {
+    ends.get(job.id)?.resolve(outcome);
+    ends.delete(job.id);
+  };
+  /** Jobs dropped before they ran: they're done, and nothing resumes them. */
+  const drop = (jobs: LoggedJob[]) => {
+    log.finish(...jobs.map((job) => job.id));
+    for (const job of jobs) {
+      end(job, { status: "stopped", botId: job.botId });
+    }
+  };
   const workingSnapshot = () =>
     Object.fromEntries(
       [...working]
@@ -419,7 +437,7 @@ export function createRunner(services: Services) {
           ? store.routines.get(job.routineId)
           : undefined;
         if (!bot || (job.routineId && !routine)) {
-          log.finish(job.id);
+          drop([job]);
           continue;
         }
         const controller = new AbortController();
@@ -441,6 +459,12 @@ export function createRunner(services: Services) {
         if (!quitting) {
           log.finish(job.id);
         }
+        end(
+          job,
+          controller.signal.aborted
+            ? { status: "stopped", botId }
+            : { status: "done", botId, startedAt, reply }
+        );
         if (!controller.signal.aborted) {
           followMentions(job, bot, reply);
           if (job.kind === "wake") {
@@ -453,23 +477,56 @@ export function createRunner(services: Services) {
     }
   }
 
-  function enqueue(job: Job) {
+  /** Queues a job and returns the one that will handle it (a pending turn may already cover it). */
+  function enqueue(job: Job): LoggedJob {
     const queue = queues.get(job.botId) ?? [];
     // A pending turn in a chat already sees every newer message there, so a second
     // one for the same reason adds nothing (and @mention chains would multiply).
-    if (
-      (job.kind === "user" || job.kind === "mention") &&
-      queue.some(
-        (pending) =>
-          (pending.kind === "user" || pending.kind === "mention") &&
-          pending.conversationId === job.conversationId
-      )
-    ) {
-      return;
+    const pending =
+      job.kind === "user" || job.kind === "mention"
+        ? queue.find(
+            (queued) =>
+              (queued.kind === "user" || queued.kind === "mention") &&
+              queued.conversationId === job.conversationId
+          )
+        : undefined;
+    if (pending) {
+      return pending;
     }
-    queue.push(log.add(job));
+    const logged = log.add(job);
+    ends.set(logged.id, Promise.withResolvers());
+    queue.push(logged);
     queues.set(job.botId, queue);
     void drain(job.botId);
+    return logged;
+  }
+
+  /** Settles when a job just returned by `enqueue` has ended. */
+  const ended = (job: LoggedJob) =>
+    ends.get(job.id)?.promise ??
+    Promise.resolve<TurnEnd>({ status: "stopped", botId: job.botId });
+
+  /** Routes a new human message to whoever should answer it, and returns their turns. */
+  function route(conversationId: string, text: string) {
+    const conversation = store.conversations.get(conversationId);
+    if (!conversation) {
+      return [];
+    }
+    const members = conversation.botIds.flatMap(
+      (id) => store.bots.get(id) ?? []
+    );
+    const mentioned =
+      conversation.kind === "group" ? findMentions(text, members) : [];
+    const targets = mentioned.length > 0 ? mentioned : members.slice(0, 1);
+    return targets.map((bot) =>
+      enqueue({
+        botId: bot.id,
+        conversationId,
+        kind: "user",
+        trigger: null,
+        hops: 0,
+      })
+    );
   }
 
   /**
@@ -538,25 +595,12 @@ export function createRunner(services: Services) {
   return {
     /** Routes a new human message to whoever should answer it. */
     onUserMessage(conversationId: string, text: string) {
-      const conversation = store.conversations.get(conversationId);
-      if (!conversation) {
-        return;
-      }
-      const members = conversation.botIds.flatMap(
-        (id) => store.bots.get(id) ?? []
-      );
-      const mentioned =
-        conversation.kind === "group" ? findMentions(text, members) : [];
-      const targets = mentioned.length > 0 ? mentioned : members.slice(0, 1);
-      for (const bot of targets) {
-        enqueue({
-          botId: bot.id,
-          conversationId,
-          kind: "user",
-          trigger: null,
-          hops: 0,
-        });
-      }
+      route(conversationId, text);
+    },
+
+    /** Like onUserMessage, then settles once each bot it reached has finished the turn that reads it. */
+    awaitReplies(conversationId: string, text: string) {
+      return Promise.all(route(conversationId, text).map(ended));
     },
 
     wake,
@@ -596,7 +640,7 @@ export function createRunner(services: Services) {
           queue,
           (job) => job.conversationId === conversationId
         );
-        log.finish(...dropped.map((job) => job.id));
+        drop(dropped);
         queues.set(botId, kept);
       }
       for (const turn of running.values()) {
@@ -608,7 +652,7 @@ export function createRunner(services: Services) {
 
     /** Stops everything a bot is doing or has queued, in every chat (it's being removed). */
     stopBot(botId: string) {
-      log.finish(...(queues.get(botId) ?? []).map((job) => job.id));
+      drop(queues.get(botId) ?? []);
       queues.delete(botId);
       running.get(botId)?.controller.abort();
     },
@@ -621,6 +665,10 @@ export function createRunner(services: Services) {
     /** Stops everything as the app quits. What was unfinished picks up next launch. */
     stopAll() {
       quitting = true;
+      // Still logged, so they resume next launch; only the waiters let go.
+      for (const job of [...queues.values()].flat()) {
+        end(job, { status: "stopped", botId: job.botId });
+      }
       queues.clear();
       for (const turn of running.values()) {
         turn.controller.abort();

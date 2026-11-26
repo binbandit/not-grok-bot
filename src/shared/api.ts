@@ -114,6 +114,19 @@ export type ModsInfo = {
   panels: ModPanelInfo[];
 };
 
+/** The `ngb` command line tool, for Settings → Developer. */
+export type NgbCommand = {
+  /** Where the link is, or where installing puts it. */
+  link: string;
+  state: "installed" | "missing" | "stale" | "taken";
+  /** Whether the link's folder is on the PATH of the human's shell. */
+  onPath: boolean;
+  /** An absolute path for MCP configs, which may not see the shell's PATH. */
+  absolute: string;
+  /** A command that puts the link's folder on the PATH, when it isn't. */
+  pathLine: string | null;
+};
+
 /** Pointer and keyboard input forwarded from the computer view into a bot's screen. */
 export type ScreenInput =
   | {
@@ -319,6 +332,11 @@ export type Api = {
     name: string,
     input: unknown
   ) => Promise<{ ok: true; value: unknown } | { error: string }>;
+
+  ngbCommand: () => Promise<NgbCommand>;
+  /** Links `ngb` into a folder on the PATH. */
+  installNgbCommand: () => Promise<NgbCommand | { error: string }>;
+  removeNgbCommand: () => Promise<NgbCommand>;
 };
 
 /** Push events from main to the renderer. */

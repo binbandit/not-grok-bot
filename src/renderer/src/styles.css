@@ -418,6 +418,9 @@
 .bubble-user .prose-chat pre {
   background: rgb(255 255 255 / 0.16);
 }
+.bubble-user .prose-chat pre code {
+  background: none;
+}
 
 /* Settings → General → Text size: the track and notches are drawn underneath, so the input shows only its knob. */
 .text-size-slider {

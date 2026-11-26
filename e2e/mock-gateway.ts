@@ -150,6 +150,14 @@ function reply(messages: Message[]): Reply {
   if (last.includes("just added to the team")) {
     return { text: "Hi! What should I start on?" };
   }
+  // Test output piped in with `ngb ask`, under a question.
+  if (last.includes("why does this fail?")) {
+    return {
+      text: last.includes("Expected: 2")
+        ? "It expected 2 and got 3."
+        : "There's no test output to go on.",
+    };
+  }
   if (last.includes("Coffee")) {
     return { text: "Coffee it is." };
   }

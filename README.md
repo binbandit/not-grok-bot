@@ -38,6 +38,23 @@ Add a git repo from **New chat → Add a project** (or "Or start with a git repo
 - Commands ask first by default. Turn on **Run commands without asking** in the chief's details (or "Allow all commands in <repo>" on any approval) to let a project's bots work uninterrupted. Commands still run on your Mac.
 - Each bot can think with its own provider and model (Details → Thinks with), for example Opus for a chief and a faster model for its task bots. Task bots inherit their chief's.
 
+### From your terminal, scripts, CI and other agents
+
+**Settings → Developer → Install** links the `ngb` command into a folder on your PATH (`~/.local/bin` when it's there). It reaches the running app through a socket in the data folder that only your user can open, so it works while Not Grok Bot is open.
+
+```sh
+ngb bots                                           # the team, with each chief's task bots
+ngb ask QA "is main green?"                        # waits, then prints the reply
+npm test 2>&1 | ngb ask QA "why does this fail?"   # piped output goes under the question
+gh issue list --label ready | ngb tell "web Chief" # hands over a batch without waiting
+ngb chat QA                                        # recent messages
+ngb status                                         # who's working, and what's waiting on you
+```
+
+- Bots match by name in any case, and a project's name reaches its chief. `--json` prints JSON for scripts. `ask --timeout 10m` stops waiting (the bot keeps working, and `ngb` exits 124 like `timeout`). `--from <name>` or `NGB_FROM` says where a message came from; in GitHub Actions it says so by itself.
+- Everything sent this way shows in the bot's chat like your own message, with a note such as "from the terminal". Approvals still wait for you in the app, and `ngb ask` tells you when the bot is waiting on one.
+- `ngb mcp` serves the team to Claude Code, Codex and other agents over MCP, with `list_bots`, `ask_bot`, `tell_bot` and `read_chat`. Settings → Developer has the setup lines for Claude Code and Codex. Their messages say which agent sent them.
+
 ## Where bots think
 
 Settings → Models picks the team's default; any bot can override it. Claude and ChatGPT models also take an **effort** (Low to Max, only the levels the model offers), for the team and per bot. When a plan's usage limit is reached, the chat says so and when it resets.
@@ -72,7 +89,7 @@ Projects need `git`. Pull requests need the GitHub CLI (`gh auth login`). The ap
 ## Development
 
 ```sh
-bun run typecheck  # main/preload and renderer
+bun run typecheck  # main/preload, renderer and the ngb command
 bun run check      # Ultracite (Biome) lint + format
 bun run test       # unit tests (bun test)
 bun run e2e        # builds, then drives the real app against a scripted mock gateway
@@ -86,6 +103,8 @@ bun run e2e        # builds, then drives the real app against a scripted mock ga
   - `computer/`: offscreen Chromium screens, the in-page snapshot script, the terminal, and workspaces.
   - `projects.ts` and `git.ts`: repos, worktrees, merge detection and retiring.
   - `store.ts`: everything persists in one SQLite file (`node:sqlite`), as JSON documents plus a chat items table.
+  - `local-api/`: the socket `ngb` talks to, and installing the command.
+- `src/cli`: the `ngb` command and its MCP server. `bun run build:cli` bundles it into `out/cli` (one file, next to a launcher), which ships in the app's `Resources/cli` and runs on the app's own Electron as Node.
 - `src/preload`: a two-function bridge (`invoke`, `on`).
 - `src/renderer`: React, Tailwind and Zustand. The UI talks to main through the typed `Api` contract in `src/shared/api.ts`.
 

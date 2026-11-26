@@ -11,12 +11,14 @@ import {
   ScrollText,
   ShieldCheck,
   Sparkles,
+  SquareTerminal,
   Trash2,
   User,
   X,
 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useEffect, useState } from "react";
+import { Developer } from "@/components/developer";
 import { confirmWithOption } from "@/components/dialog";
 import { BotBubble, UserBubble } from "@/components/messages";
 import { addBuiltIn, SlotEntryView } from "@/components/mod-ui";
@@ -585,7 +587,7 @@ function ModelsTab() {
 
 /**
  * The app's own tabs sit in the settings.tabs slot just as mods' tabs do,
- * ordered 10 to 70; mods' come after unless they pick an order.
+ * ordered 10 to 80; mods' come after unless they pick an order.
  */
 const BUILT_IN_TABS: {
   key: SettingsTab;
@@ -630,6 +632,12 @@ const BUILT_IN_TABS: {
     value: ModsSettings,
   },
   { key: "data", title: "Data", icon: <Database size={15} />, value: Data },
+  {
+    key: "developer",
+    title: "Developer",
+    icon: <SquareTerminal size={15} />,
+    value: Developer,
+  },
 ];
 const removeBuiltInTabs = BUILT_IN_TABS.map((tab, index) =>
   addBuiltIn("settings.tabs", { ...tab, order: (index + 1) * 10 })

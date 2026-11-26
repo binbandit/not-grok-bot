@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": ["node", "bun"],
+    "paths": {
+      "@/shared/*": ["./src/shared/*"],
+      "@/*": ["./src/cli/*"]
+    }
+  },
+  "include": ["src/cli", "src/shared", "scripts"]
+}

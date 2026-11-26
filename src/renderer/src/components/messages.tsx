@@ -32,6 +32,7 @@ import { closeMenu, openMenu } from "@/components/menu";
 import { modMenuEntries, replaceable } from "@/components/mod-ui";
 import { Button, cx } from "@/components/ui";
 import { api } from "@/lib/bridge";
+import { splitFences } from "@/lib/fences";
 import { bytes, thoughtFor } from "@/lib/format";
 import { isReading, readAloud, stopReading } from "@/lib/speech";
 import { actions, useAuthor, useBot, useStore } from "@/lib/store";
@@ -178,6 +179,29 @@ function MentionText({ text }: { text: string }) {
   );
 }
 
+/** What you wrote, with fenced code (pasted, or piped in with `ngb ask`) shown as code. */
+function UserText({ text }: { text: string }) {
+  const segments = splitFences(text);
+  if (!segments.some((segment) => segment.code)) {
+    return <MentionText text={text} />;
+  }
+  return (
+    <div className="prose-chat">
+      {segments.map((segment) =>
+        segment.code ? (
+          <pre className="max-h-[24em] overflow-y-auto" key={segment.at}>
+            <code>{segment.text}</code>
+          </pre>
+        ) : (
+          <p key={segment.at}>
+            <MentionText text={segment.text} />
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
 export function UserBubble({
   item,
   quoted,
@@ -200,9 +224,13 @@ export function UserBubble({
               {quotedText(quoted)}
             </div>
           ) : null}
-          <MentionText text={item.text} />
+          <UserText text={item.text} />
           <Reaction emoji={item.reaction} side="right" />
         </div>
+      ) : null}
+      {/* Sent with ngb (a terminal, a script, another agent), like "Delivered" in Messages. */}
+      {item.source ? (
+        <span className="text-fg-3 mr-1 text-[11px]">from {item.source}</span>
       ) : null}
     </div>
   );
