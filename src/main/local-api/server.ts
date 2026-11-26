@@ -11,7 +11,7 @@ import type {
   Response,
   Result,
 } from "@/shared/local-api";
-import { PARAMS } from "@/shared/local-api";
+import { PARAMS, REQUEST } from "@/shared/local-api";
 
 // The socket side of the local API (see shared/local-api.ts). Each line in is
 // a request; each line out is progress on one, or its result.
@@ -36,6 +36,23 @@ export type LocalHandlers = {
 const isMethod = (method: string): method is Method =>
   Object.hasOwn(PARAMS, method);
 
+/** Sent with id 0 when a line has no id the caller could be waiting on. */
+const NOT_JSON = "That request isn't JSON.";
+const NOT_A_REQUEST = "That isn't an ngb request. Update ngb to match the app.";
+const TOO_LONG = "That request is too long.";
+
+/** The request on one line, or the error that answers it instead. */
+function parseLine(line: string): { request: Request } | { error: string } {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return { error: NOT_JSON };
+  }
+  const request = REQUEST.safeParse(value);
+  return request.success ? { request: request.data } : { error: NOT_A_REQUEST };
+}
+
 function run<M extends Method>(
   handlers: LocalHandlers,
   method: M,
@@ -58,20 +75,18 @@ function serve(socket: Socket, handlers: LocalHandlers) {
   socket.setEncoding("utf8");
 
   const send = (response: Response) => {
-    if (!socket.destroyed) {
+    if (socket.writable) {
       socket.write(`${JSON.stringify(response)}\n`);
     }
   };
 
   const handle = async (line: string) => {
-    let request: Request;
-    try {
-      request = JSON.parse(line) as Request;
-    } catch {
-      send({ id: 0, error: "That request isn't JSON." });
+    const parsed = parseLine(line);
+    if ("error" in parsed) {
+      send({ id: 0, error: parsed.error });
       return;
     }
-    const { id, method } = request;
+    const { id, method, params } = parsed.request;
     if (!isMethod(method)) {
       send({
         id,
@@ -80,7 +95,7 @@ function serve(socket: Socket, handlers: LocalHandlers) {
       return;
     }
     try {
-      const result = await run(handlers, method, request.params, {
+      const result = await run(handlers, method, params, {
         progress: (text) => send({ id, progress: text }),
         signal: hangUp.signal,
       });
@@ -90,8 +105,19 @@ function serve(socket: Socket, handlers: LocalHandlers) {
     }
   };
 
+  /** A line too long to be a message, whole or still arriving, ends the connection. */
+  let refused = false;
+  const refuse = () => {
+    refused = true;
+    send({ id: 0, error: TOO_LONG });
+    socket.end(() => socket.destroy());
+  };
+
   let buffer = "";
   socket.on("data", (chunk: string) => {
+    if (refused) {
+      return;
+    }
     buffer += chunk;
     for (
       let newline = buffer.indexOf("\n");
@@ -100,12 +126,16 @@ function serve(socket: Socket, handlers: LocalHandlers) {
     ) {
       const line = buffer.slice(0, newline);
       buffer = buffer.slice(newline + 1);
+      if (line.length > MAX_LINE_CHARS) {
+        refuse();
+        return;
+      }
       if (line.trim()) {
         void handle(line);
       }
     }
     if (buffer.length > MAX_LINE_CHARS) {
-      socket.destroy();
+      refuse();
     }
   });
 }

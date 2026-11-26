@@ -1,7 +1,13 @@
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Method, Params, Response, Result } from "@/shared/local-api";
+import type {
+  Method,
+  Params,
+  Request,
+  Response,
+  Result,
+} from "@/shared/local-api";
 import { SOCKET_NAME } from "@/shared/local-api";
 
 // Talks to the running app over its socket. One connection per call, so a
@@ -49,7 +55,8 @@ export function call<M extends Method>(
 
   socket.setEncoding("utf8");
   socket.on("connect", () => {
-    socket.write(`${JSON.stringify({ id: 1, method, params })}\n`);
+    const request: Request = { id: 1, method, params };
+    socket.write(`${JSON.stringify(request)}\n`);
   });
   socket.on("data", (chunk: string) => {
     buffer += chunk;

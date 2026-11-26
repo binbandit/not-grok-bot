@@ -115,3 +115,32 @@ test("bad requests get errors, not a dropped connection", async () => {
   // Defaults are filled in before the handler runs.
   expect(responses).toContainEqual({ id: 5, error: "no chat (limit 20)" });
 });
+
+test("an envelope that isn't a request gets an error, and the socket keeps answering", async () => {
+  const responses = await exchange(
+    [
+      "null\n",
+      "[1, 2]\n",
+      line({ id: "seven", method: "bots" }),
+      line({ id: 6, method: 42 }),
+      line({ id: 7, method: "bots" }),
+    ],
+    5
+  );
+  expect(responses.slice(0, 4)).toEqual(
+    Array.from({ length: 4 }, () => ({
+      id: 0,
+      error: "That isn't an ngb request. Update ngb to match the app.",
+    }))
+  );
+  expect(responses[4]).toEqual({ id: 7, result: { bots: [], projects: [] } });
+});
+
+test("a line over the limit is refused before it's read, however it arrives", async () => {
+  // Valid JSON the app would otherwise answer, padded past the limit.
+  const oversized = line({ id: 8, method: "bots", pad: "x".repeat(1_000_000) });
+  const tooLong = [{ id: 0, error: "That request is too long." }];
+  expect(await exchange([oversized], 1)).toEqual(tooLong);
+  // Still arriving, with no end of line in sight.
+  expect(await exchange([oversized.slice(0, -1)], 1)).toEqual(tooLong);
+});

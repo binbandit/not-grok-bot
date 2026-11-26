@@ -104,7 +104,13 @@ export type Params<M extends Method> = z.input<(typeof PARAMS)[M]>;
 export type ParsedParams<M extends Method> = z.output<(typeof PARAMS)[M]>;
 export type Result<M extends Method> = Results[M];
 
-export type Request = { id: number; method: string; params?: unknown };
+/** Every request line; each method then checks its own params. */
+export const REQUEST = z.object({
+  id: z.number().int().nonnegative(),
+  method: z.string(),
+  params: z.unknown().optional(),
+});
+export type Request = z.infer<typeof REQUEST>;
 
 /** A request gets any number of progress lines, then exactly one result or error. */
 export type Response =
