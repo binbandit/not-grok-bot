@@ -1,0 +1,126 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ElectronApplication } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { launchApp, onboard } from "./helpers";
+
+// Drives the Claude engine end to end against a fake `claude` (fake-claude/),
+// which records the flags each run gets and answers like Claude Code does.
+
+const FAKE_BIN = join(import.meta.dirname, "fake-claude");
+const COMMAND_FILE = /\.command$/u;
+const PLAN_LIMIT =
+  /^Your Claude plan's limit is reached\. It resets (?:at|tomorrow at) \d{1,2}:\d{2}/u;
+
+/** Puts the fake first on the app's PATH (after it borrowed the login shell's) and stubs opening files. */
+async function installFakeClaude(app: ElectronApplication, state: string) {
+  await app.evaluate(
+    ({ shell }, fake) => {
+      process.env.PATH = `${fake.bin}:${process.env.PATH}`;
+      process.env.FAKE_CLAUDE_DIR = fake.state;
+      // Instead of a real Terminal window, keep the script for the test to run.
+      shell.openPath = (path) => {
+        process.env.NGB_TEST_OPENED = path;
+        return Promise.resolve("");
+      };
+    },
+    { bin: FAKE_BIN, state }
+  );
+}
+
+/** The effort flag on the fake's latest turn, if it had one. */
+function lastEffort(state: string) {
+  const runs = readFileSync(join(state, "calls.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => (JSON.parse(line) as { args: string[] }).args)
+    .filter((args) => args.includes("--include-partial-messages"));
+  return runs.at(-1)?.find((arg) => arg.startsWith("--effort="));
+}
+
+test("Claude: sign in through Terminal, think at a chosen effort, and hear plainly when the plan runs out", async () => {
+  const { app, page, gateway, close } = await launchApp();
+  const state = mkdtempSync(join(tmpdir(), "ngb-fake-claude-"));
+  try {
+    await onboard(page, gateway.url);
+    await installFakeClaude(app, state);
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Models" }).click();
+    await page.getByRole("button", { name: "Claude", exact: true }).click();
+    await expect(
+      page.getByText("Sign in to Claude Code with your Claude plan.")
+    ).toBeVisible();
+
+    // Sign in opens Terminal on a script that runs `claude auth login`.
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(
+      page.getByText("Terminal is open. Sign in there, then come back here.")
+    ).toBeVisible();
+    const script = await app.evaluate(() => process.env.NGB_TEST_OPENED ?? "");
+    expect(script).toMatch(COMMAND_FILE);
+    expect(readFileSync(script, "utf8")).toContain("auth login --claudeai");
+    execFileSync("/bin/zsh", [script], {
+      env: { ...process.env, FAKE_CLAUDE_DIR: state },
+    });
+    expect(existsSync(script)).toBe(false);
+
+    // Coming back to the app is the cue to look again. (A real switch back would
+    // take the user's focus mid-run, so the window just hears it.)
+    await page.evaluate("window.dispatchEvent(new FocusEvent('focus'))");
+    await expect(page.getByText("Signed in · sam@example.com")).toBeVisible();
+
+    // Effort shows only for models that take it, with just their levels.
+    const model = page.getByLabel("Model", { exact: true });
+    const effort = page.getByLabel("Effort", { exact: true });
+    await model.selectOption("claude-3-5-haiku-20241022");
+    await expect(effort).toBeHidden();
+    await model.selectOption("haiku");
+    await expect(effort.locator("option")).toHaveText([
+      "Model's default",
+      "Low",
+      "Medium",
+      "High",
+    ]);
+    await model.selectOption("default");
+    await effort.selectOption("high");
+    await page.getByRole("button", { name: "Save" }).click();
+    await page.keyboard.press("Escape");
+
+    const composer = page.getByTestId("composer");
+    const timeline = page.getByTestId("timeline");
+    await composer.fill("Hello");
+    await composer.press("Enter");
+    await expect(timeline.getByText("Hello from Claude.")).toBeVisible();
+    expect(lastEffort(state)).toBe("--effort=high");
+
+    // A bot of its own picks its own effort, and loses it on a model without one.
+    await page.getByRole("button", { name: "Details" }).click();
+    const thinksWith = page.getByRole("combobox", { name: "Thinks with" });
+    await expect(thinksWith.locator("option").first()).toHaveText(
+      "Team default (Claude · High effort)"
+    );
+    await thinksWith.selectOption("claude");
+    const botEffort = page.getByRole("combobox", { name: "Effort" });
+    await expect(botEffort).toHaveValue("high");
+    await botEffort.selectOption("max");
+    await composer.fill("Think hard");
+    await composer.press("Enter");
+    await expect(timeline.getByText("Hello from Claude.")).toHaveCount(2);
+    expect(lastEffort(state)).toBe("--effort=max");
+    await page
+      .getByRole("combobox", { name: "Model" })
+      .selectOption("claude-3-5-haiku-20241022");
+    await expect(botEffort).toBeHidden();
+
+    await composer.fill("Please use up my plan");
+    await composer.press("Enter");
+    await expect(timeline.getByText(PLAN_LIMIT)).toBeVisible();
+    expect(lastEffort(state)).toBeUndefined();
+  } finally {
+    await close();
+    rmSync(state, { recursive: true, force: true });
+  }
+});

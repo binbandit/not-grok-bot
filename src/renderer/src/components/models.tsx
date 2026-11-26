@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { confirmDialog } from "@/components/dialog";
 import { GatewayForm } from "@/components/gateway-form";
 import { Button, cx, Field, inputClass, Row, Segmented } from "@/components/ui";
 import { api } from "@/lib/bridge";
@@ -17,9 +18,14 @@ import type {
   ProviderStatus,
   SubscriptionId,
 } from "@/shared/api";
-import { describeModel, modelFor, PROVIDER_NAMES } from "@/shared/models";
-import type { Bot, ModelRef, ProviderId } from "@/shared/types";
-import { PROVIDERS } from "@/shared/types";
+import {
+  describeModel,
+  EFFORT_NAMES,
+  modelFor,
+  PROVIDER_NAMES,
+} from "@/shared/models";
+import type { Bot, Effort, ModelRef, ProviderId } from "@/shared/types";
+import { EFFORTS, PROVIDERS } from "@/shared/types";
 
 // Where bots think: a Claude or ChatGPT plan through the app on this Mac, or
 // any OpenAI-compatible AI gateway. The team has a default; any bot can differ.
@@ -36,8 +42,8 @@ const CHOICES: { value: ProviderId; label: string }[] = [
   { value: "gateway", label: PROVIDER_NAMES.gateway },
 ];
 
-/** Codex's default model follows Codex; an empty ID means "whatever Codex picks". */
-const CODEX_DEFAULT: ProviderModel = { id: "", label: "Codex's default" };
+/** Shown while Claude Code signs in, in the Terminal window the app opened. */
+const IN_TERMINAL = "Terminal is open. Sign in there, then come back here.";
 
 /** Renders `like this` in a hint as code. */
 function withCode(text: string): ReactNode {
@@ -59,39 +65,82 @@ function withCode(text: string): ReactNode {
   });
 }
 
-/** Whether a subscription is usable, checked when shown and on request. */
+/**
+ * Whether a subscription is usable, checked when shown and on request. A quiet
+ * recheck keeps showing the last status until the new one is in.
+ */
 function useProviderStatus(provider: SubscriptionId | null) {
   const [status, setStatus] = useState<ProviderStatus | null>(null);
   // Only the latest check may report back.
   const latest = useRef(0);
-  const check = useCallback(async () => {
-    if (!provider) {
-      return;
-    }
-    const ticket = ++latest.current;
-    setStatus(null);
-    const next = await api.providerStatus(provider);
-    if (ticket === latest.current) {
-      setStatus(next);
-    }
-  }, [provider]);
+  const check = useCallback(
+    async (quiet: boolean) => {
+      if (!provider) {
+        return;
+      }
+      const ticket = ++latest.current;
+      if (!quiet) {
+        setStatus(null);
+      }
+      const next = await api.providerStatus(provider);
+      if (ticket === latest.current) {
+        setStatus(next);
+      }
+    },
+    [provider]
+  );
   useEffect(() => {
-    void check();
+    void check(false);
   }, [check]);
-  return { status, recheck: () => void check() };
+  return {
+    status,
+    recheck: () => void check(false),
+    recheckQuietly: () => void check(true),
+  };
 }
 
-const modelsOf = (provider: SubscriptionId, status: ProviderStatus | null) => {
-  const models = status?.state === "ready" ? status.models : [];
-  return provider === "codex" ? [CODEX_DEFAULT, ...models] : models;
-};
+const modelsOf = (status: ProviderStatus | null) =>
+  status?.state === "ready" ? status.models : [];
+
+const isEffort = (value: string): value is Effort =>
+  EFFORTS.some((effort) => effort === value);
+
+/** A model's effort choices, starting with "the model's default" (an empty ID). */
+function effortChoices(model: ProviderModel) {
+  const named = model.defaultEffort
+    ? ` (${EFFORT_NAMES[model.defaultEffort]})`
+    : "";
+  return [
+    { id: "", label: `Model's default${named}` },
+    ...(model.efforts ?? []).map((effort) => ({
+      id: effort,
+      label: EFFORT_NAMES[effort],
+    })),
+  ];
+}
+
+/** The effort to keep after switching models: none when the new model doesn't take it. */
+const keptEffort = (
+  status: ProviderStatus | null,
+  model: string,
+  effort: Effort | undefined
+) =>
+  effort &&
+  modelsOf(status)
+    .find((option) => option.id === model)
+    ?.efforts?.includes(effort)
+    ? effort
+    : undefined;
 
 function StatusLine({
   status,
   name,
+  hint,
 }: {
   status: ProviderStatus | null;
   name: string;
+  /** Replaces the status's own hint, e.g. while signing in elsewhere. */
+  hint?: string;
 }) {
   if (!status) {
     return (
@@ -121,7 +170,9 @@ function StatusLine({
         size={14}
       />
       <span className="selectable">
-        {status.state === "error" ? status.error : withCode(status.hint)}
+        {status.state === "error"
+          ? status.error
+          : withCode(hint ?? status.hint)}
       </span>
     </span>
   );
@@ -171,20 +222,58 @@ function SubscriptionSetup({
   submitLabel: string;
   onSaved?: () => void;
 }) {
-  const savedModel = useStore((state) => state.settings[provider].model);
-  const { status, recheck } = useProviderStatus(provider);
-  const [model, setModel] = useState(savedModel);
+  const saved = useStore((state) => state.settings[provider]);
+  const { status, recheck, recheckQuietly } = useProviderStatus(provider);
+  const [model, setModel] = useState(saved.model);
+  const [effort, setEffort] = useState(saved.effort);
   const [signingIn, setSigningIn] = useState(false);
-  const [signInError, setSignInError] = useState<string | null>(null);
+  const [inTerminal, setInTerminal] = useState(false);
+  const [accountError, setAccountError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const signedOut = status?.state === "signed-out";
+  const chosen = modelsOf(status).find((option) => option.id === model);
+
+  // Claude Code signs in from Terminal; coming back to the app is the cue to look again.
+  useEffect(() => {
+    if (provider !== "claude" || !signedOut) {
+      return;
+    }
+    window.addEventListener("focus", recheckQuietly);
+    return () => window.removeEventListener("focus", recheckQuietly);
+  }, [provider, signedOut, recheckQuietly]);
 
   const signIn = async () => {
     setSigningIn(true);
-    setSignInError(null);
-    const result = await api.signInCodex();
+    setAccountError(null);
+    const result =
+      provider === "claude"
+        ? await api.signInClaude()
+        : await api.signInCodex();
     setSigningIn(false);
     if ("error" in result) {
-      setSignInError(result.error);
+      setAccountError(result.error);
+    } else if (provider === "claude") {
+      setInTerminal(true);
+      return;
+    }
+    recheck();
+  };
+
+  const signOut = async () => {
+    const confirmed = await confirmDialog({
+      title: "Sign out of ChatGPT?",
+      message:
+        "Bots that think with ChatGPT stop until you sign in again, with this account or another.",
+      confirmLabel: "Sign Out",
+      danger: true,
+    });
+    if (!confirmed) {
+      return;
+    }
+    setAccountError(null);
+    const result = await api.signOutCodex();
+    if ("error" in result) {
+      setAccountError(result.error);
     }
     recheck();
   };
@@ -193,8 +282,8 @@ function SubscriptionSetup({
     setSaving(true);
     await api.saveSettings(
       provider === "claude"
-        ? { provider, claude: { model } }
-        : { provider, codex: { model } }
+        ? { provider, claude: { model, effort } }
+        : { provider, codex: { model, effort } }
     );
     setSaving(false);
     onSaved?.();
@@ -206,32 +295,42 @@ function SubscriptionSetup({
       <div className="bg-surface mt-3 flex min-h-12 items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13px]">
         <div className="min-w-0 flex-1">
           <StatusLine
+            hint={inTerminal ? IN_TERMINAL : undefined}
             name={provider === "claude" ? "Claude Code" : "Codex"}
             status={status}
           />
         </div>
-        {provider === "codex" && status?.state === "signed-out" ? (
+        {signedOut ? (
           <Button
             disabled={signingIn}
             onClick={() => void signIn()}
             size="sm"
             variant="primary"
           >
-            {signingIn ? <Loader2 className="animate-spin" size={13} /> : null}
-            {signingIn ? "Waiting for ChatGPT…" : "Sign in with ChatGPT"}
+            {signingIn && provider === "codex" ? (
+              <Loader2 className="animate-spin" size={13} />
+            ) : null}
+            {provider === "claude"
+              ? "Sign in"
+              : signingIn
+                ? "Waiting for ChatGPT…"
+                : "Sign in with ChatGPT"}
           </Button>
         ) : null}
-        {status &&
-        status.state !== "ready" &&
-        !(provider === "codex" && status.state === "signed-out") ? (
+        {provider === "codex" && status?.state === "ready" ? (
+          <Button onClick={() => void signOut()} size="sm" variant="ghost">
+            Sign out
+          </Button>
+        ) : null}
+        {status && status.state !== "ready" && !signedOut ? (
           <Button onClick={recheck} size="sm">
             Check again
           </Button>
         ) : null}
       </div>
-      {signInError ? (
+      {accountError ? (
         <p className="text-danger selectable mt-2 px-1 text-[12.5px]">
-          {signInError}
+          {accountError}
         </p>
       ) : null}
 
@@ -242,15 +341,34 @@ function SubscriptionSetup({
             label="Model"
           >
             {(id) => (
-              <ModelSelect
-                className={inputClass}
+              <ChoiceSelect
+                choices={modelsOf(status)}
                 id={id}
-                models={modelsOf(provider, status)}
-                onChange={setModel}
+                onChange={(next) => {
+                  setModel(next);
+                  setEffort(keptEffort(status, next, effort));
+                }}
                 value={model}
               />
             )}
           </Field>
+          {chosen?.efforts?.length ? (
+            <Field
+              hint="Higher effort thinks longer before answering and uses more of your plan."
+              label="Effort"
+            >
+              {(id) => (
+                <ChoiceSelect
+                  choices={effortChoices(chosen)}
+                  id={id}
+                  onChange={(next) =>
+                    setEffort(isEffort(next) ? next : undefined)
+                  }
+                  value={effort ?? ""}
+                />
+              )}
+            </Field>
+          ) : null}
         </div>
       ) : null}
 
@@ -267,41 +385,55 @@ function SubscriptionSetup({
   );
 }
 
-/** A native select over a provider's models, keeping a saved ID that isn't listed (yet). */
-function ModelSelect({
-  models,
+/**
+ * A native select over choices such as a provider's models, keeping a saved ID
+ * that isn't listed (yet). `inline` is the borderless, right-aligned kind in
+ * detail rows, with its chevron where the rows' chevrons sit.
+ */
+function ChoiceSelect({
+  choices,
   value,
   onChange,
-  className,
+  inline = false,
   id,
   label,
 }: {
-  models: ProviderModel[];
+  choices: { id: string; label: string }[];
   value: string;
-  onChange: (model: string) => void;
-  className?: string;
+  onChange: (id: string) => void;
+  inline?: boolean;
   id?: string;
   label?: string;
 }) {
-  const listed = models.some((model) => model.id === value);
+  const listed = choices.some((choice) => choice.id === value);
   return (
     <span className="relative flex min-w-0 items-center">
       <select
         aria-label={label}
-        className={cx("min-w-0 appearance-none pr-8", className)}
+        className={cx(
+          "min-w-0 truncate appearance-none",
+          inline
+            ? "text-fg-2 bg-transparent pr-6 text-right text-[13px] outline-none"
+            : `${inputClass} pr-8`
+        )}
         id={id}
         onChange={(event) => onChange(event.target.value)}
+        // A long choice is cut short in a row, so hovering shows all of it.
+        title={choices.find((choice) => choice.id === value)?.label}
         value={value}
       >
         {listed ? null : <option value={value}>{value || "Default"}</option>}
-        {models.map((model) => (
-          <option key={model.id} value={model.id}>
-            {model.label}
+        {choices.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.label}
           </option>
         ))}
       </select>
       <ChevronsUpDown
-        className="text-fg-3 pointer-events-none absolute right-2.5"
+        className={cx(
+          "text-fg-3 pointer-events-none absolute",
+          inline ? "right-px" : "right-2.5"
+        )}
         size={14}
       />
     </span>
@@ -311,7 +443,7 @@ function ModelSelect({
 const isProvider = (value: string): value is ProviderId =>
   PROVIDERS.some((provider) => provider === value);
 
-/** A bot's own model, in its details: the team default, or any provider and model. */
+/** A bot's own model, in its details: the team default, or any provider, model and effort. */
 export function BotModelRows({ bot }: { bot: Bot }) {
   const settings = useStore((state) => state.settings);
   const own = bot.model;
@@ -320,30 +452,33 @@ export function BotModelRows({ bot }: { bot: Bot }) {
   return (
     <>
       <Row>
-        <Cpu className="text-fg-2" size={16} />
+        <Cpu className="text-fg-2 shrink-0" size={16} />
         <span className="shrink-0">Thinks with</span>
-        <span className="min-w-0 flex-1" />
-        <ModelSelect
-          className="text-fg-2 bg-transparent text-right text-[13px] outline-none"
-          label="Thinks with"
-          models={[
-            {
-              id: "default",
-              label: `Team default (${describeModel(modelFor(settings))})`,
-            },
-            ...CHOICES.map(({ value, label }) => ({ id: value, label })),
-          ]}
-          onChange={(choice) =>
-            save(
-              isProvider(choice)
-                ? { provider: choice, model: settings[choice].model }
-                : undefined
-            )
-          }
-          value={own?.provider ?? "default"}
-        />
+        <span className="flex min-w-0 flex-1 justify-end">
+          <ChoiceSelect
+            choices={[
+              {
+                id: "default",
+                label: `Team default (${describeModel(modelFor(settings))})`,
+              },
+              ...CHOICES.map(({ value, label }) => ({ id: value, label })),
+            ]}
+            inline
+            label="Thinks with"
+            onChange={(choice) =>
+              save(
+                isProvider(choice)
+                  ? choice === "gateway"
+                    ? { provider: choice, model: settings.gateway.model }
+                    : { provider: choice, ...settings[choice] }
+                  : undefined
+              )
+            }
+            value={own?.provider ?? "default"}
+          />
+        </span>
       </Row>
-      {own ? <BotModelRow bot={bot} model={own} onSave={save} /> : null}
+      {own ? <BotModelRow model={own} onSave={save} /> : null}
     </>
   );
 }
@@ -352,40 +487,74 @@ function BotModelRow({
   model,
   onSave,
 }: {
-  bot: Bot;
   model: ModelRef;
   onSave: (model: ModelRef) => void;
 }) {
   const subscription = model.provider === "gateway" ? null : model.provider;
   const { status } = useProviderStatus(subscription);
-  return (
-    <Row>
-      <span className="w-4 shrink-0" />
-      <span className="shrink-0">Model</span>
-      {subscription ? (
-        status?.state === "ready" ? (
-          <>
-            <span className="min-w-0 flex-1" />
-            <ModelSelect
-              className="text-fg-2 bg-transparent text-right text-[13px] outline-none"
-              label="Model"
-              models={modelsOf(subscription, status)}
-              onChange={(next) => onSave({ ...model, model: next })}
-              value={model.model}
-            />
-          </>
-        ) : (
-          <span className="text-fg-3 min-w-0 flex-1 truncate text-right text-[12.5px]">
-            {status ? "Set it up in Settings → Models" : "Checking…"}
-          </span>
-        )
-      ) : (
+  const chosen = modelsOf(status).find((option) => option.id === model.model);
+  if (!subscription) {
+    return (
+      <Row>
+        <span className="w-4 shrink-0" />
+        <span className="shrink-0">Model</span>
         <GatewayModelInput
           model={model.model}
           onSave={(next) => onSave({ ...model, model: next })}
         />
-      )}
-    </Row>
+      </Row>
+    );
+  }
+  if (status?.state !== "ready") {
+    return (
+      <Row>
+        <span className="w-4 shrink-0" />
+        <span className="shrink-0">Model</span>
+        <span className="text-fg-3 min-w-0 flex-1 truncate text-right text-[12.5px]">
+          {status ? "Set it up in Settings → Models" : "Checking…"}
+        </span>
+      </Row>
+    );
+  }
+  return (
+    <>
+      <Row>
+        <span className="w-4 shrink-0" />
+        <span className="shrink-0">Model</span>
+        <span className="flex min-w-0 flex-1 justify-end">
+          <ChoiceSelect
+            choices={modelsOf(status)}
+            inline
+            label="Model"
+            onChange={(next) =>
+              onSave({
+                ...model,
+                model: next,
+                effort: keptEffort(status, next, model.effort),
+              })
+            }
+            value={model.model}
+          />
+        </span>
+      </Row>
+      {chosen?.efforts?.length ? (
+        <Row>
+          <span className="w-4 shrink-0" />
+          <span className="shrink-0">Effort</span>
+          <span className="flex min-w-0 flex-1 justify-end">
+            <ChoiceSelect
+              choices={effortChoices(chosen)}
+              inline
+              label="Effort"
+              onChange={(next) =>
+                onSave({ ...model, effort: isEffort(next) ? next : undefined })
+              }
+              value={model.effort ?? ""}
+            />
+          </span>
+        </Row>
+      ) : null}
+    </>
   );
 }
 

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import type { CodexRateLimits } from "@/agent/engines/failures";
 import { log } from "@/logs";
 
 // `codex app-server` speaks JSON-RPC over stdio, one message per line. Only the
@@ -14,6 +15,9 @@ export type CodexModel = {
   displayName: string;
   hidden: boolean;
   isDefault: boolean;
+  /** Codex's efforts are open-ended strings, such as "ultra" beyond the usual ones. */
+  supportedReasoningEfforts: { reasoningEffort: string }[];
+  defaultReasoningEffort: string;
 };
 
 type DynamicTool = {
@@ -39,6 +43,11 @@ type Methods = {
     params: { type: "chatgpt" };
     result: { type: "chatgpt"; loginId: string; authUrl: string };
   };
+  "account/logout": { params: undefined; result: unknown };
+  "account/rateLimits/read": {
+    params: undefined;
+    result: { rateLimits: CodexRateLimits };
+  };
   "model/list": {
     params: Record<string, never>;
     result: { data: CodexModel[] };
@@ -59,6 +68,8 @@ type Methods = {
     params: {
       threadId: string;
       input: { type: "text"; text: string; text_elements: [] }[];
+      /** Null keeps the model's default. */
+      effort: string | null;
     };
     result: { turn: { id: string } };
   };
@@ -133,6 +144,7 @@ export function startCodexServer(command: string, home: string) {
   const listeners = new Set<(notification: Notification) => void>();
   let nextId = 0;
   let exited: Error | null = null;
+  const closed = Promise.withResolvers<Error>();
   let stderr = "";
 
   const write = (message: object) => {
@@ -160,6 +172,7 @@ export function startCodexServer(command: string, home: string) {
     }
     log.warn("codex", error.message);
     exited = error;
+    closed.resolve(error);
     for (const request of pending.values()) {
       request.reject(error);
     }
@@ -224,6 +237,9 @@ export function startCodexServer(command: string, home: string) {
     get exited() {
       return exited !== null;
     },
+
+    /** Settles with why once the server has gone away; it never rejects. */
+    closed: closed.promise,
 
     request<M extends keyof Methods>(
       method: M,

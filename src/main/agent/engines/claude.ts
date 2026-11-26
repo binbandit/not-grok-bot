@@ -1,13 +1,22 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { promisify } from "node:util";
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  ModelInfo,
+  SDKAssistantMessageError,
+  SDKMessage,
+  SDKRateLimitInfo,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import {
   createSdkMcpServer,
   query,
   tool as sdkTool,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ToolSet } from "ai";
+import { shell } from "electron";
 import { z } from "zod";
 import type { ToolPart } from "@/agent/engines/bridge";
 import {
@@ -16,10 +25,13 @@ import {
   runTool,
   transcript,
 } from "@/agent/engines/bridge";
+import { claudeFailure, SIGNED_OUT_ERROR } from "@/agent/engines/failures";
 import type { SubscriptionEngine, TurnRequest } from "@/agent/engines/types";
 import { findExecutable } from "@/env";
 import { describeError } from "@/errors";
 import type { ProviderModel } from "@/shared/api";
+import type { Effort } from "@/shared/types";
+import { EFFORTS } from "@/shared/types";
 
 // A Claude subscription, through the Claude Code app on this Mac and its login
 // (like t3code). Claude Code runs the loop; the bot's own tools reach it through
@@ -31,22 +43,28 @@ const SERVER = "ngb";
 /** Tool calls can wait on the human: approvals for 10 minutes, takeovers for 15. */
 const TOOL_TIMEOUT_MS = 30 * 60_000;
 const STATUS_TIMEOUT_MS = 15_000;
-const SIGN_IN_HINT =
-  "Run `claude auth login` in Terminal to sign in with your Claude subscription.";
+const SIGN_IN_HINT = "Sign in to Claude Code with your Claude plan.";
 const NOT_INSTALLED =
-  "Claude Code isn't installed. Install it from claude.com/code, then sign in with `claude auth login`.";
+  "Claude Code isn't installed. Install it from claude.com/code, then come back here to sign in.";
 
-/** How Claude Code says it isn't signed in. */
-const SIGNED_OUT_ERROR = /\/login|not logged in|logged out|authenticat/iu;
-
-const MODELS: ProviderModel[] = [
+/** What's offered when Claude Code can't list its models: its aliases, which always work. */
+const FALLBACK_MODELS: ProviderModel[] = [
   { id: "default", label: "Recommended for your plan" },
   { id: "opus", label: "Opus" },
   { id: "sonnet", label: "Sonnet" },
   { id: "haiku", label: "Haiku" },
 ];
 
-const run = promisify(execFile);
+/**
+ * Claude Code prefers these to the plan it's signed in with, so a bot would
+ * bill an API account (or a gateway) instead. They only ever reach the app when
+ * it's started from a terminal.
+ */
+const API_AUTH = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+];
 
 function claudePath() {
   const path = findExecutable("claude");
@@ -55,6 +73,21 @@ function claudePath() {
   }
   return path;
 }
+
+/** The app's environment, minus whatever would take Claude Code off the plan. */
+function planEnv() {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    CLAUDE_AGENT_SDK_CLIENT_APP: "not-grok-bot",
+  };
+  for (const name of API_AUTH) {
+    delete env[name];
+  }
+  return env;
+}
+
+const isEffort = (level: string): level is Effort =>
+  EFFORTS.some((effort) => effort === level);
 
 /** A JSON Schema object as the zod shape the SDK's `tool()` takes. */
 function zodShape(schema: Awaited<ReturnType<typeof inputJsonSchema>>) {
@@ -109,23 +142,110 @@ function baseOptions(model: string, instructions: string, cwd?: string) {
     strictMcpConfig: true,
     persistSession: false,
     cwd,
-    env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: "not-grok-bot" },
+    env: planEnv(),
   };
 }
 
-/** Why a turn failed, in words the human can act on. */
-function failure(message: Extract<SDKMessage, { type: "result" }>) {
-  const detail =
-    message.subtype === "success"
-      ? message.result
-      : message.errors.join("\n") || message.subtype;
-  return SIGNED_OUT_ERROR.test(detail)
-    ? `Claude Code isn't signed in. ${SIGN_IN_HINT}`
-    : `Claude Code: ${detail}`;
+/**
+ * Keeps what a turn's stream says about its API calls and the plan's limits,
+ * since a failed result alone doesn't say when the plan resets.
+ */
+function failureWatch() {
+  let error: SDKAssistantMessageError | undefined;
+  let limit: SDKRateLimitInfo | undefined;
+  return {
+    see(message: SDKMessage) {
+      if (message.type === "rate_limit_event") {
+        limit = message.rate_limit_info;
+      } else if (message.type === "assistant" && message.error) {
+        ({ error } = message);
+      }
+    },
+    explain(message: Extract<SDKMessage, { type: "result" }>) {
+      const detail =
+        message.subtype === "success"
+          ? message.result
+          : message.errors.join("\n") || message.subtype;
+      return claudeFailure({ detail, error, limit });
+    },
+  };
 }
 
-export function createClaudeEngine(): SubscriptionEngine {
-  return {
+/** A prompt stream that never sends anything, for asking Claude Code about itself. */
+const silence = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({
+  [Symbol.asyncIterator]: () => ({
+    next: () =>
+      new Promise((resolve) =>
+        signal.addEventListener(
+          "abort",
+          () => resolve({ done: true, value: undefined }),
+          { once: true }
+        )
+      ),
+  }),
+});
+
+const asProviderModel = (info: ModelInfo): ProviderModel => ({
+  id: info.value,
+  label: info.displayName,
+  efforts: info.supportedEffortLevels?.filter(isEffort),
+});
+
+/** The models the plan offers, with the efforts each takes. They come with Claude Code's handshake, so no prompt is sent. */
+async function planModels(): Promise<ProviderModel[]> {
+  const controller = new AbortController();
+  const probe = query({
+    prompt: silence(controller.signal),
+    options: { ...baseOptions("", ""), abortController: controller },
+  });
+  const timeout = AbortSignal.timeout(STATUS_TIMEOUT_MS);
+  try {
+    const models = await Promise.race([
+      probe.supportedModels(),
+      new Promise<never>((_, reject) =>
+        timeout.addEventListener("abort", () => reject(timeout.reason), {
+          once: true,
+        })
+      ),
+    ]);
+    return models.length > 0 ? models.map(asProviderModel) : FALLBACK_MODELS;
+  } catch {
+    // The plan works without the list; the aliases always resolve.
+    return FALLBACK_MODELS;
+  } finally {
+    controller.abort();
+    probe.close();
+  }
+}
+
+type AuthStatus = { loggedIn?: boolean; email?: string };
+
+/**
+ * What `claude auth status --json` says. Signed out, it exits 1 but still
+ * prints the JSON (and nothing on stderr), so the output counts either way.
+ */
+function authStatus(path: string) {
+  return new Promise<AuthStatus>((resolve, reject) => {
+    execFile(
+      path,
+      ["auth", "status", "--json"],
+      { timeout: STATUS_TIMEOUT_MS, env: planEnv() },
+      (error, stdout, stderr) => {
+        try {
+          resolve(JSON.parse(stdout) as AuthStatus);
+        } catch {
+          reject(error ?? new Error(stderr || "Claude Code said nothing."));
+        }
+      }
+    );
+  });
+}
+
+/** Single-quotes a value for zsh. */
+const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+export function createClaudeEngine() {
+  const engine: SubscriptionEngine = {
     async *stream(request: TurnRequest) {
       // After ask_user the bot waits for the human, so whatever it starts next is cut off.
       let waitingOnHuman = false;
@@ -139,6 +259,7 @@ export function createClaudeEngine(): SubscriptionEngine {
         prompt: transcript(request.messages),
         options: {
           ...baseOptions(request.model, request.instructions, request.cwd),
+          effort: request.effort,
           mcpServers: { [SERVER]: server },
           allowedTools: Object.keys(request.tools).map(
             (name) => `mcp__${SERVER}__${name}`
@@ -151,11 +272,13 @@ export function createClaudeEngine(): SubscriptionEngine {
         },
       });
       const textBlocks = new Set<number>();
+      const failures = failureWatch();
       try {
         for await (const message of turn) {
           if (waitingOnHuman) {
             break;
           }
+          failures.see(message);
           if (message.type === "stream_event") {
             const { event } = message;
             if (
@@ -179,7 +302,7 @@ export function createClaudeEngine(): SubscriptionEngine {
             message.is_error &&
             !request.signal.aborted
           ) {
-            throw new Error(failure(message));
+            throw new Error(failures.explain(message));
           }
         }
       } finally {
@@ -190,13 +313,15 @@ export function createClaudeEngine(): SubscriptionEngine {
 
     async complete({ model, instructions, prompt }) {
       let answer = "";
+      const failures = failureWatch();
       for await (const message of query({
         prompt,
         options: { ...baseOptions(model, instructions), maxTurns: 1 },
       })) {
+        failures.see(message);
         if (message.type === "result") {
           if (message.is_error || message.subtype !== "success") {
-            throw new Error(failure(message));
+            throw new Error(failures.explain(message));
           }
           answer = message.result;
         }
@@ -210,22 +335,58 @@ export function createClaudeEngine(): SubscriptionEngine {
         return { state: "missing", hint: NOT_INSTALLED };
       }
       try {
-        const { stdout } = await run(path, ["auth", "status", "--json"], {
-          timeout: STATUS_TIMEOUT_MS,
-        });
-        const status = JSON.parse(stdout) as {
-          loggedIn?: boolean;
-          email?: string;
-        };
+        const status = await authStatus(path);
         return status.loggedIn
-          ? { state: "ready", account: status.email ?? null, models: MODELS }
+          ? {
+              state: "ready",
+              account: status.email ?? null,
+              models: await planModels(),
+            }
           : { state: "signed-out", hint: SIGN_IN_HINT };
       } catch (error) {
-        // `claude auth status` exits non-zero when signed out.
+        // Older versions only said so in words.
         return SIGNED_OUT_ERROR.test(describeError(error))
           ? { state: "signed-out", hint: SIGN_IN_HINT }
           : { state: "error", error: describeError(error) };
       }
     },
   };
+
+  return {
+    ...engine,
+
+    /**
+     * Claude Code signs in from a terminal, so this opens one running
+     * `claude auth login`. The script deletes itself once it starts.
+     */
+    async signIn(): Promise<{ ok: true } | { error: string }> {
+      const path = findExecutable("claude");
+      if (!path) {
+        return { error: NOT_INSTALLED };
+      }
+      const script = join(
+        tmpdir(),
+        `sign-in-to-claude-${randomUUID()}.command`
+      );
+      writeFileSync(
+        script,
+        [
+          "#!/bin/zsh",
+          "# Opened by Not Grok Bot to sign Claude Code in to your Claude plan.",
+          'rm -f -- "$0"',
+          `if ${quoted(path)} auth login --claudeai; then`,
+          "  echo",
+          '  echo "Signed in. You can close this window and go back to Not Grok Bot."',
+          "fi",
+          "",
+        ].join("\n"),
+        { mode: 0o755 }
+      );
+      // .command files open in Terminal (or whichever app the user picked for them).
+      const failed = await shell.openPath(script);
+      return failed ? { error: failed } : { ok: true };
+    },
+  };
 }
+
+export type ClaudeEngine = ReturnType<typeof createClaudeEngine>;

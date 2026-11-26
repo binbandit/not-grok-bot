@@ -170,7 +170,7 @@ export function createRunner(services: Services) {
     chain: string[]
   ): Promise<{ engine: Engine; request: TurnRequest }> {
     const settings = store.settings();
-    const { provider, model } = modelFor(settings, bot);
+    const { provider, model, effort } = modelFor(settings, bot);
     // Claude and ChatGPT models always see images; a gateway model only if it says so.
     const vision = provider !== "gateway" || settings.gateway.vision;
     const bots = store.bots.all();
@@ -219,6 +219,7 @@ export function createRunner(services: Services) {
     const workspaceDir = services.workspaceFor(bot).root;
     const request: TurnRequest = {
       model,
+      effort,
       instructions: buildInstructions({
         bot,
         teammates: teammatesOf(bot, bots),

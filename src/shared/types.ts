@@ -255,8 +255,15 @@ export type ApprovalRule = {
 export const PROVIDERS = ["gateway", "claude", "codex"] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 
-/** A model on a provider, e.g. `{ provider: "claude", model: "opus" }`. */
-export type ModelRef = { provider: ProviderId; model: string };
+/** How hard a Claude or ChatGPT model thinks before it answers, least to most. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+/**
+ * A model on a provider, e.g. `{ provider: "claude", model: "opus" }`. No
+ * effort means the model's default; gateways ignore it.
+ */
+export type ModelRef = { provider: ProviderId; model: string; effort?: Effort };
 
 type GatewayPreset = {
   id: string;
@@ -348,9 +355,9 @@ export type Settings = {
   provider: ProviderId;
   gateway: GatewaySettings;
   /** "default" lets Claude Code pick the recommended model for the plan. */
-  claude: { model: string };
+  claude: { model: string; effort?: Effort };
   /** Empty lets Codex pick its default model. */
-  codex: { model: string };
+  codex: { model: string; effort?: Effort };
   /** Running shell commands on this Mac: ask every time, or just do it. */
   commandPolicy: "ask" | "allow";
 };

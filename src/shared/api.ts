@@ -3,6 +3,7 @@ import type {
   Changes,
   Connector,
   Conversation,
+  Effort,
   FileRef,
   GatewayPresetId,
   Item,
@@ -42,7 +43,14 @@ export type GatewayTest =
   | { ok: true; reply: string; ms: number }
   | { ok: false; error: string };
 
-export type ProviderModel = { id: string; label: string };
+export type ProviderModel = {
+  id: string;
+  label: string;
+  /** The efforts the model takes, least to most; none when it has no setting for it. */
+  efforts?: Effort[];
+  /** What it uses when no effort is picked, when the provider says. */
+  defaultEffort?: Effort;
+};
 
 /** Whether a subscription can be used from this Mac, and with which models. */
 export type ProviderStatus =
@@ -101,6 +109,10 @@ export type Api = {
   providerStatus: (provider: SubscriptionId) => Promise<ProviderStatus>;
   /** Signs in to ChatGPT for Codex in the browser; resolves once it's done. */
   signInCodex: () => Promise<{ ok: true } | { error: string }>;
+  /** Signs Codex out of ChatGPT, so another account can sign in. */
+  signOutCodex: () => Promise<{ ok: true } | { error: string }>;
+  /** Opens Terminal to sign Claude Code in; resolves once Terminal is open, not once signed in. */
+  signInClaude: () => Promise<{ ok: true } | { error: string }>;
   testGateway: (draft: GatewayDraft) => Promise<GatewayTest>;
   listModels: (
     draft: Pick<GatewayDraft, "baseURL" | "apiKey" | "preset">

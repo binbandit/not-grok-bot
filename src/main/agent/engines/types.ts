@@ -1,10 +1,13 @@
 import type { ModelMessage, ToolSet } from "ai";
 import type { ProviderStatus } from "@/shared/api";
+import type { Effort } from "@/shared/types";
 
 /** One bot turn, in terms every engine understands. */
 export type TurnRequest = {
   /** The provider's model ID; empty means the provider's default. */
   model: string;
+  /** How hard to think; unset leaves it to the model. Only Claude and Codex use it. */
+  effort?: Effort;
   instructions: string;
   messages: ModelMessage[];
   tools: ToolSet;

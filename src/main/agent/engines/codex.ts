@@ -8,8 +8,14 @@ import {
   runTool,
   transcript,
 } from "@/agent/engines/bridge";
-import type { CodexServer, Notification } from "@/agent/engines/codex-server";
+import type {
+  CodexModel,
+  CodexServer,
+  Notification,
+} from "@/agent/engines/codex-server";
 import { startCodexServer } from "@/agent/engines/codex-server";
+import type { CodexTurnError } from "@/agent/engines/failures";
+import { codexFailure } from "@/agent/engines/failures";
 import type {
   SubscriptionEngine,
   TurnPart,
@@ -17,6 +23,9 @@ import type {
 } from "@/agent/engines/types";
 import { findExecutable } from "@/env";
 import { describeError } from "@/errors";
+import type { ProviderModel } from "@/shared/api";
+import type { Effort } from "@/shared/types";
+import { EFFORTS } from "@/shared/types";
 
 // A ChatGPT subscription, through the Codex app on this Mac (like t3code). Codex
 // runs the loop; the bot's own tools are handed over as dynamic tools. Codex
@@ -33,9 +42,11 @@ const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const CONFIG = `# Written by Not Grok Bot. Bots act only through the app's own tools.
 web_search = "disabled"
 
+[agents]
+enabled = false
+
 [features]
 shell_tool = false
-multi_agent = false
 image_generation = false
 goals = false
 plugins = false
@@ -98,6 +109,39 @@ const record = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
+/** A failed turn's error, as Codex reports it in notifications. */
+function turnError(value: unknown, fallback: string): CodexTurnError {
+  const error = record(value);
+  return {
+    message: typeof error.message === "string" ? error.message : fallback,
+    codexErrorInfo: error.codexErrorInfo,
+  };
+}
+
+/** The efforts the app offers, of those a Codex model takes ("ultra" means sub-agents, which bots don't get). */
+const effortsOf = (model: CodexModel): Effort[] =>
+  EFFORTS.filter((effort) =>
+    model.supportedReasoningEfforts.some(
+      (option) => option.reasoningEffort === effort
+    )
+  );
+
+const isEffort = (level: string): level is Effort =>
+  EFFORTS.some((effort) => effort === level);
+
+function asProviderModel(model: CodexModel, label: string): ProviderModel {
+  return {
+    id: model.id,
+    label,
+    efforts: effortsOf(model),
+    defaultEffort: isEffort(model.defaultReasoningEffort)
+      ? model.defaultReasoningEffort
+      : undefined,
+  };
+}
+
+type SignIn = { ok: true } | { error: string };
+
 export function createCodexEngine(home: string, version: string) {
   let server: CodexServer | null = null;
   let starting: Promise<CodexServer> | null = null;
@@ -126,6 +170,18 @@ export function createCodexEngine(home: string, version: string) {
       starting = null;
     });
     return starting;
+  }
+
+  /** Why a turn failed. A used-up plan is worth a look at the account's limits, to say when it resets. */
+  async function failure(codex: CodexServer, error: CodexTurnError) {
+    const limits =
+      error.codexErrorInfo === "usageLimitExceeded"
+        ? await codex
+            .request("account/rateLimits/read", undefined)
+            .then(({ rateLimits }) => rateLimits)
+            .catch(() => null)
+        : null;
+    return new Error(codexFailure(error, limits));
   }
 
   async function* stream(request: TurnRequest): AsyncGenerator<TurnPart> {
@@ -170,20 +226,35 @@ export function createCodexEngine(home: string, version: string) {
         };
       },
     });
-    const { turn } = await codex.request("turn/start", {
-      threadId: thread.id,
-      input: [
-        { type: "text", text: transcript(request.messages), text_elements: [] },
-      ],
-    });
+    let turnId: string | null = null;
+    /** Stops the turn on Codex (once it has one) and ends the stream here. */
     const interrupt = () => {
-      void codex
-        .request("turn/interrupt", { threadId: thread.id, turnId: turn.id })
-        .catch(() => undefined);
+      if (turnId) {
+        void codex
+          .request("turn/interrupt", { threadId: thread.id, turnId })
+          .catch(() => undefined);
+      }
       events.end();
     };
     request.signal.addEventListener("abort", interrupt, { once: true });
+    // From here on the thread detaches however it ends, even if no turn starts.
     try {
+      const { turn } = await codex.request("turn/start", {
+        threadId: thread.id,
+        input: [
+          {
+            type: "text",
+            text: transcript(request.messages),
+            text_elements: [],
+          },
+        ],
+        effort: request.effort ?? null,
+      });
+      turnId = turn.id;
+      // A stop while the turn was starting couldn't interrupt it yet.
+      if (request.signal.aborted) {
+        interrupt();
+      }
       for await (const { method, params } of events) {
         if (waitingOnHuman && method === "item/started") {
           interrupt();
@@ -201,14 +272,16 @@ export function createCodexEngine(home: string, version: string) {
         ) {
           yield { type: "text-end" };
         } else if (method === "error" && params.willRetry === false) {
-          throw new Error(
-            `Codex: ${String(record(params.error).message ?? "something went wrong")}`
+          throw await failure(
+            codex,
+            turnError(params.error, "something went wrong")
           );
         } else if (method === "turn/completed") {
           const done = record(params.turn);
           if (done.status === "failed") {
-            throw new Error(
-              `Codex: ${String(record(done.error).message ?? "the turn failed")}`
+            throw await failure(
+              codex,
+              turnError(done.error, "the turn failed")
             );
           }
           return;
@@ -258,20 +331,28 @@ export function createCodexEngine(home: string, version: string) {
           return { state: "signed-out", hint: SIGN_IN_HINT };
         }
         const { data } = await codex.request("model/list", {});
+        const models = data.filter((model) => !model.hidden);
+        const fallback = models.find((model) => model.isDefault);
         return {
           state: "ready",
           account:
             account.type === "chatgpt"
               ? [account.email, account.planType].filter(Boolean).join(" · ")
               : null,
-          models: data
-            .filter((model) => !model.hidden)
-            .map((model) => ({
-              id: model.id,
-              label: model.isDefault
-                ? `${model.displayName} (default)`
-                : model.displayName,
-            })),
+          models: [
+            // An empty ID follows whatever Codex picks, with that model's efforts.
+            fallback
+              ? { ...asProviderModel(fallback, "Codex's default"), id: "" }
+              : { id: "", label: "Codex's default" },
+            ...models.map((model) =>
+              asProviderModel(
+                model,
+                model.isDefault
+                  ? `${model.displayName} (default)`
+                  : model.displayName
+              )
+            ),
+          ],
         };
       } catch (error) {
         return { state: "error", error: describeError(error) };
@@ -283,38 +364,52 @@ export function createCodexEngine(home: string, version: string) {
     ...engine,
 
     /** Opens ChatGPT's sign-in page and waits for Codex to hear back. */
-    async signIn(): Promise<{ ok: true } | { error: string }> {
+    async signIn(): Promise<SignIn> {
       try {
         const codex = await connect();
         const login = await codex.request("account/login/start", {
           type: "chatgpt",
         });
-        const finished = new Promise<{ ok: true } | { error: string }>(
-          (resolve) => {
-            const timer = setTimeout(() => {
-              stop();
-              resolve({ error: "Sign-in timed out. Try again." });
-            }, SIGN_IN_TIMEOUT_MS);
-            const stop = codex.listen(({ method, params }) => {
-              if (
-                method === "account/login/completed" &&
-                params.loginId === login.loginId
-              ) {
-                clearTimeout(timer);
-                stop();
-                resolve(
-                  params.success === true
-                    ? { ok: true }
-                    : {
-                        error: String(params.error ?? "Sign-in didn't finish."),
-                      }
-                );
-              }
-            });
-          }
-        );
+        const finished = new Promise<SignIn>((resolve) => {
+          const done = (result: SignIn) => {
+            clearTimeout(timer);
+            stop();
+            resolve(result);
+          };
+          const timer = setTimeout(
+            () => done({ error: "Sign-in timed out. Try again." }),
+            SIGN_IN_TIMEOUT_MS
+          );
+          const stop = codex.listen(({ method, params }) => {
+            if (
+              method === "account/login/completed" &&
+              params.loginId === login.loginId
+            ) {
+              done(
+                params.success === true
+                  ? { ok: true }
+                  : { error: String(params.error ?? "Sign-in didn't finish.") }
+              );
+            }
+          });
+          // Codex going away mid-sign-in would otherwise leave the human waiting for the timeout.
+          void codex.closed.then((error) =>
+            done({ error: `Sign-in stopped. ${error.message}` })
+          );
+        });
         await shell.openExternal(login.authUrl);
         return await finished;
+      } catch (error) {
+        return { error: describeError(error) };
+      }
+    },
+
+    /** Signs out of ChatGPT (Codex also revokes the tokens), so another account can sign in. */
+    async signOut(): Promise<SignIn> {
+      try {
+        const codex = await connect();
+        await codex.request("account/logout", undefined);
+        return { ok: true };
       } catch (error) {
         return { error: describeError(error) };
       }

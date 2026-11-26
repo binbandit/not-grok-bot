@@ -96,6 +96,8 @@ export function createApi(
     testGateway: (draft) => testGateway(store, draft),
     providerStatus: (provider) => services.engines[provider].status(),
     signInCodex: () => services.engines.codex.signIn(),
+    signOutCodex: () => services.engines.codex.signOut(),
+    signInClaude: () => services.engines.claude.signIn(),
     listModels: (draft) => listModels(store, draft).catch(() => []),
 
     createBot: (draft) => {
