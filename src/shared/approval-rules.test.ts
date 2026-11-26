@@ -186,6 +186,79 @@ describe("readsOnly", () => {
       expect(readsOnly(command)).toBe(false);
     }
   });
+
+  test("read-only git and lookups of where a program is run without asking", () => {
+    for (const command of [
+      "git ls-remote origin refs/heads/main refs/heads/ngb/add-pick-9",
+      "git ls-remote --heads origin",
+      "git remote -v",
+      "git rev-list --count HEAD..origin/main",
+      "git merge-base HEAD origin/main",
+      "git for-each-ref --format='%(refname)' refs/heads",
+      "git show-ref --heads",
+      "git ls-files src",
+      "git ls-tree -r HEAD --name-only",
+      "git cat-file -p HEAD:package.json",
+      "git describe --tags",
+      "git blame src/add.js",
+      "git grep -n TODO",
+      "which -a node node22 mise fnm nvm",
+      "type node",
+      "command -v node",
+    ]) {
+      expect(readsOnly(command)).toBe(true);
+    }
+    for (const command of [
+      "git ls-remote https://example.com/other.git",
+      "git ls-remote --upload-pack=./evil.sh origin",
+      "git grep -O./evil.sh TODO",
+      "git grep -iOvim TODO",
+      "git grep --open-files-in-pager=vim TODO",
+      "git grep --no-index secret /etc",
+      "git blame --contents /etc/hosts README.md",
+      "git cat-file --batch",
+      "git remote add evil https://example.com/x.git",
+      "git ls-files ../other-repo",
+      "which",
+      "command node -e x",
+    ]) {
+      expect(readsOnly(command)).toBe(false);
+    }
+  });
+
+  test("reading the workspace runs without asking; outside it only toolchain folders may be listed", () => {
+    const place = {
+      inWorkspace: (path: string) =>
+        !(path.startsWith("/") || path.split("/").includes("..")),
+      inToolFolder: (path: string) => path.startsWith("/opt/homebrew/"),
+    };
+    for (const command of [
+      "cat AGENTS.md src/add.js",
+      "head -n 20 src/add.js",
+      "tail -40 test.log",
+      "wc -l src/add.js",
+      "ls",
+      "ls -la src",
+      "ls /opt/homebrew/opt/node@22/bin",
+    ]) {
+      expect(readsOnly(command, place)).toBe(true);
+    }
+    for (const command of [
+      "cat /Users/sam/.ssh/id_ed25519",
+      "cat ../secrets.txt",
+      "ls /Users/sam/Documents",
+      "cat /opt/homebrew/etc/secrets.conf",
+      "cat",
+      "head -n x README.md",
+      "ls --hide=x",
+      "cat ~/.zshrc",
+    ]) {
+      expect(readsOnly(command, place)).toBe(false);
+    }
+    // Without knowing where it runs, nothing that names paths goes through.
+    expect(readsOnly("cat README.md")).toBe(false);
+    expect(readsOnly("ls")).toBe(false);
+  });
 });
 
 describe("ruleAllows", () => {

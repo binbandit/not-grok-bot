@@ -170,13 +170,6 @@ export function readRepoFacts(dir: string): RepoFacts {
   };
 }
 
-/** Whether two folders' Makefile and justfile read the same (or are both missing). */
-export function sameBuildFiles(dir: string, trusted: string) {
-  return ["Makefile", "justfile", "Justfile"].every(
-    (file) => read(dir, file) === read(trusted, file)
-  );
-}
-
 const CHECK_LABELS: Record<keyof RepoCommands, string> = {
   test: "Test",
   lint: "Lint",

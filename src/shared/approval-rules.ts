@@ -2,8 +2,9 @@
 // `ls`. A rule only ever covers plain commands: words of ordinary characters,
 // plus quoted text with nothing the shell would expand. Anything zsh could turn
 // into code or another path (globs and their qualifiers, $…, (…), a leading ~
-// or =, ;, |, &, redirects, backticks) always asks again. A few read-only git
-// and gh commands never ask at all.
+// or =, ;, |, &, redirects, backticks) always asks again. Commands that only
+// look never ask at all: read-only git and gh, which, and reading or listing
+// the bot's own workspace (the way read_file and list_files already can).
 
 /** Characters allowed outside quotes. */
 const PLAIN_CHAR = /^[\w./:@%+=,-]$/u;
@@ -216,6 +217,24 @@ const BRANCH_LISTING_FLAGS = new Set([
   "-vv",
   "--verbose",
 ]);
+const flagsOf = (args: string[]) => args.filter((arg) => arg.startsWith("-"));
+/** ls-remote's flags that only filter what it prints; --upload-pack would run a program. */
+const LS_REMOTE_FLAGS = new Set([
+  "--heads",
+  "--tags",
+  "--branches",
+  "--refs",
+  "--symref",
+  "-h",
+  "-t",
+  "-b",
+  "-q",
+  "--quiet",
+]);
+/** git grep -O (--open-files-in-pager) runs a program; --no-index searches outside the repo. */
+const GREP_RUNS_OR_ESCAPES = /^(?:--op|--no-in|-[a-zA-Z]*O)/u;
+/** blame --contents prints a file of its choosing; -S reads revisions from one. */
+const BLAME_READS_FILE = /^(?:--contents|-S$|--ignore-revs-file)/u;
 const READ_ONLY_GIT: Record<string, (args: string[]) => boolean> = {
   status: () => true,
   "rev-parse": () => true,
@@ -223,14 +242,94 @@ const READ_ONLY_GIT: Record<string, (args: string[]) => boolean> = {
   log: viewsHistory,
   diff: viewsHistory,
   show: viewsHistory,
+  "rev-list": viewsHistory,
+  "merge-base": viewsHistory,
+  "for-each-ref": viewsHistory,
+  "show-ref": viewsHistory,
+  "ls-files": viewsHistory,
+  "ls-tree": viewsHistory,
+  describe: viewsHistory,
+  shortlog: viewsHistory,
+  "cat-file": ([flag = "", object, ...rest]) =>
+    ["-t", "-s", "-p", "-e"].includes(flag) &&
+    object !== undefined &&
+    rest.length === 0,
+  blame: (args) =>
+    viewsHistory(args) && !args.some((arg) => BLAME_READS_FILE.test(arg)),
+  grep: (args) =>
+    viewsHistory(args) && !args.some((arg) => GREP_RUNS_OR_ESCAPES.test(arg)),
+  remote: (args) => args.every((arg) => arg === "-v" || arg === "--verbose"),
+  // Asks origin what it has; nothing is fetched or written.
+  "ls-remote": (args) =>
+    (args.find((arg) => !arg.startsWith("-")) ?? "origin") === "origin" &&
+    flagsOf(args).every((flag) => LS_REMOTE_FLAGS.has(flag)),
 };
+
+/** What a read that names paths needs to know about where the command runs. */
+export type Place = {
+  /** Whether a path (relative to where the command runs, or absolute) really leads inside the bot's workspace, symlinks followed. */
+  inWorkspace: (path: string) => boolean;
+  /** Whether a path really leads into a folder of installed toolchains (Homebrew, version managers). */
+  inToolFolder: (path: string) => boolean;
+};
+
+/**
+ * Programs that print files or list folders, with the flags they may take
+ * (each only changes the printing) and the flags that take a count.
+ */
+const VIEWERS: Record<string, { flags: RegExp; counts?: readonly string[] }> = {
+  cat: { flags: /^-[benstuv]+$/u },
+  head: { flags: /^-(?:\d+|[nc]\d+)$/u, counts: ["-n", "-c"] },
+  tail: { flags: /^-(?:[+-]?\d+|[nc][+-]?\d+|r)$/u, counts: ["-n", "-c"] },
+  wc: { flags: /^-[clmw]+$/u },
+  ls: { flags: /^-[@%,1A-Za-z]+$/u },
+};
+const COUNT = /^[+-]?\d+$/u;
+
+/**
+ * Reading files inside the workspace is what read_file does, so cat, head,
+ * tail and wc may. ls may also list where toolchains are installed: the
+ * listing only names software. Everything else outside the workspace asks.
+ */
+function viewsFiles(program: string, args: string[], place: Place) {
+  const viewer = VIEWERS[program];
+  if (!viewer) {
+    return false;
+  }
+  const paths: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (viewer.counts?.includes(arg)) {
+      if (!COUNT.test(args[i + 1] ?? "")) {
+        return false;
+      }
+      i += 1;
+    } else if (arg.startsWith("-")) {
+      if (!viewer.flags.test(arg)) {
+        return false;
+      }
+    } else {
+      paths.push(arg);
+    }
+  }
+  if (program === "ls") {
+    return paths.every(
+      (path) => place.inWorkspace(path) || place.inToolFolder(path)
+    );
+  }
+  // With no file they'd wait on input that never comes.
+  return paths.length > 0 && paths.every((path) => place.inWorkspace(path));
+}
+
+/** zsh builtins that only say where a program is or what a name means. */
+const LOOKUPS = new Set(["which", "whence", "where", "type"]);
 
 /**
  * --web (or -w, alone or in a cluster like -wR) opens the human's browser.
  * Everything else these commands take only changes what they print.
  */
 const OPENS_BROWSER = /^(?:--web(?:=|$)|-[a-zA-Z]*w)/u;
-const viewsGitHub = (args: string[]) =>
+export const viewsGitHub = (args: string[]) =>
   args.every((arg) => !OPENS_BROWSER.test(arg));
 /** gh commands that only read pull requests, checks, runs and issues. */
 const READ_ONLY_GH: Record<string, readonly string[]> = {
@@ -240,11 +339,26 @@ const READ_ONLY_GH: Record<string, readonly string[]> = {
   label: ["list"],
 };
 
-/** Whether a command only looks at the repo (git status, log, diff, gh pr view…), so it runs without asking. */
-export function readsOnly(command: string): boolean {
-  const [program, subcommand = "", ...args] = plainWords(command.trim()) ?? [];
+/**
+ * Whether a command only looks (git status, log, diff, ls-remote; gh pr view;
+ * which; reading or listing the workspace), so it runs without asking. Reads
+ * that name paths need `place`; without it they ask.
+ */
+export function readsOnly(command: string, place?: Place): boolean {
+  const words = plainWords(command.trim()) ?? [];
+  const [program = "", subcommand = "", ...args] = words;
   if (program === "pwd") {
     return subcommand === "";
+  }
+  if (LOOKUPS.has(program)) {
+    return subcommand !== "";
+  }
+  if (program === "command") {
+    return (
+      (subcommand === "-v" || subcommand === "-V") &&
+      args.length > 0 &&
+      flagsOf(args).length === 0
+    );
   }
   if (program === "gh") {
     const [action = "", ...rest] = args;
@@ -252,7 +366,10 @@ export function readsOnly(command: string): boolean {
       READ_ONLY_GH[subcommand]?.includes(action) === true && viewsGitHub(rest)
     );
   }
-  return program === "git" && READ_ONLY_GIT[subcommand]?.(args) === true;
+  if (program === "git") {
+    return READ_ONLY_GIT[subcommand]?.(args) === true;
+  }
+  return place !== undefined && viewsFiles(program, words.slice(1), place);
 }
 
 /** What "Always allow" would save for a command, or undefined when it can't be generalized safely. */

@@ -268,6 +268,7 @@ export function createTools(services: Services, run: Run): ToolSet {
           title: "run a command",
           detail: command,
           rule: commandRuleFor(command),
+          cwd: workspace.root,
         });
         if (!allowed) {
           return "The human did not approve this command. Don't retry it; find another way or ask them.";
