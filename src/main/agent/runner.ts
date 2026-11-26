@@ -5,6 +5,8 @@ import { buildInstructions } from "@/agent/instructions";
 import { createProjectTools } from "@/agent/project-tools";
 import type { Run } from "@/agent/tools";
 import { createTools } from "@/agent/tools";
+import type { Job, LoggedJob } from "@/agent/turns";
+import { createTurnLog } from "@/agent/turns";
 import type { Chat } from "@/chat";
 import { describeError } from "@/errors";
 import { configuredModel } from "@/gateway";
@@ -23,14 +25,19 @@ const MAX_GROUP_HOPS = 4;
 /** Streaming text reaches the window at most this often. */
 const STREAM_FLUSH_MS = 50;
 
-type Job = {
-  botId: string;
-  conversationId: string;
-  kind: "user" | "routine" | "mention" | "intro" | "wake";
-  /** Appended to the history as the latest user turn. */
-  trigger: string | null;
-  hops: number;
-};
+/** Added to a job picked back up after the app closed partway through it. */
+const RESUME_NOTE =
+  "[The app closed while you were in the middle of this. Your messages and tool results above show how far you got. Check where things stand, then carry on without redoing finished steps.]";
+
+/** Splits items into those that match and those that don't. */
+function partition<T>(items: T[], matches: (item: T) => boolean) {
+  const yes: T[] = [];
+  const no: T[] = [];
+  for (const item of items) {
+    (matches(item) ? yes : no).push(item);
+  }
+  return [yes, no] as const;
+}
 
 /** Each text segment of a run becomes its own chat bubble, streamed as it's written. */
 function createBubbles(chat: Chat, conversationId: string, botId: string) {
@@ -74,7 +81,10 @@ export function createRunner(services: Services) {
   const { store, chat, emit } = services;
   // A bot has one computer, so it takes one turn at a time across all its chats.
   // `busy` holds the bots taking a turn right now, queued or handed a message.
-  const queues = new Map<string, Job[]>();
+  const queues = new Map<string, LoggedJob[]>();
+  const log = createTurnLog(store);
+  /** Set when the app quits: interrupted jobs stay logged, to resume next launch. */
+  let quitting = false;
   const busy = new Set<string>();
   const running = new Map<
     string,
@@ -277,6 +287,9 @@ export function createRunner(services: Services) {
       }
     } catch (error) {
       bubbles.finish();
+      if (signal.aborted && quitting) {
+        return bubbles.texts.join("\n\n");
+      }
       chat.post(
         signal.aborted
           ? {
@@ -372,10 +385,12 @@ export function createRunner(services: Services) {
       ) {
         const bot = store.bots.get(job.botId);
         if (!bot) {
+          log.finish(job.id);
           continue;
         }
         const controller = new AbortController();
         running.set(botId, { conversationId: job.conversationId, controller });
+        log.start(job.id);
         const startedAt = Date.now();
         // biome-ignore lint/performance/noAwaitInLoops: a bot answers one turn at a time, in order.
         const reply = await execute(
@@ -386,6 +401,9 @@ export function createRunner(services: Services) {
           []
         );
         running.delete(botId);
+        if (!quitting) {
+          log.finish(job.id);
+        }
         if (!controller.signal.aborted) {
           followMentions(job, bot, reply);
           if (job.kind === "wake") {
@@ -412,7 +430,7 @@ export function createRunner(services: Services) {
     ) {
       return;
     }
-    queue.push(job);
+    queue.push(log.add(job));
     queues.set(job.botId, queue);
     void drain(job.botId);
   }
@@ -541,10 +559,12 @@ export function createRunner(services: Services) {
 
     stop(conversationId: string) {
       for (const [botId, queue] of queues) {
-        queues.set(
-          botId,
-          queue.filter((job) => job.conversationId !== conversationId)
+        const [dropped, kept] = partition(
+          queue,
+          (job) => job.conversationId === conversationId
         );
+        log.finish(...dropped.map((job) => job.id));
+        queues.set(botId, kept);
       }
       for (const turn of running.values()) {
         if (turn.conversationId === conversationId) {
@@ -555,6 +575,7 @@ export function createRunner(services: Services) {
 
     /** Stops everything a bot is doing or has queued, in every chat (it's being removed). */
     stopBot(botId: string) {
+      log.finish(...(queues.get(botId) ?? []).map((job) => job.id));
       queues.delete(botId);
       running.get(botId)?.controller.abort();
     },
@@ -564,10 +585,48 @@ export function createRunner(services: Services) {
       enqueue({ botId, conversationId, kind: "user", trigger: null, hops: 0 });
     },
 
+    /** Stops everything as the app quits. What was unfinished picks up next launch. */
     stopAll() {
+      quitting = true;
       queues.clear();
       for (const turn of running.values()) {
         turn.controller.abort();
+      }
+    },
+
+    /**
+     * Queues what the last session left unfinished. A job cut off partway resumes
+     * once; if it's cut off again (it may be what brought the app down), it waits
+     * for the human.
+     */
+    resumeUnfinished() {
+      for (const { job, started } of log.takeAll()) {
+        const bot = store.bots.get(job.botId);
+        if (!(bot && store.conversations.get(job.conversationId))) {
+          continue;
+        }
+        if (!started) {
+          enqueue(job);
+          continue;
+        }
+        chat.post({
+          kind: "event",
+          conversationId: job.conversationId,
+          botId: bot.id,
+          icon: "info",
+          text: job.resumed
+            ? `${bot.name} was interrupted again. Send a message to pick it back up.`
+            : `${bot.name} is picking up where it left off`,
+        });
+        if (!job.resumed) {
+          enqueue({
+            ...job,
+            resumed: true,
+            trigger: job.trigger
+              ? `${job.trigger}\n\n${RESUME_NOTE}`
+              : RESUME_NOTE,
+          });
+        }
       }
     },
 

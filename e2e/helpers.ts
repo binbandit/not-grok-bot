@@ -12,17 +12,26 @@ const CONNECTED = /Connected · replied “ready”/u;
 export async function launchApp() {
   const gateway = await startMockGateway();
   const dataDir = mkdtempSync(join(tmpdir(), "ngb-e2e-"));
-  const app = await electron.launch({
-    args: ["."],
-    env: { ...process.env, NGB_DATA_DIR: dataDir },
-  });
-  const page = await app.firstWindow();
+  const start = async () => {
+    const app = await electron.launch({
+      args: ["."],
+      env: { ...process.env, NGB_DATA_DIR: dataDir },
+    });
+    return { app, page: await app.firstWindow() };
+  };
+  let session = await start();
   return {
-    app,
-    page,
+    ...session,
     gateway,
+    /** Quits and opens the app again on the same profile. */
+    async restart() {
+      await session.app.close();
+      session = await start();
+      return session;
+    },
     async close() {
-      await app.close();
+      await session.app.close();
+      gateway.server.closeAllConnections();
       gateway.server.close();
       rmSync(dataDir, { recursive: true, force: true });
     },

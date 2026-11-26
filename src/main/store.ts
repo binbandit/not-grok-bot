@@ -177,6 +177,14 @@ export function openStore(file: string, emit: Emit) {
     saveSecret(key: string, value: string) {
       kvPut.run(`secret:${key}`, value);
     },
+    /** Small bits of the app's own state, kept as JSON (such as unfinished jobs). */
+    readState<T>(key: string): T | undefined {
+      const row = kvGet.get(`state:${key}`) as { value: string } | undefined;
+      return row ? (JSON.parse(row.value) as T) : undefined;
+    },
+    writeState(key: string, value: unknown) {
+      kvPut.run(`state:${key}`, JSON.stringify(value));
+    },
     bots: collection("bots"),
     conversations: collection("conversations"),
     routines: collection("routines"),

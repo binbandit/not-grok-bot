@@ -12,7 +12,11 @@ type Message = {
   role: string;
   content?: string | { type: string; text?: string }[] | null;
 };
-type Reply = { text: string } | { tool: string; args: Record<string, unknown> };
+type Reply =
+  | { text: string }
+  | { tool: string; args: Record<string, unknown> }
+  /** Starts answering and never finishes, like a long turn. */
+  | { hold: true };
 
 const textOf = (message: Message | undefined) =>
   typeof message?.content === "string"
@@ -27,6 +31,12 @@ function reply(messages: Message[]): Reply {
     messages.length -
     1 -
     messages.findLastIndex((message) => message.role === "user");
+  if (last.includes("The app closed while you were in the middle")) {
+    return { text: "Back on it." };
+  }
+  if (last.toLowerCase().includes("take your time")) {
+    return { hold: true };
+  }
   if (last.includes("assigned you this task")) {
     const plan: Reply[] = [
       { tool: "write_file", args: { path: "greeting.txt", content: "hi\n" } },
@@ -140,6 +150,10 @@ export async function startMockGateway(): Promise<{
       return;
     }
     response.writeHead(200, { "content-type": "text/event-stream" });
+    if ("hold" in answer) {
+      response.write(chunk({ role: "assistant", content: "Working on it" }));
+      return;
+    }
     if ("text" in answer) {
       for (const word of answer.text.split(AFTER_SPACE)) {
         response.write(chunk({ role: "assistant", content: word }));

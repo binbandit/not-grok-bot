@@ -263,6 +263,7 @@ app.whenReady().then(async () => {
   );
   scheduler.sync();
   settleUnfinished(store);
+  runner.resumeUnfinished();
 
   const api = createApi(services, runner, {
     setViewing: (conversationId) => {
