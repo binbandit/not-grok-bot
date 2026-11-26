@@ -20,7 +20,8 @@ import type {
   WorkspaceEntry,
 } from "@/shared/types";
 
-export type BotDraft = Pick<Bot, "name" | "role" | "instructions" | "mark">;
+export type BotDraft = Pick<Bot, "name" | "role" | "instructions" | "mark"> &
+  Partial<Pick<Bot, "workspace">>;
 export type RoutineDraft = Pick<
   Routine,
   "botId" | "name" | "instructions" | "cron"
@@ -64,6 +65,41 @@ export type SubscriptionId = "claude" | "codex";
 
 /** Where the app keeps its things, for Settings → Data. */
 export type DataInfo = { dataDir: string; logFile: string; version: string };
+
+/** A folder in the home folder's mods/, for Settings → Mods. */
+export type ModInfo = {
+  /** Its folder name, which identifies it. */
+  folder: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  /** When the version that's running started, if one is. Its panels render again when this changes. */
+  loadedAt: number | null;
+  /** Why its latest version didn't load (an older one may still run: see loadedAt). */
+  error: string | null;
+  /** The latest error a handler, command or panel threw while running. */
+  runtimeError: string | null;
+  tools: number;
+  commands: number;
+  panels: number;
+};
+
+/** A mod's Markdown panel, shown in the Mods tab of a bot's computer. */
+export type ModPanelInfo = {
+  mod: string;
+  modName: string;
+  id: string;
+  title: string;
+};
+
+export type ModsInfo = {
+  /** The home folder (AGENTS.md, theme.css and mods/), with ~ for the user's home. */
+  home: string;
+  /** Started with Option held (or NGB_SAFE_MODE=1): no mods or theme.css loaded. */
+  safeMode: boolean;
+  mods: ModInfo[];
+  panels: ModPanelInfo[];
+};
 
 /** Pointer and keyboard input forwarded from the computer view into a bot's screen. */
 export type ScreenInput =
@@ -243,6 +279,26 @@ export type Api = {
   revealLogs: () => Promise<void>;
   /** Stops every bot, deletes everything the app keeps, then relaunches it on onboarding. */
   deleteAllData: (options: { computerFiles: boolean }) => Promise<void>;
+
+  modsInfo: () => Promise<ModsInfo>;
+  /** Turns a mod off (it stops and stays off across restarts) or back on. */
+  setModEnabled: (folder: string, enabled: boolean) => Promise<void>;
+  reloadMods: () => Promise<void>;
+  openModsFolder: () => Promise<void>;
+  /** theme.css as saved; empty in safe mode. */
+  themeCss: () => Promise<string>;
+  /** A panel's Markdown, rendered for the bot whose computer shows it. */
+  renderModPanel: (
+    mod: string,
+    id: string,
+    botId: string | null
+  ) => Promise<{ markdown: string } | { error: string }>;
+  /** Runs a mod's command from a mod: link in its panel. */
+  runModCommand: (
+    mod: string,
+    id: string,
+    botId: string | null
+  ) => Promise<{ ok: true } | { error: string }>;
 };
 
 /** Push events from main to the renderer. */
@@ -258,6 +314,9 @@ export type Events = {
   openComputer: { botId: string };
   /** A command picked from the app menu (or its shortcut). */
   menu: MenuEvent;
+  mods: ModsInfo;
+  /** theme.css was saved. */
+  themeCss: { css: string };
 };
 
 export type MenuCommand =
@@ -266,7 +325,8 @@ export type MenuCommand =
   | "settings"
   | "search"
   | "previous-chat"
-  | "next-chat";
+  | "next-chat"
+  | "mod-settings";
 
 /** ⌘1 to ⌘9 open the chat at that position down the sidebar, counting from 0. */
 export type MenuEvent =

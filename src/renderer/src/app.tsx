@@ -87,6 +87,8 @@ export function App() {
           search: () => actions.setSearching(true),
           "previous-chat": () => actions.openChatBeside(-1),
           "next-chat": () => actions.openChatBeside(1),
+          "mod-settings": () =>
+            actions.openModal({ kind: "settings", tab: "mods" }),
         };
         commands[event.command]();
       }),

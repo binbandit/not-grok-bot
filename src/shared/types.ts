@@ -46,6 +46,8 @@ export type Bot = {
   projectId?: string;
   /** Set only for temporary task bots, which retire once their work is merged. */
   task?: BotTask;
+  /** "home": works in the app's home folder (theme.css, mods) instead of the shared computer. */
+  workspace?: "home";
 };
 
 /** A git repository with a chief bot that hands work to temporary task bots. */
@@ -111,7 +113,9 @@ export type EventIcon =
   | "spawn"
   | "retire"
   | "git"
-  | "info";
+  | "info"
+  /** A note a mod posted. */
+  | "mod";
 
 type ItemBase = {
   id: string;

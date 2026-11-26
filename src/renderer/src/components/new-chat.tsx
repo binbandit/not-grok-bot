@@ -26,6 +26,7 @@ export async function hireTemplate(template: BotTemplate) {
     role: template.role,
     instructions: template.instructions,
     mark: template.mark,
+    workspace: template.workspace,
   });
   actions.openModal(null);
   await actions.select(conversation.id);

@@ -7,6 +7,7 @@ import {
   KeyRound,
   Loader2,
   Plus,
+  Puzzle,
   ScrollText,
   ShieldCheck,
   Sparkles,
@@ -19,6 +20,7 @@ import { useEffect, useState } from "react";
 import { confirmWithOption } from "@/components/dialog";
 import { BotBubble, UserBubble } from "@/components/messages";
 import { ModelsSetup } from "@/components/models";
+import { ModsSettings } from "@/components/mods";
 import {
   Button,
   cx,
@@ -46,6 +48,7 @@ const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: "permissions", label: "Permissions", icon: <ShieldCheck size={15} /> },
   { id: "connectors", label: "Connectors", icon: <Cable size={15} /> },
   { id: "skills", label: "Skills", icon: <Sparkles size={15} /> },
+  { id: "mods", label: "Mods", icon: <Puzzle size={15} /> },
   { id: "data", label: "Data", icon: <Database size={15} /> },
 ];
 
@@ -641,6 +644,7 @@ export function SettingsModal({
           {tab === "permissions" && <Permissions />}
           {tab === "connectors" && <Connectors />}
           {tab === "skills" && <Skills />}
+          {tab === "mods" && <ModsSettings />}
           {tab === "data" && <Data />}
         </div>
       </div>

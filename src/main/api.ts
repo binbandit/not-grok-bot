@@ -9,6 +9,7 @@ import { addBot, freshMark, removeBot } from "@/bots";
 import { createDataControls } from "@/data";
 import { listModels, saveApiKey, testGateway } from "@/gateway";
 import { changesSince } from "@/git";
+import { createModControls } from "@/mods/api";
 import { isTaskBot } from "@/projects";
 import { nextRun } from "@/scheduler";
 import { search } from "@/search";
@@ -506,5 +507,6 @@ export function createApi(
       shell.showItemInFolder(knownFolder(path).resolvePath(path)),
 
     ...createDataControls(services, runner),
+    ...createModControls(services.mods),
   };
 }

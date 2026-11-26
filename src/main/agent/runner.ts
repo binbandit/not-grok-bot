@@ -254,6 +254,7 @@ export function createRunner(services: Services) {
         ...createProjectTools(services, run),
         ...createRoutineTools(services, routineRun),
         ...connected.tools,
+        ...services.mods.toolsFor(run),
       },
       endsTurn: ["ask_user", "nothing_to_report"],
       maxSteps: MAX_STEPS,

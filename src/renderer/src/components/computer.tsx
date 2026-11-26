@@ -13,9 +13,11 @@ import type { KeyboardEvent, MouseEvent, WheelEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog } from "@/components/dialog";
 import { MarkGlyph } from "@/components/mark";
+import { ModPanels } from "@/components/mods";
 import { Button, cx, IconButton, inputClass, Segmented } from "@/components/ui";
 import { api, on } from "@/lib/bridge";
 import { bytes } from "@/lib/format";
+import { useMods } from "@/lib/mods";
 import { actions, useBot, useStore } from "@/lib/store";
 import type { ScreenInput } from "@/shared/api";
 import type { Changes, ScreenInfo, WorkspaceEntry } from "@/shared/types";
@@ -666,11 +668,12 @@ function ChangesView({ botId }: { botId: string }) {
   );
 }
 
-type Tab = "screen" | "terminal" | "files" | "changes";
+type Tab = "screen" | "terminal" | "files" | "changes" | "mods";
 
 export function ComputerPanel({ botId }: { botId: string }) {
   const bot = useBot(botId);
-  const [tab, setTab] = useState<Tab>("screen");
+  const [picked, setPicked] = useState<Tab>("screen");
+  const hasModPanels = useMods((state) => state.panels.length > 0);
   if (!bot) {
     return null;
   }
@@ -679,7 +682,10 @@ export function ComputerPanel({ botId }: { botId: string }) {
     { value: "terminal", label: "Terminal" },
     { value: "files", label: "Files" },
     ...(bot.projectId ? [{ value: "changes" as const, label: "Changes" }] : []),
+    ...(hasModPanels ? [{ value: "mods" as const, label: "Mods" }] : []),
   ];
+  // A tab that went away (its mod was turned off) falls back to the screen.
+  const tab = tabs.some(({ value }) => value === picked) ? picked : "screen";
   return (
     <aside
       className="border-line bg-bg flex h-full w-[560px] shrink-0 flex-col border-l"
@@ -694,7 +700,7 @@ export function ComputerPanel({ botId }: { botId: string }) {
           {bot.name}
         </span>
         <div className="flex-1" />
-        <Segmented onChange={setTab} options={tabs} value={tab} />
+        <Segmented onChange={setPicked} options={tabs} value={tab} />
         <IconButton
           label="Close"
           onClick={() => actions.togglePanel("computer")}
@@ -706,6 +712,7 @@ export function ComputerPanel({ botId }: { botId: string }) {
       {tab === "terminal" && <TerminalLog botId={botId} />}
       {tab === "files" && <Files botId={botId} />}
       {tab === "changes" && <ChangesView botId={botId} />}
+      {tab === "mods" && <ModPanels botId={botId} />}
     </aside>
   );
 }

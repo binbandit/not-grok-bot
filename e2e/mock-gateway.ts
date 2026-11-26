@@ -168,6 +168,13 @@ function reply(messages: Message[]): Reply {
   if (last.toLowerCase().includes("echo tool") && step === 0) {
     return { tool: "echo__echo", args: { text: "hello" } };
   }
+  // Tools a mod in the test's home folder adds (see mods.spec.ts).
+  if (last.toLowerCase().includes("roll the dice") && step === 0) {
+    return { tool: "mod_dice__roll", args: { sides: 20 } };
+  }
+  if (last.toLowerCase().includes("wipe the board") && step === 0) {
+    return { tool: "mod_dice__wipe", args: {} };
+  }
   const lastMessage = messages.at(-1);
   if (lastMessage?.role === "tool") {
     return { text: `Tool said: ${textOf(lastMessage)}` };

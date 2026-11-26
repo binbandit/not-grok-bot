@@ -16,6 +16,7 @@ export type SettingsTab =
   | "permissions"
   | "connectors"
   | "skills"
+  | "mods"
   | "data";
 
 type State = Snapshot & {

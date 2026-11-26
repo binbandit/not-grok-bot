@@ -5,6 +5,7 @@ import type { Screens } from "@/computer/screens";
 import type { Terminal } from "@/computer/terminal";
 import type { Workspace } from "@/computer/workspace";
 import type { Connectors } from "@/connectors";
+import type { Mods } from "@/mods/runtime";
 import type { Projects } from "@/projects";
 import type { Events } from "@/shared/api";
 import type { Bot } from "@/shared/types";
@@ -25,6 +26,8 @@ export type Services = {
   terminal: Terminal;
   connectors: Connectors;
   approvals: Approvals;
+  /** Mods from the home folder, and theme.css. */
+  mods: Mods;
   /** Where bots think: the AI gateway, or a Claude or ChatGPT subscription. */
   engines: Engines;
   /** Re-reads routines and reschedules them. */

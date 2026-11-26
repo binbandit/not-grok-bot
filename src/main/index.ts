@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { MenuItemConstructorOptions } from "electron";
 import {
   app,
   BrowserWindow,
@@ -21,6 +22,9 @@ import { createWorkspace } from "@/computer/workspace";
 import { createConnectors } from "@/connectors";
 import { useLoginShellPath } from "@/env";
 import { log, openLog } from "@/logs";
+import { homeFolder, safeModeRequested } from "@/mods/home";
+import { modsMenu } from "@/mods/menu";
+import { createMods } from "@/mods/runtime";
 import { createProjects } from "@/projects";
 import { createScheduler } from "@/scheduler";
 import type { Emit, Services } from "@/services";
@@ -29,6 +33,8 @@ import type { Bot, Conversation } from "@/shared/types";
 import type { Store } from "@/store";
 import { openStore } from "@/store";
 
+// Holding Option as the app opens means safe mode, so look at the keys first thing.
+const safeModeCheck = safeModeRequested();
 app.setName("Not Grok Bot");
 // Tests (and anyone who wants a separate profile) can point the app at another data folder.
 if (process.env.NGB_DATA_DIR) {
@@ -157,7 +163,7 @@ function migrateBotModels(store: Store) {
 const CHAT_SHORTCUTS = 9;
 
 /** The native menu. Its shortcuts are the app's shortcuts; the renderer acts on the commands. */
-function setMenu() {
+function setMenu(modItems: MenuItemConstructorOptions[]) {
   const command = (name: MenuCommand) => () => emit("menu", { command: name });
   const isMac = process.platform === "darwin";
   // Like tab switching in Safari, ⌘1 to ⌘9 work without crowding the menu.
@@ -231,6 +237,7 @@ function setMenu() {
               ]),
         ],
       },
+      { label: "Mods", submenu: modItems },
       {
         label: "Window",
         role: "window",
@@ -264,7 +271,8 @@ function showUnreadCount(conversations: Conversation[]) {
   app.setBadgeCount(conversations.filter(({ unread }) => unread).length);
 }
 
-function notify(conversationId: string, title: string, body: string) {
+/** A notification; clicking it shows the window, and the chat when there is one. */
+function notify(conversationId: string | null, title: string, body: string) {
   if (background || !Notification.isSupported()) {
     return;
   }
@@ -275,7 +283,9 @@ function notify(conversationId: string, title: string, body: string) {
     }
     mainWindow?.show();
     mainWindow?.focus();
-    emit("focusConversation", { conversationId });
+    if (conversationId) {
+      emit("focusConversation", { conversationId });
+    }
   });
   notification.show();
 }
@@ -285,14 +295,16 @@ app.whenReady().then(async () => {
     app.setActivationPolicy("accessory");
   }
   useLoginShellPath();
-  setMenu();
   if (process.platform === "darwin") {
     app.dock?.setIcon(nativeImage.createFromPath(ICON));
   }
+  // Mods hear what the window hears (new messages, bots changing, turns ending), once they're set up.
+  let observeForMods: Emit = () => undefined;
   const store = openStore(
     join(app.getPath("userData"), "not-grok-bot.db"),
     (event, payload) => {
       emit(event, payload);
+      observeForMods(event, payload);
       // Every change to a chat goes out as a snapshot of all chats.
       if (event === "snapshot" && "conversations" in payload) {
         showUnreadCount(store.conversations.all());
@@ -319,11 +331,41 @@ app.whenReady().then(async () => {
   );
   const screens = createScreens(emit, join(workspace.root, "downloads"));
   const syncRoutines = () => scheduler.sync();
+  const approvals = createApprovals(store, chat);
+  const home = homeFolder();
+  const safeMode = await safeModeCheck;
+  const mods = createMods(
+    { store, chat, approvals, emit },
+    {
+      home,
+      safeMode,
+      version: app.getVersion(),
+      send: (conversationId, text) => {
+        chat.post({ kind: "user", conversationId, text, attachments: [] });
+        runner.onUserMessage(conversationId, text);
+      },
+      notify: (title, body) => notify(null, title, body),
+      viewing: () => viewing,
+      changed: () => setModsMenu(),
+    }
+  );
+  const setModsMenu = () =>
+    setMenu(
+      modsMenu(mods, {
+        safeMode,
+        openSettings: () => emit("menu", { command: "mod-settings" }),
+        failed: (error) => notify(null, "A mod's command failed", error),
+      })
+    );
+  setModsMenu();
+  observeForMods = (event, payload) => mods.observe(event, payload);
 
-  // Task bots work in their worktree, a chief in its repo, everyone else on the shared computer.
+  // Task bots work in their worktree, a chief in its repo, the Modder in the home folder,
+  // everyone else on the shared computer.
   const workspaces = new Map<string, Workspace>([[workspace.root, workspace]]);
   const workspaceFor = (bot: Bot) => {
     const root =
+      (bot.workspace === "home" ? home : undefined) ??
       bot.task?.worktreePath ??
       (bot.projectId
         ? store.projects.get(bot.projectId)?.repoPath
@@ -341,12 +383,16 @@ app.whenReady().then(async () => {
   const services: Services = {
     store,
     chat,
-    emit,
+    emit: (event, payload) => {
+      emit(event, payload);
+      observeForMods(event, payload);
+    },
     workspace,
     screens,
     terminal: createTerminal((entry) => emit("terminal", entry)),
     connectors: createConnectors(store),
-    approvals: createApprovals(store, chat),
+    approvals,
+    mods,
     engines: createEngines(
       store,
       join(app.getPath("userData"), "Codex"),
@@ -361,6 +407,7 @@ app.whenReady().then(async () => {
     ),
   };
   const runner = createRunner(services);
+  await mods.start();
   const mergeWatch = setInterval(
     () => void services.projects.checkMerges(),
     MERGE_CHECK_MS

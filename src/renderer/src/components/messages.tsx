@@ -15,6 +15,7 @@ import {
   KeyRound,
   Monitor,
   Plug,
+  Puzzle,
   Reply,
   ShieldCheck,
   Sparkles,
@@ -514,6 +515,7 @@ export const EVENT_ICONS: Record<EventIcon, ReactNode> = {
   retire: <CircleCheck size={13} />,
   git: <GitPullRequest size={13} />,
   info: <Info size={13} />,
+  mod: <Puzzle size={13} />,
 };
 
 /** Events about another bot read as a sentence with that bot's mark inline. */

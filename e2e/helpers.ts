@@ -8,7 +8,10 @@ import { startMockGateway } from "./mock-gateway";
 const MODEL_FIELD = /gpt-5.4-mini/u;
 const CONNECTED = /Connected · replied “ready”/u;
 
-/** Launches the built app with a throwaway profile, pointed at a scripted gateway. `env` adds to its environment. */
+/**
+ * Launches the built app with a throwaway profile and home folder, pointed at a
+ * scripted gateway. `env` adds to its environment (NGB_HOME picks another home).
+ */
 export async function launchApp({
   env = {},
 }: {
@@ -16,6 +19,8 @@ export async function launchApp({
 } = {}) {
   const gateway = await startMockGateway();
   const dataDir = mkdtempSync(join(tmpdir(), "ngb-e2e-"));
+  // Never the real ~/.config/not-grok-bot. Inside dataDir, so it goes with it.
+  const { NGB_HOME: home = join(dataDir, "home") } = env;
   const start = async () => {
     const app = await electron.launch({
       args: ["."],
@@ -23,6 +28,8 @@ export async function launchApp({
       env: {
         ...process.env,
         NGB_BACKGROUND: "1",
+        NGB_HOME: home,
+        NGB_SAFE_MODE: "0",
         ...env,
         NGB_DATA_DIR: dataDir,
       },
@@ -35,6 +42,8 @@ export async function launchApp({
     gateway,
     /** The app's data folder (NGB_DATA_DIR). */
     dataDir,
+    /** The app's home folder (NGB_HOME): AGENTS.md, theme.css, mods/. */
+    home,
     /** Quits and opens the app again on the same profile. */
     async restart() {
       await session.app.close();
