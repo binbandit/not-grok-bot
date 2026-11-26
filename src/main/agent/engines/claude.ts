@@ -131,6 +131,9 @@ function baseOptions(model: string, instructions: string, cwd?: string) {
     systemPrompt: instructions,
     model: model || "default",
     tools: [],
+    // No skills of Claude Code's own (its bundled ones; the user's aren't
+    // loaded without setting sources): bots use the app's skills.
+    skills: [],
     settingSources: [],
     strictMcpConfig: true,
     persistSession: false,

@@ -29,8 +29,8 @@ import { EFFORTS } from "@/shared/types";
 
 // A ChatGPT subscription, through the Codex app on this Mac (like t3code). Codex
 // runs the loop; the bot's own tools are handed over as dynamic tools. Codex
-// gets a home of its own inside the app's data, with its shell, plugins and web
-// search off and none of the user's MCP servers or AGENTS.md. What Codex can't
+// gets a home of its own inside the app's data, with its shell, plugins, web
+// search and skills off and none of the user's MCP servers or AGENTS.md. What Codex can't
 // switch off (its sub-agents, a read-only apply_patch) runs in a read-only
 // sandbox, and the bot is told not to use it. Signing in happens once.
 
@@ -57,6 +57,17 @@ computer_use = false
 in_app_browser = false
 skill_search = false
 memories = false
+skill_mcp_dependency_install = false
+
+# Codex finds skills on its own: the user's ~/.agents/skills, the repo's, and
+# ones it bundles. Bots use the app's skills, so Codex's aren't listed for the
+# model (or its bundled ones loaded). skip_host_skill_discovery doesn't stop
+# this yet (Codex 0.172).
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
 `;
 
 /** Added to every bot's instructions: Codex still offers a few tools of its own. */

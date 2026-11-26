@@ -10,6 +10,8 @@ import { launchApp } from "./helpers";
 const SIGNED_IN = /Signed in · sam@example\.com · plus/u;
 const AUTH_URL = /^https:\/\/auth\.openai\.com\/oauth\/authorize\?state=/u;
 const SHELL_OFF = /^shell_tool = false$/mu;
+/** Codex's own skills (the user's ~/.agents/skills among them) stay unlisted. */
+const SKILLS_OFF = /^\[skills\]\ninclude_instructions = false$/mu;
 const INSTRUCTIONS = /do, and how\?$/u;
 const THOUGHT_FOR = /^Thought for (?:a moment|\d+s)$/u;
 
@@ -135,9 +137,9 @@ test("a bot thinks with a ChatGPT plan through Codex", async () => {
         expect.objectContaining({ name: "run_command" }),
       ]),
     });
-    expect(readFileSync(join(codexHome, "config.toml"), "utf8")).toMatch(
-      SHELL_OFF
-    );
+    const config = readFileSync(join(codexHome, "config.toml"), "utf8");
+    expect(config).toMatch(SHELL_OFF);
+    expect(config).toMatch(SKILLS_OFF);
 
     // Codex remembers the sign-in across a restart.
     const reopened = await restart();

@@ -7,8 +7,9 @@ import { createInterface } from "node:readline";
 // protocol (the initialize handshake, a streamed reply, a plan limit) and the
 // `auth` commands. State lives in $FAKE_CLAUDE_DIR: `signed-in` marks the
 // login, `expired` makes turns fail on it (while `auth status` still says
-// signed in, as Claude Code does), and `calls.jsonl` gets each run's arguments
-// and the names of the environment variables it was started with.
+// signed in, as Claude Code does), `calls.jsonl` gets each run's arguments and
+// the names of the environment variables it was started with, and
+// `initialize.jsonl` each session's initialize request.
 
 const dir = process.env.FAKE_CLAUDE_DIR ?? "";
 const signedIn = join(dir, "signed-in");
@@ -50,7 +51,7 @@ const send = (message: object) =>
 type Incoming = {
   type: string;
   request_id?: string;
-  request?: { subtype: string };
+  request?: { subtype: string; skills?: string[] };
   message?: { content: string | { type: string; text?: string }[] };
 };
 
@@ -190,6 +191,12 @@ function planLimit() {
 function answer(message: Incoming) {
   if (message.type === "control_request" && message.request_id) {
     const initialize = message.request?.subtype === "initialize";
+    if (initialize) {
+      appendFileSync(
+        join(dir, "initialize.jsonl"),
+        `${JSON.stringify(message.request)}\n`
+      );
+    }
     send({
       type: "control_response",
       response: {

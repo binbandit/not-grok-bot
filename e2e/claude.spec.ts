@@ -142,6 +142,12 @@ test("Claude: sign in through Terminal, think at a chosen effort, and hear plain
     await composer.press("Enter");
     await expect(timeline.getByText("Hello from Claude.")).toBeVisible();
     expect(lastEffort(state)).toBe("--effort=high");
+    // None of Claude Code's own skills: bots use the app's.
+    const sessions = readFileSync(join(state, "initialize.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { skills?: string[] });
+    expect(sessions.at(-1)?.skills).toEqual([]);
     // Claude's summed-up thinking shows as thoughts above the reply.
     await timeline.getByRole("button", { name: THOUGHT_FOR }).click();
     await expect(
