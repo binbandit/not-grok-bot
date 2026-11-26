@@ -555,7 +555,14 @@ export function ErrorLine({ item }: { item: ErrorItem }) {
     <div className="flex justify-center py-1">
       <div className="selectable bg-danger/10 text-danger flex max-w-[80%] items-start gap-1.5 rounded-xl px-3 py-2 text-[12.5px]">
         <AlertCircle className="mt-px shrink-0" size={14} />
-        <span>{item.text}</span>
+        <span className="flex-1">{item.text}</span>
+        <button
+          className="ml-1 shrink-0 font-medium underline-offset-2 hover:underline"
+          onClick={() => void api.retry(item.conversationId)}
+          type="button"
+        >
+          Try again
+        </button>
       </div>
     </div>
   );
