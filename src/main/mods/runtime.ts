@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process";
 import { existsSync, realpathSync, watch } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
-import { registerHooks } from "node:module";
 import { homedir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { JSONSchema7, ToolSet } from "ai";
 import { jsonSchema, tool } from "ai";
@@ -23,7 +21,14 @@ import type { Deliver } from "@/mods/events";
 import { createEventFeed } from "@/mods/events";
 import { MOD_EVENTS } from "@/mods/guide";
 import { prepareHome } from "@/mods/home";
+import {
+  carryVersion,
+  syntaxErrorAt,
+  timeout,
+  VERSION_PARAM,
+} from "@/mods/modules";
 import { serveModFiles } from "@/mods/protocol";
+import { readTheme, watchTheme } from "@/mods/theme";
 import type { Services } from "@/services";
 import type { Events, ModsInfo, ModUiReport } from "@/shared/api";
 import { describeModError } from "@/shared/mod-errors";
@@ -50,8 +55,6 @@ const SETUP_TIMEOUT_MS = 10_000;
 const CLEANUP_TIMEOUT_MS = 2000;
 /** How long a command or a panel's render may take. */
 const CALL_TIMEOUT_MS = 30_000;
-/** The query on a mod's module URLs that makes each load import it fresh. */
-const VERSION_PARAM = "ngb-v";
 const DISABLED_STATE = "mods.disabled";
 /** A watcher event without a file name means "something changed somewhere". */
 const EVERYTHING = "";
@@ -114,80 +117,6 @@ type Hooks = {
   changed: () => void;
 };
 
-const timeout = <T>(work: Promise<T>, ms: number, what: string) =>
-  new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`${what} took longer than ${ms / 1000} seconds`)),
-      ms
-    );
-    work.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
-
-/**
- * Node caches modules by URL, so main.js is imported with a version query
- * each load. This carries that query to the files it imports from its folder,
- * so they reload with it.
- */
-function carryVersion(modsUrl: string) {
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const resolved = nextResolve(specifier, context);
-      const parent = context.parentURL;
-      if (
-        !(parent?.startsWith(modsUrl) && resolved.url.startsWith(modsUrl)) ||
-        resolved.url.includes("/node_modules/")
-      ) {
-        return resolved;
-      }
-      const version = new URL(parent).searchParams.get(VERSION_PARAM);
-      if (!version) {
-        return resolved;
-      }
-      const url = new URL(resolved.url);
-      url.searchParams.set(VERSION_PARAM, version);
-      return { ...resolved, url: url.href };
-    },
-  });
-}
-
-const CHECK_TIMEOUT_MS = 5000;
-const CHECKED_LOCATION = /^(?<path>.+):(?<line>\d+)$/mu;
-
-/**
- * Module loaders (Node's and the window's) leave a syntax error's file and
- * line off the error, so ask Node itself (`--check`) which of the mod's
- * top-level files is broken and where, `first` first: "main.js:4".
- */
-async function syntaxErrorAt(
-  dir: string,
-  first: "main.js" | "ui.js"
-): Promise<string | null> {
-  const entries = await readdir(dir).catch(() => []);
-  const files = [
-    first,
-    ...entries.filter((name) => name.endsWith(".js") && name !== first),
-  ];
-  for (const file of files) {
-    // biome-ignore lint/performance/noAwaitInLoops: the first broken file is the answer.
-    const output = await new Promise<string>((resolve) =>
-      execFile(
-        process.execPath,
-        ["--check", join(dir, file)],
-        {
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-          timeout: CHECK_TIMEOUT_MS,
-        },
-        (error, _stdout, stderr) => resolve(error ? stderr : "")
-      )
-    );
-    const location = CHECKED_LOCATION.exec(output)?.groups;
-    if (location) {
-      return `${relative(realpathSync(dir), location.path ?? "") || file}:${location.line}`;
-    }
-  }
-  return null;
-}
-
 /** Watcher paths inside a mod that never reload it: its status, hidden files, packages. */
 const ignoredPath = (inside: string[]) =>
   (inside.length === 1 && inside[0] === "status.json") ||
@@ -197,7 +126,6 @@ export function createMods(deps: Deps, hooks: Hooks) {
   const { store, chat, approvals, emit } = deps;
   const { home, safeMode } = hooks;
   const modsDir = join(home, "mods");
-  const themeFile = join(home, "theme.css");
   // Set once the folder exists. Node names module files by their real path, so this is too.
   let modsUrl = pathToFileURL(`${modsDir}${sep}`).href;
   const mods = new Map<string, Mod>();
@@ -684,33 +612,6 @@ export function createMods(deps: Deps, hooks: Hooks) {
     }
   }
 
-  const readTheme = () => readFile(themeFile, "utf8").catch(() => "");
-
-  function watchTheme() {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      // The folder, not the file: editors often save by replacing the file.
-      const watcher = watch(home, (_event, name) => {
-        if (name !== "theme.css") {
-          return;
-        }
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
-          const css = await readTheme();
-          if (css !== themeCss) {
-            themeCss = css;
-            emit("themeCss", { css });
-          }
-        }, RELOAD_DEBOUNCE_MS / 3);
-      });
-      watcher.on("error", (error) =>
-        log.error("mods", "Stopped watching theme.css", error)
-      );
-    } catch (error) {
-      log.error("mods", "Couldn't watch theme.css", error);
-    }
-  }
-
   const deliver: Deliver = (event, payload) => {
     for (const mod of mods.values()) {
       const version = mod.running;
@@ -809,10 +710,15 @@ export function createMods(deps: Deps, hooks: Hooks) {
       // In safe mode it serves nothing, since no mod is loaded.
       serveModFiles(modsDir, (folder) => Boolean(mods.get(folder)?.ui));
       if (!safeMode) {
-        themeCss = await readTheme();
+        themeCss = await readTheme(home);
         carryVersion(modsUrl);
         feed = createEventFeed(store, deliver);
-        watchTheme();
+        watchTheme(home, (css) => {
+          if (css !== themeCss) {
+            themeCss = css;
+            emit("themeCss", { css });
+          }
+        });
         watchMods();
       }
       void syncAll();
