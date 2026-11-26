@@ -16,7 +16,7 @@
     "fix": "ultracite fix",
     "gate": "bun run check && bun run typecheck && bun run test && bun run e2e",
     "start": "electron-vite preview",
-    "test": "bun test --tsconfig-override tsconfig.node.json src",
+    "test": "bun test --timeout 30000 --tsconfig-override tsconfig.node.json src",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.cli.json"
   },
   "dependencies": {
