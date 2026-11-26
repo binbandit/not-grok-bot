@@ -7,7 +7,7 @@ import type { ProjectChats } from "@/lib/chat-order";
 import { isCompact } from "@/lib/chat-order";
 import { actions, useStore } from "@/lib/store";
 import { countTasks, describeCounts } from "@/shared/policy";
-import type { Conversation, Project } from "@/shared/types";
+import type { Conversation, Project, QueuedTask } from "@/shared/types";
 
 // A project's task bots in the sidebar. A few get a row each; past that they
 // fold into one line ("12 working · 3 ready · 2 queued") that opens on a
@@ -30,6 +30,17 @@ export function useTaskSummary(project: Project) {
   return { bots, counts, summary: describeCounts(counts) };
 }
 
+/** "Queued", or "Couldn't start" while a task that failed to set up waits to be tried again. */
+export function QueuedChip({ task }: { task: QueuedTask }) {
+  return task.failed ? (
+    <span className="bg-danger/12 text-danger inline-block h-[18px] shrink-0 rounded-md px-1.5 text-[11px] leading-[18px] font-medium">
+      Couldn't start
+    </span>
+  ) : (
+    <Chip className="shrink-0">Queued</Chip>
+  );
+}
+
 function QueuedRows({ project }: { project: Project }) {
   const queue = project.queue ?? [];
   const hidden = queue.length - QUEUED_SHOWN;
@@ -40,7 +51,9 @@ function QueuedRows({ project }: { project: Project }) {
           className="text-fg-3 flex items-center gap-3 rounded-xl py-1.5 pr-3 pl-8"
           data-queued={task.id}
           key={task.id}
-          title={task.title}
+          title={
+            task.failed ? `${task.title}\n${task.failed.error}` : task.title
+          }
         >
           <span className="flex size-[30px] shrink-0 items-center justify-center">
             <CircleDashed size={18} />
@@ -48,7 +61,7 @@ function QueuedRows({ project }: { project: Project }) {
           <span className="min-w-0 flex-1 truncate text-[13px]">
             {task.title}
           </span>
-          <Chip className="shrink-0">Queued</Chip>
+          <QueuedChip task={task} />
         </div>
       ))}
       {hidden > 0 ? (

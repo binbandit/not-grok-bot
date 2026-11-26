@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
-import { basename } from "node:path";
+import { existsSync } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ChecksState } from "@/shared/policy";
 import type { Changes } from "@/shared/types";
@@ -8,6 +10,10 @@ import type { Changes } from "@/shared/types";
 
 const run = promisify(execFile);
 const ORIGIN_PREFIX = /^origin\//u;
+const TRAILING_SLASH = /\/$/u;
+/** https://github.com/acme/web/pull/12, or the same on a GitHub Enterprise host. */
+const PR_URL =
+  /^https:\/\/(?<host>[^/]+)\/(?<owner>[^/]+)\/(?<name>[^/]+)\/pull\/(?<number>\d+)/u;
 
 async function git(
   cwd: string,
@@ -260,6 +266,64 @@ export async function updateBranch(
   }
 }
 
+/** The commit a branch points at, or null when there's no such branch. */
+export function branchTip(cwd: string, branch: string) {
+  return git(cwd, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `refs/heads/${branch}^{commit}`,
+  ]).then(
+    (sha) => sha || null,
+    () => null
+  );
+}
+
+/** Whether `commit` is `of` or comes before it. False when either is unknown here. */
+export const isAncestor = (cwd: string, commit: string, of: string) =>
+  succeeds(git(cwd, ["merge-base", "--is-ancestor", commit, of]));
+
+/** How many commits `tip` has that aren't part of `merged`. */
+export async function commitsNotIn(cwd: string, tip: string, merged: string) {
+  const count = await git(cwd, [
+    "rev-list",
+    "--count",
+    tip,
+    `^${merged}`,
+  ]).catch(() => "0");
+  return Number(count) || 0;
+}
+
+/** Files with uncommitted changes in a worktree, new ones included. */
+export async function uncommittedFiles(worktree: string) {
+  const status = await git(worktree, ["status", "--porcelain", "-z"]).catch(
+    () => ""
+  );
+  // Each entry is "XY path"; a rename adds its old path as the next entry, which isn't a change of its own.
+  const entries = status.split("\0").filter(Boolean);
+  const files: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] ?? "";
+    files.push(entry.slice(3));
+    if (entry.startsWith("R") || entry.startsWith("C")) {
+      i++;
+    }
+  }
+  return files;
+}
+
+/** Fetches a pull request's head from origin (it stays fetchable after a merge), so it can be compared locally. */
+export async function fetchPullRequestHead(cwd: string, url: string) {
+  const number = PR_URL.exec(url)?.groups?.number;
+  if (number) {
+    await git(
+      cwd,
+      ["fetch", "origin", `refs/pull/${number}/head`],
+      60_000
+    ).catch(() => undefined);
+  }
+}
+
 /** True when the worktree has no uncommitted or untracked changes. */
 export async function isClean(worktree: string) {
   return (await git(worktree, ["status", "--porcelain"])) === "";
@@ -274,22 +338,26 @@ export async function branchTaken(repo: string, branch: string) {
   return local || remote;
 }
 
-/** "OPEN", "MERGED" or "CLOSED", or null when gh can't tell. */
+const gh = async (cwd: string, args: string[], timeout = 30_000) =>
+  (await run("gh", args, { cwd, timeout })).stdout.trim();
+
+/**
+ * Whether a pull request is "OPEN", "MERGED" or "CLOSED", and its head: the
+ * commit it would merge, or for a merged one, the commit it merged. Null when
+ * gh can't tell.
+ */
 export async function pullRequestState(cwd: string, url: string) {
   try {
-    const { stdout } = await run(
-      "gh",
-      ["pr", "view", url, "--json", "state", "--jq", ".state"],
-      { cwd, timeout: 30_000 }
-    );
-    return stdout.trim() as "OPEN" | "MERGED" | "CLOSED";
+    const { state, headRefOid } = JSON.parse(
+      await gh(cwd, ["pr", "view", url, "--json", "state,headRefOid"])
+    ) as { state?: string; headRefOid?: string };
+    return state === "OPEN" || state === "MERGED" || state === "CLOSED"
+      ? { state, head: headRefOid ?? null }
+      : null;
   } catch {
     return null;
   }
 }
-
-const gh = async (cwd: string, args: string[], timeout = 30_000) =>
-  (await run("gh", args, { cwd, timeout })).stdout.trim();
 
 type MergeMethod = "squash" | "merge" | "rebase";
 const MERGE_METHODS: readonly MergeMethod[] = ["squash", "merge", "rebase"];
@@ -329,11 +397,19 @@ export async function repoMergeMethod(cwd: string): Promise<MergeMethod> {
   }
 }
 
-/** Merges a pull request on GitHub the way the repo merges. Returns the method used. */
-export async function mergePullRequest(cwd: string, url: string) {
+/**
+ * Merges a pull request on GitHub the way the repo merges, but only while its
+ * head is `sha`: GitHub refuses if anything was pushed since. Returns the
+ * method used.
+ */
+export async function mergePullRequest(cwd: string, url: string, sha: string) {
   const method = await repoMergeMethod(cwd);
   try {
-    await gh(cwd, ["pr", "merge", url, `--${method}`], 120_000);
+    await gh(
+      cwd,
+      ["pr", "merge", url, `--${method}`, "--match-head-commit", sha],
+      120_000
+    );
     return method;
   } catch (error) {
     throw new Error(`gh couldn't merge the pull request: ${failure(error)}`, {
@@ -342,56 +418,112 @@ export async function mergePullRequest(cwd: string, url: string) {
   }
 }
 
-const NO_CHECKS = /no checks reported/iu;
+/** A pull request's head, and the checks GitHub rolled up for one exact commit, in one query. */
+const CHECKS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $sha: GitObjectID!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { headRefOid }
+    object(oid: $sha) { ... on Commit { committedDate statusCheckRollup { state } } }
+  }
+}`;
+
+/** How long a pushed commit gets for its CI to show up before "no checks" means there are none. */
+const CI_START_MS = 2 * 60_000;
+
+const ROLLUP: Record<string, ChecksState> = {
+  SUCCESS: "pass",
+  FAILURE: "fail",
+  ERROR: "fail",
+  PENDING: "pending",
+  EXPECTED: "pending",
+};
 
 /**
- * Where a pull request's checks stand. A pull request without any checks
- * passes, as it would on GitHub. Null when gh can't tell.
+ * Where the checks stand for one commit of a pull request (the one the chief
+ * approved), as GitHub rolls them up, along with the pull request's head right
+ * now. A commit without any checks passes, as it would on GitHub, once its CI
+ * has had a couple of minutes to start. Null when gh can't tell.
  */
 export async function pullRequestChecks(
   cwd: string,
-  url: string
-): Promise<ChecksState | null> {
-  let output: string;
-  try {
-    output = await gh(cwd, ["pr", "checks", url, "--json", "bucket"]);
-  } catch (error) {
-    // gh exits non-zero while checks are pending or failing, but still prints them.
-    const { stdout = "", stderr = "" } = error as {
-      stdout?: string;
-      stderr?: string;
-    };
-    if (NO_CHECKS.test(stderr)) {
-      return "pass";
-    }
-    output = stdout;
+  url: string,
+  sha: string
+): Promise<{ head: string; checks: ChecksState } | null> {
+  const parts = PR_URL.exec(url)?.groups;
+  if (!parts) {
+    return null;
   }
+  const { host = "", owner = "", name = "", number = "" } = parts;
   try {
-    const buckets = (JSON.parse(output) as { bucket?: string }[]).map(
-      (check) => check.bucket
-    );
-    if (buckets.some((bucket) => bucket === "fail" || bucket === "cancel")) {
-      return "fail";
+    const answer = JSON.parse(
+      await gh(cwd, [
+        "api",
+        "graphql",
+        ...(host === "github.com" ? [] : ["--hostname", host]),
+        "-f",
+        `query=${CHECKS_QUERY}`,
+        "-f",
+        `owner=${owner}`,
+        "-f",
+        `name=${name}`,
+        "-F",
+        `number=${number}`,
+        "-f",
+        `sha=${sha}`,
+      ])
+    ) as {
+      data?: {
+        repository?: {
+          pullRequest?: { headRefOid?: string } | null;
+          object?: {
+            committedDate?: string;
+            statusCheckRollup?: { state?: string } | null;
+          } | null;
+        } | null;
+      };
+    };
+    const repository = answer.data?.repository;
+    const head = repository?.pullRequest?.headRefOid;
+    if (!head) {
+      return null;
     }
-    return buckets.includes("pending") ? "pending" : "pass";
+    const commit = repository.object;
+    const state = commit?.statusCheckRollup?.state;
+    if (state) {
+      // Anything GitHub adds later reads as still pending, never as passing.
+      return { head, checks: ROLLUP[state] ?? "pending" };
+    }
+    const age = Date.now() - Date.parse(commit?.committedDate ?? "");
+    return { head, checks: age < CI_START_MS ? "pending" : "pass" };
   } catch {
     return null;
   }
 }
 
-/** Whether GitHub says a pull request conflicts with its base. */
-export function pullRequestConflicts(cwd: string, url: string) {
-  return gh(cwd, [
-    "pr",
-    "view",
-    url,
-    "--json",
-    "mergeable",
-    "--jq",
-    ".mergeable",
-  ])
-    .then((state) => state === "CONFLICTING")
-    .catch(() => false);
+/**
+ * Whether GitHub can merge a pull request: "conflicts" with its base, "behind"
+ * a base the repo requires it to be level with, "unknown" while GitHub is
+ * still working it out (it does that lazily, and asking starts it), or
+ * "other" for anything else (a review the repo requires, say).
+ */
+export async function pullRequestMergeability(
+  cwd: string,
+  url: string
+): Promise<"conflicts" | "behind" | "unknown" | "other"> {
+  try {
+    const { mergeable, mergeStateStatus } = JSON.parse(
+      await gh(cwd, ["pr", "view", url, "--json", "mergeable,mergeStateStatus"])
+    ) as { mergeable?: string; mergeStateStatus?: string };
+    if (mergeable === "CONFLICTING" || mergeStateStatus === "DIRTY") {
+      return "conflicts";
+    }
+    if (mergeable === "UNKNOWN" || mergeStateStatus === "UNKNOWN") {
+      return "unknown";
+    }
+    return mergeStateStatus === "BEHIND" ? "behind" : "other";
+  } catch {
+    // gh couldn't ask: as good as not knowing yet.
+    return "unknown";
+  }
 }
 
 /** Pushes the task branch and opens a pull request into the base branch. Returns its URL. */
@@ -449,23 +581,31 @@ const PATCH_LIMIT = 400_000;
 const DIFF_BUFFER = 256 * 1024 * 1024;
 const TAB = "\t";
 
-/** Everything changed since `base` (a commit, or HEAD for just uncommitted work), including untracked files. */
+/**
+ * Everything changed since `base` (a commit, or HEAD for just uncommitted
+ * work), including untracked files. With `to`, exactly the commits from `base`
+ * to `to` instead, leaving out anything uncommitted: a review of one revision.
+ */
 export async function changesSince(
   cwd: string,
-  base: string
+  base: string,
+  to?: string
 ): Promise<Changes> {
+  const range = to ? [base, to] : [base];
   const [numstat, patch, log, untracked] = await Promise.all([
-    git(cwd, ["diff", "--numstat", base]),
+    git(cwd, ["diff", "--numstat", ...range]),
     git(
       cwd,
-      ["diff", "--no-color", "--no-ext-diff", base],
+      ["diff", "--no-color", "--no-ext-diff", ...range],
       60_000,
       DIFF_BUFFER
     ),
     base === "HEAD"
       ? Promise.resolve("")
-      : git(cwd, ["log", "--format=%h%x09%s", `${base}..HEAD`]),
-    git(cwd, ["ls-files", "--others", "--exclude-standard"]),
+      : git(cwd, ["log", "--format=%h%x09%s", `${base}..${to ?? "HEAD"}`]),
+    to
+      ? Promise.resolve("")
+      : git(cwd, ["ls-files", "--others", "--exclude-standard"]),
   ]);
   const lines = (text: string) => (text ? text.split("\n") : []);
   return {
@@ -489,13 +629,14 @@ export async function changesSince(
 }
 
 /**
- * Merges a task branch into the base branch in the main checkout. Refuses when
- * the checkout has other work in progress, and backs out cleanly on conflicts
- * (throwing a MergeConflictError that names the files).
+ * Merges a task's work (its branch, or exactly the commit that was approved)
+ * into the base branch in the main checkout. Refuses when the checkout has
+ * other work in progress, and backs out cleanly on conflicts (throwing a
+ * MergeConflictError that names the files).
  */
 export async function mergeIntoBase(
   repo: string,
-  branch: string,
+  revision: string,
   base: string,
   message: string
 ) {
@@ -511,13 +652,13 @@ export async function mergeIntoBase(
     );
   }
   try {
-    await git(repo, ["merge", "--no-ff", "-m", message, branch]);
+    await git(repo, ["merge", "--no-ff", "-m", message, revision]);
   } catch (error) {
     const files = await conflictedFiles(repo);
     await git(repo, ["merge", "--abort"]).catch(() => undefined);
     if (files.length > 0) {
       throw new MergeConflictError(
-        `${branch} conflicts with ${base} in ${files.join(", ")}.`,
+        `${revision} conflicts with ${base} in ${files.join(", ")}.`,
         { cause: error, files }
       );
     }
@@ -525,4 +666,50 @@ export async function mergeIntoBase(
       cause: error,
     });
   }
+}
+
+/**
+ * A checkout of exactly `commit` in its own folder, for checking what was
+ * approved rather than a worktree its bot may still be changing. The
+ * worktree's ignored files (installed dependencies, build caches) are cloned
+ * in, copy-on-write, so the checks find what they'd find there, and whatever
+ * they write stays in the copy.
+ */
+export async function isolatedCheckout(
+  repo: string,
+  worktree: string,
+  commit: string,
+  path: string
+) {
+  await removeCheckout(repo, path);
+  await git(repo, ["worktree", "add", "--detach", path, commit]);
+  const ignored = await git(worktree, [
+    "ls-files",
+    "--others",
+    "--ignored",
+    "--exclude-standard",
+    "--directory",
+    "-z",
+  ]);
+  for (const entry of ignored.split("\0")) {
+    const relative = entry.replace(TRAILING_SLASH, "");
+    const target = join(path, relative);
+    if (!relative || existsSync(target)) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: one copy at a time keeps the disk calm.
+    await mkdir(dirname(target), { recursive: true });
+    await run("cp", ["-cR", join(worktree, relative), target], {
+      timeout: 300_000,
+    });
+  }
+}
+
+/** Removes an isolated checkout, including one git no longer knows about. */
+export async function removeCheckout(repo: string, path: string) {
+  await git(repo, ["worktree", "remove", "--force", path]).catch(
+    () => undefined
+  );
+  await rm(path, { recursive: true, force: true });
+  await git(repo, ["worktree", "prune"]).catch(() => undefined);
 }

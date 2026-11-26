@@ -48,8 +48,12 @@ export type MergeDecision =
   | { action: "check" }
   | {
       action: "hold";
-      /** policy: the human merges; risk: too risky to merge alone; checks: they failed. */
-      reason: "policy" | "risk" | "checks";
+      /**
+       * policy: the human merges; risk: too risky to merge alone; checks:
+       * they failed; unreviewed: nothing approved to merge; changed: the
+       * branch isn't at the commit the chief approved.
+       */
+      reason: "policy" | "risk" | "checks" | "unreviewed" | "changed";
     };
 
 /**
@@ -75,6 +79,31 @@ export function mergeDecision(
     ? { action: "hold", reason: "checks" }
     : { action: "check" };
 }
+
+/**
+ * Whether the app may merge a task's approved work right now, decided again
+ * from the latest copies just before every merge: the work is done and
+ * approved, the branch is still at the commit the chief approved (`head` is
+ * null when git or gh couldn't say), and the policy as it is now allows it.
+ */
+export function autoMergeDecision(
+  project: Pick<Project, "mergePolicy" | "lowRiskOnly">,
+  task: Pick<BotTask, "status" | "review">,
+  head: string | null,
+  checks: ChecksState | null
+): MergeDecision {
+  if (task.status !== "review" || !task.review) {
+    return { action: "hold", reason: "unreviewed" };
+  }
+  if (!(head && task.review.sha === head)) {
+    return { action: "hold", reason: "changed" };
+  }
+  return mergeDecision(project, task.review.risk, checks);
+}
+
+/** Whether a task bot takes up one of its project's slots: it's working, not waiting for one. */
+export const isActive = (task: Pick<BotTask, "status" | "resume">) =>
+  task.status === "working" && !task.resume;
 
 const MERGE_RANK: Record<MergePolicy, number> = {
   human: 0,
@@ -110,19 +139,24 @@ export function loosens(
 /**
  * Where a task stands for whoever reads about it. Under an auto-merge policy,
  * finished work is "reviewing" until the chief gives its verdict; when the
- * human merges, finished work is ready for them straight away.
+ * human merges, finished work is ready for them straight away. Work sent back
+ * while every slot was taken is "queued" until one frees up.
  */
 export type TaskStage =
   | "working"
+  | "queued"
   | "reviewing"
   | "merging"
   | "ready"
   | "blocked";
 
 export function taskStage(
-  task: Pick<BotTask, "status" | "review" | "autoMerge">,
+  task: Pick<BotTask, "status" | "review" | "autoMerge" | "resume">,
   project: Pick<Project, "mergePolicy"> | undefined
 ): TaskStage {
+  if (task.status === "working" && task.resume) {
+    return "queued";
+  }
   if (task.status !== "review") {
     return task.status;
   }
@@ -134,12 +168,14 @@ export function taskStage(
 }
 
 export function stageLabel(
-  task: Pick<BotTask, "status" | "review" | "autoMerge" | "prUrl">,
+  task: Pick<BotTask, "status" | "review" | "autoMerge" | "prUrl" | "resume">,
   project: Pick<Project, "mergePolicy"> | undefined
 ): string {
   switch (taskStage(task, project)) {
     case "working":
       return "Working";
+    case "queued":
+      return "Queued";
     case "blocked":
       return "Blocked";
     case "reviewing":
@@ -157,11 +193,12 @@ export type TaskCounts = {
   /** Waiting for the human. */
   ready: number;
   blocked: number;
+  /** Queued tasks, and work sent back that waits for a slot. */
   queued: number;
 };
 
 export function countTasks(
-  tasks: Pick<BotTask, "status" | "review" | "autoMerge">[],
+  tasks: Pick<BotTask, "status" | "review" | "autoMerge" | "resume">[],
   project: Pick<Project, "mergePolicy" | "queue"> | undefined
 ): TaskCounts {
   const counts: TaskCounts = {
@@ -176,6 +213,8 @@ export function countTasks(
       counts.ready++;
     } else if (stage === "blocked") {
       counts.blocked++;
+    } else if (stage === "queued") {
+      counts.queued++;
     } else {
       counts.working++;
     }

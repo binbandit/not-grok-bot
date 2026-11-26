@@ -129,12 +129,14 @@ export async function checksRunUnasked(
   store: Store,
   bot: Bot,
   project: Project,
-  commands: string[]
+  commands: string[],
+  /** Where they'd run, when not the task's worktree (a checkout of the approved commit, say). */
+  cwd?: string
 ): Promise<boolean> {
   if (allowsAll(store, project)) {
     return true;
   }
-  const context = await devContext(bot, project);
+  const context = await devContext(bot, project, cwd);
   return commands.every((command) => isRoutineDevCommand(command, context));
 }
 

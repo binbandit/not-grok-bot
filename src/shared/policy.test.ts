@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  autoMergeDecision,
   countTasks,
   describeCounts,
+  isActive,
   loosens,
   maxTaskBotsOf,
   mergeDecision,
@@ -80,12 +82,12 @@ test("the task bot limit defaults to four and stays in range", () => {
 
 const task = (
   patch: Partial<BotTask>
-): Pick<BotTask, "status" | "review" | "autoMerge" | "prUrl"> => ({
+): Pick<BotTask, "status" | "review" | "autoMerge" | "prUrl" | "resume"> => ({
   status: "working",
   prUrl: null,
   ...patch,
 });
-const review = { risk: "low", reason: "Docs only", at: 1 } as const;
+const review = { risk: "low", reason: "Docs only", at: 1, sha: "a1" } as const;
 
 test("finished work is ready for the human, or in the chief's review first under auto-merge", () => {
   const done = task({ status: "review" });
@@ -131,6 +133,72 @@ test("a project's tasks sum up as working, ready, blocked and queued", () => {
   expect(describeCounts({ working: 0, ready: 2, blocked: 0, queued: 0 })).toBe(
     "2 ready"
   );
+});
+
+test("work sent back while every slot is taken waits as queued, and doesn't count as working", () => {
+  const waiting = task({ resume: { trigger: "Fix it", at: 1 } });
+  expect(taskStage(waiting, undefined)).toBe("queued");
+  expect(stageLabel(waiting, undefined)).toBe("Queued");
+  expect(isActive(waiting)).toBe(false);
+  expect(isActive(task({}))).toBe(true);
+  expect(isActive(task({ status: "review" }))).toBe(false);
+  expect(countTasks([task({}), waiting], { queue: [] })).toEqual({
+    working: 1,
+    ready: 0,
+    blocked: 0,
+    queued: 1,
+  });
+});
+
+test("approved work merges only at the commit the chief reviewed, under the policy as it is now", () => {
+  const approved = { status: "review", review } as const;
+  const auto = { mergePolicy: "approved" } as const;
+  expect(autoMergeDecision(auto, approved, "a1", null)).toEqual({
+    action: "merge",
+  });
+  // A push since the approval: what's there now was never reviewed.
+  expect(autoMergeDecision(auto, approved, "b2", null)).toEqual({
+    action: "hold",
+    reason: "changed",
+  });
+  // Git or gh couldn't say where the branch is: never merge blind.
+  expect(autoMergeDecision(auto, approved, null, null)).toEqual({
+    action: "hold",
+    reason: "changed",
+  });
+  // An approval from before reviews named their commit binds to nothing.
+  const { sha: _, ...unbound } = review;
+  expect(
+    autoMergeDecision(
+      auto,
+      { status: "review", review: unbound as typeof review },
+      "a1",
+      null
+    )
+  ).toEqual({ action: "hold", reason: "changed" });
+  // Not approved, or not done: nothing to merge.
+  expect(autoMergeDecision(auto, { status: "review" }, "a1", null)).toEqual({
+    action: "hold",
+    reason: "unreviewed",
+  });
+  expect(
+    autoMergeDecision(auto, { status: "working", review }, "a1", null)
+  ).toEqual({ action: "hold", reason: "unreviewed" });
+  // Tightened since the approval: the policy as it is now decides.
+  expect(
+    autoMergeDecision({ mergePolicy: "human" }, approved, "a1", "pass")
+  ).toEqual({ action: "hold", reason: "policy" });
+  expect(
+    autoMergeDecision(
+      { mergePolicy: "checks", lowRiskOnly: true },
+      { status: "review", review: { ...review, risk: "medium" } },
+      "a1",
+      "pass"
+    )
+  ).toEqual({ action: "hold", reason: "risk" });
+  expect(
+    autoMergeDecision({ mergePolicy: "checks" }, approved, "a1", "pending")
+  ).toEqual({ action: "check" });
 });
 
 test("a task's title is its own, or the first line of its description", () => {

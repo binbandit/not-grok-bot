@@ -12,13 +12,16 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  branchTip,
   changesSince,
   commitsBehind,
   createWorktree,
   forkPoint,
   hasNewCommits,
   inspectRepo,
+  isAncestor,
   isMergedLocally,
+  isolatedCheckout,
   MergeConflictError,
   mergeInProgress,
   mergeIntoBase,
@@ -26,6 +29,7 @@ import {
   openPullRequest,
   pullRequestChecks,
   pullRequestState,
+  removeCheckout,
   removeWorktree,
   updateBranch,
 } from "@/git";
@@ -122,7 +126,7 @@ test("a task branch ships as a pull request, and its state is read back from gh"
   writeFileSync(join(bin, "state.txt"), "OPEN");
   writeFileSync(
     join(bin, "gh"),
-    `#!/bin/sh\nif [ "$2" = "create" ]; then echo "https://github.com/acme/ship/pull/7"; else cat "${join(bin, "state.txt")}"; fi\n`
+    `#!/bin/sh\nif [ "$2" = "create" ]; then echo "https://github.com/acme/ship/pull/7"; else printf '{"state":"%s","headRefOid":"c0ffee"}' "$(cat "${join(bin, "state.txt")}")"; fi\n`
   );
   chmodSync(join(bin, "gh"), 0o755);
   process.env.PATH = `${bin}:${process.env.PATH}`;
@@ -148,11 +152,11 @@ test("a task branch ships as a pull request, and its state is read back from gh"
   ).toContain("refs/heads/ngb/ship-docs");
   expect(
     await pullRequestState(shipTree, "https://github.com/acme/ship/pull/7")
-  ).toBe("OPEN");
+  ).toEqual({ state: "OPEN", head: "c0ffee" });
   writeFileSync(join(bin, "state.txt"), "MERGED");
   expect(
     await pullRequestState(shipTree, "https://github.com/acme/ship/pull/7")
-  ).toBe("MERGED");
+  ).toEqual({ state: "MERGED", head: "c0ffee" });
 });
 
 test("merging a task branch locally checks the checkout first and backs out of conflicts", async () => {
@@ -305,20 +309,24 @@ test("taskSlug turns a task into a short branch-safe name", () => {
   expect(taskSlug("   ")).toBe("task");
 });
 
-test("an approved pull request merges the repo's way, and its checks are read from gh", async () => {
+test("an approved pull request merges the repo's way, only at the approved commit, with checks read for that commit", async () => {
   // A stand-in for the GitHub CLI: the repo allows squash and rebase (the viewer's default, merge, isn't
-  // allowed), "pr merge" records how it was called, and "pr checks" answers from checks.txt.
+  // allowed), "pr merge" records how it was called, and "api graphql" answers from rollup.txt for the
+  // pull request whose head is in head.txt.
   const bin = join(scratch, "bin-merge");
   mkdirSync(bin);
   const calls = join(bin, "calls.txt");
-  const checks = join(bin, "checks.txt");
+  const rollup = join(bin, "rollup.txt");
+  const head = join(bin, "head.txt");
+  const committed = join(bin, "committed.txt");
+  writeFileSync(committed, "2020-01-01T00:00:00Z");
   writeFileSync(
     join(bin, "gh"),
     `#!/bin/sh
 case "$1 $2" in
   "repo view") echo '{"viewerDefaultMergeMethod":"MERGE","squashMergeAllowed":true,"mergeCommitAllowed":false,"rebaseMergeAllowed":true}' ;;
   "pr merge") echo "$@" >> "${calls}" ;;
-  "pr checks") if [ -s "${checks}" ]; then cat "${checks}"; else echo "no checks reported on the 'x' branch" >&2; exit 1; fi ;;
+  "api graphql") echo "$@" >> "${calls}"; printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s"},"object":{"committedDate":"%s","statusCheckRollup":%s}}}}' "$(cat "${head}")" "$(cat "${committed}")" "$(cat "${rollup}")" ;;
 esac
 `
   );
@@ -327,19 +335,122 @@ esac
   process.env.PATH = `${bin}:${path}`;
   try {
     const url = "https://github.com/acme/ship/pull/9";
-    expect(await mergePullRequest(scratch, url)).toBe("squash");
-    expect(readFileSync(calls, "utf8").trim()).toBe(`pr merge ${url} --squash`);
+    expect(await mergePullRequest(scratch, url, "a1b2")).toBe("squash");
+    expect(readFileSync(calls, "utf8").trim()).toBe(
+      `pr merge ${url} --squash --match-head-commit a1b2`
+    );
 
+    writeFileSync(head, "a1b2");
     // No checks at all passes, as on GitHub.
-    writeFileSync(checks, "");
-    expect(await pullRequestChecks(scratch, url)).toBe("pass");
-    writeFileSync(checks, '[{"bucket":"pass"},{"bucket":"pending"}]');
-    expect(await pullRequestChecks(scratch, url)).toBe("pending");
-    writeFileSync(checks, '[{"bucket":"pass"},{"bucket":"fail"}]');
-    expect(await pullRequestChecks(scratch, url)).toBe("fail");
-    writeFileSync(checks, '[{"bucket":"pass"},{"bucket":"skipping"}]');
-    expect(await pullRequestChecks(scratch, url)).toBe("pass");
+    writeFileSync(rollup, "null");
+    expect(await pullRequestChecks(scratch, url, "a1b2")).toEqual({
+      head: "a1b2",
+      checks: "pass",
+    });
+    // Just pushed, with nothing reported yet: its CI may not have started, so that's not a pass.
+    writeFileSync(committed, new Date().toISOString());
+    expect(await pullRequestChecks(scratch, url, "a1b2")).toEqual({
+      head: "a1b2",
+      checks: "pending",
+    });
+    writeFileSync(committed, "2020-01-01T00:00:00Z");
+    // The checks asked about are the approved commit's, whatever the head is now.
+    const asked = readFileSync(calls, "utf8").trim().split("\n").at(-1);
+    expect(asked).toContain("owner=acme");
+    expect(asked).toContain("name=ship");
+    expect(asked).toContain("number=9");
+    expect(asked).toContain("sha=a1b2");
+    for (const [state, checks] of [
+      ["PENDING", "pending"],
+      ["EXPECTED", "pending"],
+      ["FAILURE", "fail"],
+      ["ERROR", "fail"],
+      ["SUCCESS", "pass"],
+    ] as const) {
+      writeFileSync(rollup, `{"state":"${state}"}`);
+      // biome-ignore lint/performance/noAwaitInLoops: one fake gh answer at a time.
+      expect(await pullRequestChecks(scratch, url, "a1b2")).toEqual({
+        head: "a1b2",
+        checks,
+      });
+    }
+    // A push since: the head says so, so passing checks can't be mistaken for the new commit's.
+    writeFileSync(head, "c3d4");
+    expect(await pullRequestChecks(scratch, url, "a1b2")).toEqual({
+      head: "c3d4",
+      checks: "pass",
+    });
+    // Not a pull request gh can read: nothing to go on.
+    expect(
+      await pullRequestChecks(scratch, "https://example.com/x", "a1b2")
+    ).toBeNull();
   } finally {
     process.env.PATH = path;
   }
+});
+
+test("checks run on an isolated checkout of exactly the approved commit, with the worktree's dependencies", async () => {
+  const local = initRepo("isolated", "app.js", "v1\n");
+  writeFileSync(join(local, ".gitignore"), "node_modules/\n");
+  git(local, "add", ".gitignore");
+  git(local, "commit", "-qm", "ignore deps");
+  const tree = join(scratch, "worktrees", "isolated-task");
+  await createWorktree(local, "ngb/isolated-task", "main", tree);
+  commitFile(tree, "app.js", "approved\n");
+  const approved = await branchTip(tree, "ngb/isolated-task");
+  expect(approved).toBe(git(tree, "rev-parse", "HEAD"));
+  // Since the approval: an uncommitted edit, a new file and an installed dependency.
+  writeFileSync(join(tree, "app.js"), "edited after\n");
+  writeFileSync(join(tree, "extra.js"), "untracked\n");
+  mkdirSync(join(tree, "node_modules", "dep"), { recursive: true });
+  writeFileSync(join(tree, "node_modules", "dep", "index.js"), "dep\n");
+
+  const checkout = `${tree}.checks`;
+  await isolatedCheckout(local, tree, approved ?? "", checkout);
+  expect(readFileSync(join(checkout, "app.js"), "utf8")).toBe("approved\n");
+  expect(existsSync(join(checkout, "extra.js"))).toBe(false);
+  expect(
+    readFileSync(join(checkout, "node_modules", "dep", "index.js"), "utf8")
+  ).toBe("dep\n");
+  // A copy: what the checks write there stays there.
+  writeFileSync(join(checkout, "node_modules", "dep", "index.js"), "changed\n");
+  expect(
+    readFileSync(join(tree, "node_modules", "dep", "index.js"), "utf8")
+  ).toBe("dep\n");
+
+  // Another run starts clean, even over a leftover from one that was cut off.
+  await isolatedCheckout(local, tree, approved ?? "", checkout);
+  expect(
+    readFileSync(join(checkout, "node_modules", "dep", "index.js"), "utf8")
+  ).toBe("dep\n");
+  await removeCheckout(local, checkout);
+  expect(existsSync(checkout)).toBe(false);
+  expect(git(local, "worktree", "list")).not.toContain(".checks");
+});
+
+test("a local merge takes exactly the approved commit, and a review reads exactly one", async () => {
+  const local = initRepo("exact", "notes.md", "one\n");
+  const tree = join(scratch, "worktrees", "exact-task");
+  await createWorktree(local, "ngb/exact-task", "main", tree);
+  commitFile(tree, "notes.md", "approved\n");
+  const approved = git(tree, "rev-parse", "HEAD");
+  // The branch moves on after the approval, and there's an uncommitted edit too.
+  commitFile(tree, "later.md", "not reviewed\n");
+  writeFileSync(join(tree, "notes.md"), "uncommitted\n");
+
+  const review = await changesSince(tree, "main", approved);
+  expect(review.files.map((file) => file.path)).toEqual(["notes.md"]);
+  expect(review.patch).toContain("+approved");
+  expect(review.patch).not.toContain("uncommitted");
+  expect(review.commits).toHaveLength(1);
+
+  await mergeIntoBase(local, approved, "main", "Merge exact-task");
+  expect(readFileSync(join(local, "notes.md"), "utf8")).toBe("approved\n");
+  expect(existsSync(join(local, "later.md"))).toBe(false);
+  // What was merged is on main; the commit after it isn't.
+  expect(await isAncestor(local, approved, "main")).toBe(true);
+  const tip = await branchTip(local, "ngb/exact-task");
+  expect(await isAncestor(local, tip ?? "", "main")).toBe(false);
+  expect(await isAncestor(local, "not-a-commit", "main")).toBe(false);
+  expect(await branchTip(local, "ngb/no-such-branch")).toBeNull();
 });

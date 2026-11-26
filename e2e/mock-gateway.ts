@@ -10,7 +10,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 const AFTER_SPACE = /(?<= )/u;
 /** A task that sets a file's contents: Set README.md to "Hello". */
 const SET_FILE = /Set (?<path>\S+) to "(?<content>[^"]*)"/u;
-const REPORTING_BOT = /Task bot (?<name>\S+) reported/u;
+const REPORTING_BOT = /Task bot (?<name>\S+) reported "done"/u;
+/** The app telling a chief that approved work changed before it merged. */
+const CHANGED_BOT = /\[(?<name>\S+)'s work changed after you approved it/u;
+const SEND_BACK = /send (?<name>\S+) back/iu;
 /** The gap between streamed words of reasoning, so "Thinking…" lasts long enough to see. */
 const REASONING_DELTA_MS = 120;
 
@@ -182,6 +185,79 @@ const LOOK_AROUND: Reply[] = [
   "cat /etc/hosts",
 ].map((command) => ({ tool: "run_command", args: { command } }));
 
+/** A task bot on its assignment: it writes the file, commits it (and opens a pull request if asked), and reports. */
+function assignmentReply(last: string, step: number): Reply {
+  const { path = "greeting.txt", content = "hi" } =
+    SET_FILE.exec(last)?.groups ?? {};
+  // A task that stops partway: it commits what it has and asks for a decision.
+  const blocked = last.includes("get blocked");
+  const plan: Reply[] = [
+    // A careful task checks something first, with a command that isn't routine dev work.
+    ...(last.includes("carefully")
+      ? [{ tool: "run_command", args: { command: "date" } }]
+      : []),
+    // Like the soak's task bots: looks over the toolchain and the repo, then reads outside it.
+    ...(last.includes("after a look around") ? LOOK_AROUND : []),
+    { tool: "write_file", args: { path, content: `${content}\n` } },
+    { tool: "run_command", args: { command: `git add ${path}` } },
+    {
+      tool: "run_command",
+      args: { command: `git commit -m 'Write ${path}'` },
+    },
+    // With a remote, the work goes up as a pull request first.
+    ...(last.includes("open a pull request")
+      ? [
+          {
+            tool: "open_pull_request",
+            args: { title: `Write ${path}`, body: "Wrote it." },
+          },
+        ]
+      : []),
+    {
+      tool: "report_to_chief",
+      args: blocked
+        ? {
+            status: "blocked",
+            summary: "Half done: should the notes be public?",
+          }
+        : { status: "done", summary: `Wrote ${path} and committed it.` },
+    },
+  ];
+  return plan[Math.floor(step / 2)] ?? { text: "Done." };
+}
+
+/** A chief acting on what its task bots report, or on what the human says about one. */
+function reviewReply(last: string, step: number): Reply | undefined {
+  // A chief reads what a task bot reports (or what changed since it approved it), rates it low risk and approves it.
+  const approving = REPORTING_BOT.exec(last) ?? CHANGED_BOT.exec(last);
+  if (approving) {
+    const { name = "add-greeting" } = approving.groups ?? {};
+    const plan: Reply[] = [
+      { tool: "review_task_bot", args: { name } },
+      {
+        tool: "approve_task_bot",
+        args: { name, risk: "low", reason: "Small, contained change" },
+      },
+    ];
+    return plan[Math.floor(step / 2)] ?? { text: `${name} is ready to merge.` };
+  }
+  if (last.includes('reported "blocked"')) {
+    return { text: "I'll ask Sam." };
+  }
+  const sendBack = SEND_BACK.exec(last);
+  if (sendBack) {
+    return step === 0
+      ? {
+          tool: "request_changes",
+          args: {
+            name: sendBack.groups?.name ?? "",
+            feedback: "Add a line about it to the README too.",
+          },
+        }
+      : { text: "Sent it back." };
+  }
+}
+
 /** The script for repo work: chiefs studying, queueing, reviewing and merging, and task bots doing the tasks. */
 function projectReply(last: string, step: number): Reply | undefined {
   // A new chief studies its repo, saves notes on it, then says hi.
@@ -225,40 +301,11 @@ function projectReply(last: string, step: number): Reply | undefined {
     return { hold: true };
   }
   if (last.includes("assigned you this task")) {
-    const { path = "greeting.txt", content = "hi" } =
-      SET_FILE.exec(last)?.groups ?? {};
-    const plan: Reply[] = [
-      // A careful task checks something first, with a command that isn't routine dev work.
-      ...(last.includes("carefully")
-        ? [{ tool: "run_command", args: { command: "date" } }]
-        : []),
-      // Like the soak's task bots: looks over the toolchain and the repo, then reads outside it.
-      ...(last.includes("after a look around") ? LOOK_AROUND : []),
-      { tool: "write_file", args: { path, content: `${content}\n` } },
-      { tool: "run_command", args: { command: `git add ${path}` } },
-      {
-        tool: "run_command",
-        args: { command: `git commit -m 'Write ${path}'` },
-      },
-      {
-        tool: "report_to_chief",
-        args: {
-          status: "done",
-          summary: `Wrote ${path} and committed it.`,
-        },
-      },
-    ];
-    return plan[Math.floor(step / 2)] ?? { text: "Done." };
+    return assignmentReply(last, step);
   }
-  // A chief reviews what a task bot reports, rates it low risk and approves it.
-  if (last.includes("reported")) {
-    const { name = "add-greeting" } = REPORTING_BOT.exec(last)?.groups ?? {};
-    return step === 0
-      ? {
-          tool: "approve_task_bot",
-          args: { name, risk: "low", reason: "Small, contained change" },
-        }
-      : { text: `${name} is ready to merge.` };
+  const review = reviewReply(last, step);
+  if (review) {
+    return review;
   }
   if (last.startsWith("Queue these tasks")) {
     return step === 0
@@ -282,6 +329,28 @@ function projectReply(last: string, step: number): Reply | undefined {
       },
     ];
     return plan[Math.floor(step / 2)] ?? { text: "Spawned both." };
+  }
+  if (last.toLowerCase().includes("spawn a task bot for a pull request")) {
+    return step === 0
+      ? {
+          tool: "spawn_task_bot",
+          args: {
+            task: 'Set greeting.txt to "hi" and open a pull request',
+            name: "add-greeting",
+          },
+        }
+      : { text: "Spawned add-greeting." };
+  }
+  if (last.toLowerCase().includes("spawn a task bot that gets blocked")) {
+    return step === 0
+      ? {
+          tool: "spawn_task_bot",
+          args: {
+            task: 'Set notes.txt to "half" and get blocked',
+            name: "half-done",
+          },
+        }
+      : { text: "Spawned half-done." };
   }
   if (last.toLowerCase().includes("spawn a task bot")) {
     return step === 0

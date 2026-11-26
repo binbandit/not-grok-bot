@@ -22,6 +22,7 @@ import type { Bot, BotTask, Project, Risk } from "@/shared/types";
 
 const STAGE_ICONS: Record<TaskStage, ReactNode> = {
   working: <CircleDashed className="text-fg-2" size={16} />,
+  queued: <CircleDashed className="text-fg-3" size={16} />,
   reviewing: <CircleDot className="text-fg-2" size={16} />,
   merging: <Loader2 className="text-fg-2 animate-spin" size={16} />,
   ready: <CircleDot className="text-success" size={16} />,

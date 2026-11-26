@@ -110,6 +110,14 @@ export type QueuedTask = {
   /** The name its task bot should get. */
   name?: string;
   queuedAt: number;
+  /**
+   * Set while its task bot is being set up (the branch it's getting), and
+   * cleared once the bot exists. One left over from a previous session means
+   * the app quit partway, so the half-made worktree is cleaned up first.
+   */
+  starting?: { slug: string; at: number };
+  /** Why its task bot couldn't be set up the last time; it's tried again a little later. */
+  failed?: { error: string; at: number };
 };
 
 /** Work that landed on the base branch, kept a few days for digests and standups. */
@@ -128,8 +136,16 @@ export type RepoCommands = Partial<
   Record<"test" | "lint" | "typecheck" | "build", string>
 >;
 
-/** The chief's verdict on a task bot's latest work. */
-export type TaskReview = { risk: Risk; reason: string; at: number };
+/**
+ * The chief's verdict on a task bot's work, bound to the commit it reviewed:
+ * only that commit may merge on it, and a newer push needs a new review.
+ */
+export type TaskReview = {
+  risk: Risk;
+  reason: string;
+  at: number;
+  sha: string;
+};
 
 /**
  * A temporary bot's assignment. It works on its own branch in its own worktree;
@@ -148,6 +164,8 @@ export type BotTask = {
   status: "working" | "review" | "blocked";
   /** The chief's review of the work as it stands; cleared when the bot goes back to work. */
   review?: TaskReview;
+  /** The commit the chief last read with review_task_bot. Approving needs it to be the branch's head. */
+  reviewed?: { sha: string; at: number };
   /** Set while the app merges approved work under the project's policy, or waits for its checks first. */
   autoMerge?: "checks" | "merging";
   /** When it last stopped working (done or blocked), so a digest knows what's new. */
@@ -159,6 +177,13 @@ export type BotTask = {
   /** How many commits the base branch has that this branch doesn't, as of the last check. */
   behind?: number;
   prUrl: string | null;
+  /**
+   * Sent back to work while every slot was taken: it starts on `trigger` as
+   * soon as one frees up, ahead of new tasks, so the limit holds.
+   */
+  resume?: { trigger: string; at: number };
+  /** The queued task it was started from, so a start the app quit partway through isn't repeated. */
+  queuedId?: string;
 };
 
 export type Conversation = {

@@ -15,6 +15,7 @@ import { useShallow } from "zustand/react/shallow";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar } from "@/components/mark";
 import { ChoiceSelect } from "@/components/models";
+import { QueuedChip } from "@/components/project-tasks";
 import { RiskChip } from "@/components/task-card";
 import {
   Button,
@@ -270,10 +271,15 @@ function TaskBots({ project }: { project: Project }) {
           <span className="flex size-6 shrink-0 items-center justify-center">
             <CircleDashed className="text-fg-3" size={16} />
           </span>
-          <span className="text-fg-2 min-w-0 flex-1 truncate">
-            {task.title}
+          <span className="min-w-0 flex-1">
+            <span className="text-fg-2 block truncate">{task.title}</span>
+            {task.failed ? (
+              <span className="selectable text-fg-3 line-clamp-2 block text-[12px]">
+                {task.failed.error}
+              </span>
+            ) : null}
           </span>
-          <Chip className="shrink-0">Queued</Chip>
+          <QueuedChip task={task} />
         </Row>
       ))}
       {hidden > 0 ? (

@@ -209,7 +209,7 @@ export function createApi(
     askToUpdateBranch: (botId) => {
       const bot = store.bots.get(botId);
       if (bot && isTaskBot(bot)) {
-        runner.wake(bot.id, services.projects.requestUpdate(bot));
+        services.projects.requestUpdate(bot);
       }
     },
 

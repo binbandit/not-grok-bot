@@ -2,13 +2,20 @@ import type { ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
 import type { Run } from "@/agent/tools";
+import { shortSha } from "@/auto-merge";
 import { describeBacklogItem, parseBacklog } from "@/backlog";
-import { changesSince } from "@/git";
+import {
+  branchTip,
+  changesSince,
+  pullRequestState,
+  uncommittedFiles,
+} from "@/git";
 import type { TaskDraft } from "@/projects";
 import type { Services } from "@/services";
 import type { ProjectPolicy } from "@/shared/policy";
 import {
   COMMAND_POLICY_LABELS,
+  isActive,
   loosens,
   MAX_TASK_BOTS,
   MERGE_POLICY_LABELS,
@@ -203,9 +210,7 @@ export function createChiefTools(
         if (bots.length === 0 && queue.length === 0) {
           return "No task bots and nothing queued.";
         }
-        const working = bots.filter(
-          ({ task }) => task.status === "working"
-        ).length;
+        const working = bots.filter(({ task }) => isActive(task)).length;
         const lines = bots.map(({ name, task }) =>
           [
             `- ${name}: ${stageLabel(task, latest)}${task.review ? ` · ${task.review.risk} risk (${task.review.reason})` : ""}`,
@@ -221,7 +226,10 @@ export function createChiefTools(
           queue.length > 0
             ? [
                 `Queued (${queue.length}), in order:`,
-                ...queue.map((task, i) => `${i + 1}. ${task.title}`),
+                ...queue.map(
+                  (task, i) =>
+                    `${i + 1}. ${task.title}${task.failed ? ` (couldn't start: ${task.failed.error.slice(0, 200)}; it's tried again shortly)` : ""}`
+                ),
               ]
             : [];
         return [
@@ -234,17 +242,38 @@ export function createChiefTools(
 
     review_task_bot: tool({
       description:
-        "Read a task bot's work so far: its commits and the full diff of what it changed, including uncommitted edits. Review before you approve it or request changes.",
-      inputSchema: z.object({ name: z.string() }),
-      execute: async ({ name }) => {
+        "Read a task bot's work: its commits and the full diff of exactly what it committed, which is what approve_task_bot approves. A big diff comes in parts. Review before you approve it or request changes, and again after it changes.",
+      inputSchema: z.object({
+        name: z.string(),
+        part: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("Which part of a long diff to read, from 1"),
+      }),
+      execute: async ({ name, part = 1 }) => {
         const target = findTaskBot(name);
         if (!target) {
           return noSuchBot(name);
         }
-        const changes = await changesSince(
-          target.task.worktreePath,
-          await projects.diffBase(target)
-        );
+        const tip = await branchTip(project.repoPath, target.task.branch);
+        if (!tip) {
+          return `${target.name}'s branch ${target.task.branch} is gone.`;
+        }
+        const [changes, uncommitted, pullRequest] = await Promise.all([
+          changesSince(
+            target.task.worktreePath,
+            await projects.diffBase(target),
+            tip
+          ),
+          uncommittedFiles(target.task.worktreePath),
+          target.task.prUrl
+            ? pullRequestState(project.repoPath, target.task.prUrl)
+            : Promise.resolve(null),
+        ]);
+        // What approve_task_bot holds the approval to.
+        projects.setTask(target, { reviewed: { sha: tip, at: Date.now() } });
         const commits =
           changes.commits
             .map((commit) => `${commit.hash} ${commit.subject}`)
@@ -253,21 +282,45 @@ export function createChiefTools(
           changes.files
             .map((file) => `${file.path} (+${file.added} -${file.removed})`)
             .join("\n") || "(none)";
-        const untracked =
-          changes.untracked.length > 0
-            ? `\nNew, uncommitted files: ${changes.untracked.join(", ")}`
+        const notes = [
+          uncommitted.length > 0
+            ? `Not committed, so not part of this review or any merge: ${uncommitted.join(", ")}`
+            : "",
+          pullRequest?.head && pullRequest.head !== tip
+            ? `Its pull request is at ${shortSha(pullRequest.head)}, not ${shortSha(tip)}: what's on GitHub isn't what you just read. Ask it to git push, then review again before you approve.`
+            : "",
+          changes.truncated
+            ? "The diff is too big to show in full; read the rest of it in the bot's worktree."
+            : "",
+        ].filter(Boolean);
+        const parts = Math.max(
+          1,
+          Math.ceil(changes.patch.length / REVIEW_DIFF_LIMIT)
+        );
+        if (part > parts) {
+          return `The diff only has ${parts} part${parts === 1 ? "" : "s"}.`;
+        }
+        const diff = changes.patch.slice(
+          (part - 1) * REVIEW_DIFF_LIMIT,
+          part * REVIEW_DIFF_LIMIT
+        );
+        const more =
+          part < parts
+            ? `\n…(part ${part} of ${parts}: review_task_bot with part ${part + 1} for the rest)`
             : "";
-        const diff =
-          changes.patch.length > REVIEW_DIFF_LIMIT
-            ? `${changes.patch.slice(0, REVIEW_DIFF_LIMIT)}\n…(diff cut short)`
-            : changes.patch;
-        return `Branch ${target.task.branch}\nCommits:\n${commits}\nFiles:\n${files}${untracked}\n\n${diff || "(no diff)"}`;
+        return [
+          `Branch ${target.task.branch} at ${shortSha(tip)}`,
+          `Commits:\n${commits}`,
+          `Files:\n${files}`,
+          ...notes,
+          `\n${diff || "(no diff)"}${more}`,
+        ].join("\n");
       },
     }),
 
     approve_task_bot: tool({
       description:
-        "Approve a task bot's finished work after reviewing it, with how risky it is. The project's merge policy decides what happens: it waits for the human, merges once checks pass, or merges now. High risk always waits for the human, who's told right away.",
+        "Approve a task bot's finished work, with how risky it is, after reading it with review_task_bot. The approval covers exactly the commit you reviewed; if the bot pushes again, it needs a new review. The project's merge policy decides what happens: it waits for the human, merges once checks pass, or merges now. High risk always waits for the human, who's told right away.",
       inputSchema: z.object({
         name: z.string(),
         risk: z
@@ -301,7 +354,6 @@ export function createChiefTools(
         if (!target) {
           return noSuchBot(name);
         }
-        projects.backToWork(target.id);
         const taskChat = directConversationId(target.id);
         chat.post({
           kind: "event",
@@ -321,11 +373,13 @@ export function createChiefTools(
           { silent: true }
         );
         note(`Asked ${target.name} for changes`, feedback, target.id);
-        run.wake(
+        const resumed = projects.sendBackToWork(
           target.id,
           `[${bot.name} reviewed your work and sent it back (above). Make the changes, run the tests again, commit${target.task.prUrl ? `, git push origin ${target.task.branch}` : ""}, then report_to_chief with status done.]`
         );
-        return `Sent ${target.name} back to work. It reports to you when it's done.`;
+        return resumed === "waiting"
+          ? `Every task bot slot is taken (${maxTaskBotsOf(store.projects.get(project.id) ?? project)} at once), so ${target.name} starts on the changes as soon as one frees up, ahead of new tasks. It reports to you when it's done.`
+          : `Sent ${target.name} back to work. It reports to you when it's done.`;
       },
     }),
 

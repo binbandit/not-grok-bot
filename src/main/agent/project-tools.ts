@@ -116,7 +116,7 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
         run.markReported();
         // "Done" means ready to merge only when there's committed work to merge.
         if (status === "done") {
-          await projects.settle(bot);
+          await projects.reportDone(bot);
         } else if (status === "blocked") {
           await projects.block(bot, summary);
         }

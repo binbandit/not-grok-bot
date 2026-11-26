@@ -12,11 +12,15 @@ import {
 } from "@/digest";
 import {
   branchTaken,
+  branchTip,
   commitsBehind,
+  commitsNotIn,
   createWorktree,
+  fetchPullRequestHead,
   forkPoint,
   hasNewCommits,
   inspectRepo,
+  isAncestor,
   isClean,
   isMergedLocally,
   MergeConflictError,
@@ -25,11 +29,13 @@ import {
   pullRequestState,
   remoteUrl,
   removeWorktree,
+  unmergedCommits,
   updateBranch,
 } from "@/git";
 import { readRepoFacts } from "@/repo-knowledge";
 import type { Services } from "@/services";
 import {
+  isActive,
   maxTaskBotsOf,
   stageLabel,
   taskStage,
@@ -43,7 +49,7 @@ import type {
   ShippedTask,
 } from "@/shared/types";
 import { directConversationId } from "@/store";
-import { takeStartable } from "@/task-queue";
+import { planSlots } from "@/task-queue";
 import { teammatesOf } from "@/teammates";
 
 // A project is a git repo with a chief. The chief spawns temporary task bots,
@@ -105,8 +111,12 @@ export function createProjects(
   const reserved = new Set<string>();
   /** Task bots being retired right now, so overlapping checks don't retire one twice. */
   const retiring = new Set<string>();
-  /** Queued tasks being set up, per project: they hold a slot before their bot exists. */
-  const starting = new Map<string, number>();
+  /** Queued tasks being set up in this session, by id: they hold a slot before their bot exists. */
+  const starting = new Set<string>();
+  /** Merged task bots that were mid-turn, and the commit that merged: they retire once they're idle. */
+  const retireWhenIdle = new Map<string, string>();
+  const worktreeFor = (project: Project, slug: string) =>
+    join(worktreesRoot, `${project.name}-${project.id.slice(0, 8)}`, slug);
 
   /** Patches the stored bot (not a copy taken before a slow git or gh call). */
   function setTask(botId: string, patch: Partial<BotTask>) {
@@ -184,22 +194,33 @@ export function createProjects(
 
   /**
    * Catches a task bot's card up after a stretch of its work: how far behind
-   * its base it is, and whether it's waiting to be merged (it has committed
-   * work and isn't partway through a merge). Work that's newly done needs a
-   * fresh review, and frees a slot for the queue.
+   * its base it is, and whether it's done. Committed work that isn't partway
+   * through a merge is ready for review once a working turn ends, or when the
+   * bot reports done, which is also the only way out of blocked. New commits on
+   * approved work mean it needs a fresh review. Work that's newly done frees a
+   * slot for the queue.
    */
-  async function settle(bot: TaskBot) {
+  async function catchUp(bot: TaskBot, reportedDone: boolean) {
     const project = projectOf(bot);
     if (!project) {
       return;
     }
-    const [hasWork, merging, behind] = await Promise.all([
+    const [hasWork, merging, behind, tip] = await Promise.all([
       noteWork(bot),
       mergeInProgress(bot.task.worktreePath),
       commitsBehind(bot.task.worktreePath, project.baseBranch),
+      branchTip(project.repoPath, bot.task.branch),
     ]);
     const latest = store.bots.get(bot.id);
-    const done = hasWork && !merging && latest?.task?.status !== "review";
+    if (!(latest && isTaskBot(latest))) {
+      return;
+    }
+    const { status, review } = latest.task;
+    const done =
+      hasWork &&
+      !merging &&
+      (status === "working" || (reportedDone && status === "blocked"));
+    const stale = status === "review" && review && review.sha !== tip;
     setTask(bot.id, {
       behind,
       ...(done
@@ -207,8 +228,13 @@ export function createProjects(
             status: "review",
             settledAt: Date.now(),
             review: undefined,
+            autoMerge: undefined,
             blocker: undefined,
+            resume: undefined,
           }
+        : {}),
+      ...(stale
+        ? { review: undefined, autoMerge: undefined, settledAt: Date.now() }
         : {}),
     });
     if (done) {
@@ -216,7 +242,7 @@ export function createProjects(
     }
   }
 
-  /** A task bot reported it needs a decision: it waits, and its slot goes to the queue. */
+  /** A task bot reported blocked: it waits for a decision, and its slot goes to the queue. */
   async function block(bot: TaskBot, blocker: string) {
     setTask(bot.id, {
       status: "blocked",
@@ -224,6 +250,7 @@ export function createProjects(
       settledAt: Date.now(),
       review: undefined,
       autoMerge: undefined,
+      resume: undefined,
     });
     await fillSlots(bot.projectId);
   }
@@ -235,34 +262,149 @@ export function createProjects(
       review: undefined,
       autoMerge: undefined,
       blocker: undefined,
+      resume: undefined,
       ...patch,
     });
   }
 
-  /** Retires a task bot unless it has uncommitted work its worktree would take with it. */
+  /** How many of a project's slots are taken: task bots working, and queued tasks being set up. */
+  function slotsTaken(projectId: string, except?: string) {
+    const working = taskBotsOf(projectId).filter(
+      (bot) => bot.id !== except && isActive(bot.task)
+    ).length;
+    const settingUp = (store.projects.get(projectId)?.queue ?? []).filter(
+      (task) => starting.has(task.id)
+    ).length;
+    return working + settingUp;
+  }
+
+  /**
+   * Sends a task bot back to work on `trigger` (fixes, a branch update, failed
+   * checks). It starts right away when its project has a free slot; when every
+   * slot is taken it waits, ahead of new tasks, so the limit holds.
+   */
+  function sendBackToWork(botId: string, trigger: string) {
+    const bot = store.bots.get(botId);
+    const project = bot && projectOf(bot);
+    if (!(bot && isTaskBot(bot) && project)) {
+      return "gone" as const;
+    }
+    backToWork(botId);
+    if (slotsTaken(project.id, botId) < maxTaskBotsOf(project)) {
+      hooks.wake(botId, trigger);
+      return "started" as const;
+    }
+    setTask(botId, { resume: { trigger, at: Date.now() } });
+    return "waiting" as const;
+  }
+
+  /** Retires a task bot whose work landed: its pull request merged, or its branch is on the base. */
   async function checkMerged(project: Project, bot: TaskBot) {
     const { task } = bot;
     if (task.prUrl) {
-      const state = await pullRequestState(task.worktreePath, task.prUrl);
-      if (state === "MERGED" && (await isClean(task.worktreePath))) {
-        await retire(bot, "merged");
-      } else if (state === "CLOSED") {
+      const pr = await pullRequestState(task.worktreePath, task.prUrl);
+      if (pr?.state === "MERGED" && pr.head) {
+        await retireMerged(bot, pr.head);
+      } else if (pr?.state === "CLOSED") {
         closedUnmerged(bot.id);
       }
       return;
     }
     const hadWork = await noteWork(bot);
     if (
-      (await isMergedLocally(
+      await isMergedLocally(
         project.repoPath,
         task.branch,
         project.baseBranch,
         hadWork
-      )) &&
-      (await isClean(task.worktreePath))
+      )
     ) {
-      await retire(bot, "merged");
+      await retireMerged(bot, project.baseBranch);
     }
+  }
+
+  /**
+   * Retires a task bot whose work landed (`merged` is what landed: a pull
+   * request's head, or the base branch after a local merge), unless that would
+   * lose work of its own. A bot mid-turn retires once it's idle; one with
+   * uncommitted changes is left until they're committed; and commits on its
+   * branch that weren't part of the merge (a squash or rebase merge included,
+   * since it's the merged head they're compared with) keep it.
+   */
+  async function retireMerged(bot: TaskBot, merged: string) {
+    if (!hooks.isIdle(bot.id)) {
+      retireWhenIdle.set(bot.id, merged);
+      return;
+    }
+    retireWhenIdle.delete(bot.id);
+    const project = projectOf(bot);
+    if (!(project && (await isClean(bot.task.worktreePath)))) {
+      return;
+    }
+    const tip = await branchTip(project.repoPath, bot.task.branch);
+    if (tip && !(await landedIn(bot, project, tip, merged))) {
+      await keepUnmerged(bot, project, tip, merged);
+      return;
+    }
+    // Something may have started meanwhile (the checks above took a moment).
+    if (hooks.isIdle(bot.id)) {
+      await retire(bot, "merged");
+    } else {
+      retireWhenIdle.set(bot.id, merged);
+    }
+  }
+
+  /** Whether everything up to `tip` is part of `merged`. */
+  async function landedIn(
+    bot: TaskBot,
+    project: Project,
+    tip: string,
+    merged: string
+  ) {
+    if (await isAncestor(project.repoPath, tip, merged)) {
+      return true;
+    }
+    if (!bot.task.prUrl) {
+      return false;
+    }
+    // GitHub may have the merged head when this Mac doesn't (a commit made on the website, say).
+    await fetchPullRequestHead(bot.task.worktreePath, bot.task.prUrl);
+    return isAncestor(project.repoPath, tip, merged);
+  }
+
+  /** Its work merged, but not all of it: the bot stays, blocked, until the chief decides what happens to the rest. */
+  async function keepUnmerged(
+    bot: TaskBot,
+    project: Project,
+    tip: string,
+    merged: string
+  ) {
+    const count = await commitsNotIn(project.repoPath, tip, merged);
+    const commits = `${count || "some"} ${count === 1 ? "commit" : "commits"}`;
+    const what = bot.task.prUrl ? "Its pull request" : "Its work";
+    const blocker = `${what} merged, but ${commits} on its branch came after and aren't in ${project.baseBranch}. Kept so they aren't lost.`;
+    setTask(bot.id, {
+      status: "blocked",
+      blocker,
+      prUrl: null,
+      review: undefined,
+      autoMerge: undefined,
+      resume: undefined,
+      settledAt: Date.now(),
+    });
+    noteForChief(
+      project,
+      {
+        icon: "git",
+        text: `${bot.name} merged without all of its work`,
+        detail: [blocker, bot.task.prUrl].filter(Boolean).join("\n"),
+      },
+      bot.id
+    );
+    hooks.wake(
+      project.chiefBotId,
+      `[${bot.name}'s work was merged, but its branch has ${commits} that weren't part of it, so it wasn't retired. If they're needed, ask it with request_changes to ${project.remote ? "open a new pull request with them" : "bring in the latest base and report done again"}; if not, discard_task_bot.]`
+    );
   }
 
   /** Keeps a merge for digests and standups, dropping ones older than a few days. */
@@ -384,14 +526,9 @@ export function createProjects(
     const base = taskSlug(wanted);
     for (let n = 1; ; n++) {
       const slug = n === 1 ? base : `${base}-${n}`;
-      const folder = join(
-        worktreesRoot,
-        `${project.name}-${project.id.slice(0, 8)}`,
-        slug
-      );
       const free = !(
         names.has(slug) ||
-        existsSync(folder) ||
+        existsSync(worktreeFor(project, slug)) ||
         // biome-ignore lint/performance/noAwaitInLoops: names are tried in order until one is free.
         (await branchTaken(project.repoPath, `ngb/${slug}`))
       );
@@ -402,34 +539,83 @@ export function createProjects(
     }
   }
 
-  /** Creates a task bot with its own branch and worktree. The caller decides when it starts. */
-  async function spawn(chief: Bot, draft: TaskDraft): Promise<TaskBot> {
-    const found = projectOf(chief);
-    if (!found) {
-      throw new Error("Only a project's chief can spawn task bots.");
-    }
-    // A remote may have been added since the project was, and the repo's commands may have changed.
-    const remote = await remoteUrl(found.repoPath);
-    const project =
-      patchProject(found.id, () => ({
-        remote,
-        commands: readRepoFacts(found.repoPath).commands,
-      })) ?? found;
-    const slug = await freeSlug(project, draft.name || draft.title);
-    reserved.add(slug);
-    try {
-      const branch = `ngb/${slug}`;
-      const worktreePath = join(
-        worktreesRoot,
-        `${project.name}-${project.id.slice(0, 8)}`,
-        slug
+  /** Patches one queued task in place, if it's still queued. */
+  function patchQueued(
+    projectId: string,
+    taskId: string,
+    patch: Partial<QueuedTask>
+  ) {
+    patchProject(projectId, (latest) => ({
+      queue: (latest.queue ?? []).map((task) =>
+        task.id === taskId ? { ...task, ...patch } : task
+      ),
+    }));
+  }
+
+  /** Removes what a start that didn't finish left behind: its worktree and its branch, if nothing was committed there. */
+  async function clearHalfStart(project: Project, slug: string) {
+    const branch = `ngb/${slug}`;
+    const owned = store.bots
+      .all()
+      .some(
+        (bot) => bot.projectId === project.id && bot.task?.branch === branch
       );
+    if (
+      !owned &&
+      (await unmergedCommits(project.repoPath, branch, project.baseBranch)) ===
+        0
+    ) {
+      await removeWorktree(
+        project.repoPath,
+        worktreeFor(project, slug),
+        branch
+      );
+    }
+  }
+
+  /**
+   * Sets up a queued task's bot (its branch, worktree and first turn) and only
+   * then takes the task off the queue, so a crash or a git failure never loses
+   * it. While git works, the task is marked as starting with the branch it's
+   * getting; a failure keeps it queued with the error, to be tried again later.
+   */
+  async function start(found: Project, task: QueuedTask) {
+    const chief = store.bots.get(found.chiefBotId);
+    if (!chief) {
+      return null;
+    }
+    let slug: string | undefined;
+    try {
+      // A remote may have been added since the project was, and the repo's commands may have changed.
+      const remote = await remoteUrl(found.repoPath);
+      const project =
+        patchProject(found.id, () => ({
+          remote,
+          commands: readRepoFacts(found.repoPath).commands,
+        })) ?? found;
+      slug = await freeSlug(project, task.name || task.title);
+      reserved.add(slug);
+      patchQueued(project.id, task.id, {
+        starting: { slug, at: Date.now() },
+      });
+      const branch = `ngb/${slug}`;
+      const worktreePath = worktreeFor(project, slug);
       const startCommit = await createWorktree(
         project.repoPath,
         branch,
         project.baseBranch,
         worktreePath
       );
+      // Dropped from the queue (or the project removed) while git worked: nothing to start.
+      if (
+        !store.projects
+          .get(project.id)
+          ?.queue?.some((queued) => queued.id === task.id)
+      ) {
+        await removeWorktree(project.repoPath, worktreePath, branch);
+        return null;
+      }
+      // From here on nothing waits, so the bot, its first turn and the queue always agree.
       const { bot } = addBot(store, {
         name: slug,
         role: "Task bot",
@@ -439,80 +625,131 @@ export function createProjects(
         model: chief.model,
         projectId: project.id,
         task: {
-          description: draft.description,
-          title: draft.title,
+          description: task.description,
+          title: task.title,
           branch,
           worktreePath,
           startCommit,
           chiefId: chief.id,
           status: "working",
           prUrl: null,
+          queuedId: task.id,
         },
       });
-      return bot as TaskBot;
-    } finally {
-      reserved.delete(slug);
-    }
-  }
-
-  /** Spawns a queued task's bot and sets it to work; the chief's chat notes it. */
-  async function start(project: Project, draft: QueuedTask) {
-    const chief = store.bots.get(project.chiefBotId);
-    if (!chief) {
-      return null;
-    }
-    try {
-      const bot = await spawn(chief, draft);
       noteForChief(
         project,
         {
           icon: "spawn",
           text: `Spawned ${bot.name}`,
-          detail: draft.description,
+          detail: task.description,
         },
         bot.id
       );
       hooks.wake(
         bot.id,
-        `[${chief.name} assigned you this task. Start now.]\n${draft.description}`
+        `[${chief.name} assigned you this task. Start now.]\n${task.description}`
       );
-      return bot;
+      patchProject(project.id, (latest) => ({
+        queue: (latest.queue ?? []).filter((queued) => queued.id !== task.id),
+      }));
+      return bot as TaskBot;
     } catch (error) {
-      noteForChief(project, {
-        icon: "git",
-        text: `Couldn't start "${draft.title}"`,
-        detail: error instanceof Error ? error.message : String(error),
+      const message = error instanceof Error ? error.message : String(error);
+      if (slug) {
+        await clearHalfStart(found, slug);
+      }
+      const before = store.projects
+        .get(found.id)
+        ?.queue?.find((queued) => queued.id === task.id);
+      patchQueued(found.id, task.id, {
+        starting: undefined,
+        failed: { error: message, at: Date.now() },
       });
+      // Once per new reason, not on every retry.
+      if (before && before.failed?.error !== message) {
+        noteForChief(found, {
+          icon: "git",
+          text: `Couldn't start "${task.title}" yet`,
+          detail: `${message}\nIt stays queued and is tried again in a couple of minutes.`,
+        });
+      }
       return null;
+    } finally {
+      if (slug) {
+        reserved.delete(slug);
+      }
     }
   }
 
   /**
-   * Starts queued tasks while the project has free slots. Counting and taking
-   * from the queue happen together, before anything is awaited, so two calls
-   * at once can't start more than the limit.
+   * Queued tasks an earlier session was partway through setting up when the
+   * app quit: one whose bot was made just leaves the queue (its first turn is
+   * in the turn log), and the rest have their half-made worktree cleared and
+   * start over.
+   */
+  async function recoverStarts(projectId: string) {
+    const project = store.projects.get(projectId);
+    const leftovers = (project?.queue ?? []).filter(
+      (task) => task.starting && !starting.has(task.id)
+    );
+    if (!project || leftovers.length === 0) {
+      return;
+    }
+    for (const task of leftovers) {
+      starting.add(task.id);
+    }
+    for (const task of leftovers) {
+      try {
+        if (store.bots.all().some((bot) => bot.task?.queuedId === task.id)) {
+          patchProject(projectId, (latest) => ({
+            queue: (latest.queue ?? []).filter(
+              (queued) => queued.id !== task.id
+            ),
+          }));
+          continue;
+        }
+        if (task.starting) {
+          // biome-ignore lint/performance/noAwaitInLoops: one git cleanup at a time in the same repo.
+          await clearHalfStart(project, task.starting.slug);
+        }
+        patchQueued(projectId, task.id, { starting: undefined });
+      } finally {
+        starting.delete(task.id);
+      }
+    }
+  }
+
+  /**
+   * Fills the project's free slots: work sent back for fixes first, then
+   * queued tasks. Counting and claiming happen together, before anything is
+   * awaited, so two calls at once can't start more than the limit.
    */
   async function fillSlots(projectId: string) {
+    await recoverStarts(projectId);
     const project = store.projects.get(projectId);
-    if (!project?.queue?.length) {
+    if (!project) {
       return [];
     }
-    const active =
-      taskBotsOf(projectId).filter((bot) => bot.task.status === "working")
-        .length + (starting.get(projectId) ?? 0);
-    const { start: next, waiting } = takeStartable(
-      project.queue,
-      maxTaskBotsOf(project),
-      active
+    const waiting = taskBotsOf(projectId).filter(
+      (bot) => bot.task.status === "working" && bot.task.resume
     );
-    if (next.length === 0) {
-      return [];
+    const plan = planSlots({
+      limit: maxTaskBotsOf(project),
+      active: slotsTaken(projectId),
+      resuming: waiting.map((bot) => ({ id: bot.id, resume: bot.task.resume })),
+      queue: (project.queue ?? []).filter((task) => !starting.has(task.id)),
+      now: Date.now(),
+    });
+    for (const { id, resume } of plan.resume) {
+      setTask(id, { resume: undefined });
+      hooks.wake(id, resume?.trigger ?? "");
     }
-    patchProject(projectId, () => ({ queue: waiting }));
-    starting.set(projectId, (starting.get(projectId) ?? 0) + next.length);
+    for (const task of plan.start) {
+      starting.add(task.id);
+    }
     // One at a time, so they start (and show up in the chief's chat) in queue order.
     const started: { taskId: string; bot: TaskBot }[] = [];
-    for (const task of next) {
+    for (const task of plan.start) {
       try {
         // biome-ignore lint/performance/noAwaitInLoops: queue order is the point.
         const bot = await start(project, task);
@@ -520,7 +757,7 @@ export function createProjects(
           started.push({ taskId: task.id, bot });
         }
       } finally {
-        starting.set(projectId, (starting.get(projectId) ?? 1) - 1);
+        starting.delete(task.id);
       }
     }
     return started;
@@ -607,12 +844,15 @@ export function createProjects(
   }
 
   /**
-   * Merges a task bot's committed branch into the base branch in the user's
-   * checkout, then retires it. On conflicts nothing is merged, and the
-   * conflicted files come back so the bot can be asked to update its branch.
+   * Merges a task bot's work into the base branch in the user's checkout: its
+   * branch as it is (the human's merge), or exactly the commit the chief
+   * approved (an auto-merge). Then it retires, unless its branch has more
+   * than what merged. On conflicts nothing is merged, and the conflicted files
+   * come back so the bot can be asked to update its branch.
    */
   async function merge(
-    bot: TaskBot
+    bot: TaskBot,
+    commit?: string
   ): Promise<{ ok: true } | { error: string; conflicts?: string[] }> {
     const project = projectOf(bot);
     if (!project) {
@@ -634,7 +874,7 @@ export function createProjects(
     try {
       await mergeIntoBase(
         project.repoPath,
-        bot.task.branch,
+        commit ?? bot.task.branch,
         project.baseBranch,
         `Merge ${bot.task.branch}: ${bot.name}`
       );
@@ -650,7 +890,7 @@ export function createProjects(
         error: error instanceof Error ? error.message : String(error),
       };
     }
-    await retire(bot, "merged");
+    await retireMerged(bot, project.baseBranch);
     // The base moved on, so the project's other task bots are behind now.
     await trackBase(project);
     return { ok: true };
@@ -662,9 +902,9 @@ export function createProjects(
     wake: hooks.wake,
     projectOf,
     setTask,
-    backToWork,
+    sendBackToWork,
     merge,
-    retire,
+    retireMerged,
     noteForChief,
     chiefSays,
     settled: (projectId) => sendDigestIfDue(projectId),
@@ -674,10 +914,15 @@ export function createProjects(
     taskBotsOf,
     retire,
     noteWork,
-    settle,
+    /** A task bot's assignment turn ended: committed work it was working on is ready for review. */
+    settle: (bot: TaskBot) => catchUp(bot, false),
+    /** A task bot reported done: committed work is ready for review, even if it had been blocked. */
+    reportDone: (bot: TaskBot) => catchUp(bot, true),
     block,
     merge,
     patchProject,
+    sendBackToWork,
+    slotsTaken,
     ...autoMerge,
 
     /** Adds a repo (or returns the existing project for it) with a fresh chief. */
@@ -799,12 +1044,11 @@ export function createProjects(
 
     /**
      * The human asked a task bot to bring its branch up to date after a merge
-     * conflicted, so it's back to work. Returns what to wake it with.
+     * conflicted, so it's back to work (as soon as a slot is free).
      */
     requestUpdate(bot: TaskBot) {
       const base = projectOf(bot)?.baseBranch ?? "the base branch";
       const human = store.settings().userName || "The human";
-      backToWork(bot.id);
       chat.post({
         kind: "event",
         conversationId: directConversationId(bot.id),
@@ -813,7 +1057,10 @@ export function createProjects(
         icon: "git",
         text: `Asked ${bot.name} to update its branch with ${base}`,
       });
-      return `[${human} tried to merge your branch into ${base}, but it conflicts. Run update_branch to bring in the latest ${base}, resolve the conflicts, run the tests again, commit, then report_to_chief with status done.]`;
+      return sendBackToWork(
+        bot.id,
+        `[${human} tried to merge your branch into ${base}, but it conflicts. Run update_branch to bring in the latest ${base}, resolve the conflicts, run the tests again, commit, then report_to_chief with status done.]`
+      );
     },
 
     /** Removes a project: its task bots are discarded, its chief and teammates removed. The repo itself is untouched. */
@@ -835,8 +1082,16 @@ export function createProjects(
       deps.syncRoutines();
     },
 
-    /** A bot finished everything it had to do. A chief going quiet may mean a batch just settled. */
+    /**
+     * A bot finished everything it had to do. A merged task bot that was
+     * mid-turn can retire now, and a chief going quiet may mean a batch just settled.
+     */
     wentIdle(botId: string) {
+      const merged = retireWhenIdle.get(botId);
+      const bot = store.bots.get(botId);
+      if (merged && bot && isTaskBot(bot)) {
+        void retireMerged(bot, merged);
+      }
       const project = store.projects
         .all()
         .find((candidate) => candidate.chiefBotId === botId);
@@ -859,7 +1114,7 @@ export function createProjects(
             taskBotsOf(project.id).map((bot) => checkMerged(project, bot))
           );
           await trackBase(project);
-          await autoMerge.watch(project);
+          autoMerge.watch(project);
           await fillSlots(project.id);
           const latest = store.projects.get(project.id);
           if (latest) {
