@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { launchApp, onboard } from "./helpers";
+import { startMockGateway } from "./mock-gateway";
 
 const PORTKEY_MODEL = /@openai-prod/u;
 const RATE_LIMITED =
   "The AI gateway is rate limiting requests. Try again in a minute. It said: “Rate limit exceeded: free-models-per-min.”";
 const CONNECTED = /Connected · replied/u;
+const MODEL_FIELD = /gpt-5.4-mini/u;
 
 test("a bot can think with a model of its own", async () => {
   const { page, gateway, close } = await launchApp();
@@ -69,6 +71,64 @@ test("a gateway's rate limit reads plainly in the chat", async () => {
       page.getByTestId("timeline").getByText(RATE_LIMITED)
     ).toBeVisible();
   } finally {
+    await close();
+  }
+});
+
+test("the saved gateway key only goes to the gateway it was saved for", async () => {
+  const { page, gateway, close } = await launchApp();
+  const other = await startMockGateway();
+  try {
+    await page.getByRole("button", { name: "Get started" }).click();
+    await page.getByRole("button", { name: "AI gateway", exact: true }).click();
+    await page.getByRole("button", { name: "Custom", exact: true }).click();
+    const baseURL = page.getByPlaceholder(
+      "https://your-gateway.example.com/v1"
+    );
+    await baseURL.fill(gateway.url);
+    await page.getByPlaceholder("sk-…").fill("sk-saved");
+    await page.getByPlaceholder(MODEL_FIELD).fill("mock-model");
+    await page.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByText(CONNECTED)).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Start Chat" }).click();
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Models" }).click();
+    // Same gateway: the saved key still lists its models.
+    await expect(page.getByPlaceholder("•••••••• saved")).toBeVisible();
+    await expect
+      .poll(() =>
+        gateway.headers.some(
+          (headers) => headers.authorization === "Bearer sk-saved"
+        )
+      )
+      .toBe(true);
+
+    // Typing another gateway's URL, before any Save, must not hand it the key.
+    await baseURL.fill(other.url);
+    await expect.poll(() => other.headers.length).toBeGreaterThan(0);
+    expect(other.headers[0]?.authorization).toBeUndefined();
+    await expect(page.getByPlaceholder("sk-…")).toBeVisible();
+    await page.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByText(CONNECTED)).toBeVisible();
+    // Saving it without a new key leaves no key for either gateway.
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByPlaceholder("sk-…")).toBeVisible();
+    await baseURL.fill(gateway.url);
+    await expect(page.getByPlaceholder("sk-…")).toBeVisible();
+    const seen = gateway.headers.length;
+    await page.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByText(CONNECTED)).toBeVisible();
+    expect(
+      gateway.headers.slice(seen).map((headers) => headers.authorization)
+    ).not.toContain("Bearer sk-saved");
+    expect(other.headers.map((headers) => headers.authorization)).toEqual(
+      other.headers.map(() => undefined)
+    );
+  } finally {
+    other.server.closeAllConnections();
+    other.server.close();
     await close();
   }
 });

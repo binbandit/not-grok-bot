@@ -4,6 +4,7 @@ import { Button, cx, Field, inputClass, Toggle } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { useStore } from "@/lib/store";
 import type { GatewayDraft, GatewayTest } from "@/shared/api";
+import { sameGateway } from "@/shared/gateway-endpoint";
 import type { GatewayPresetId } from "@/shared/types";
 import { GATEWAY_PRESETS, gatewayPreset } from "@/shared/types";
 
@@ -39,6 +40,9 @@ export function GatewayForm({
   const draft: GatewayDraft = { preset, baseURL, model, vision, apiKey };
   const chosen = gatewayPreset(preset);
   const needsKey = chosen?.needsKey ?? false;
+  // The saved key stays with the gateway it was saved for (main enforces it).
+  const keySaved = saved.hasApiKey && sameGateway(baseURL, saved.baseURL);
+  const keyLeftBehind = saved.hasApiKey && !keySaved;
 
   // Most gateways list their models; offer them as suggestions.
   useEffect(() => {
@@ -111,7 +115,11 @@ export function GatewayForm({
       </Field>
 
       <Field
-        hint="Stored in your macOS keychain. It never leaves this Mac except to call your gateway."
+        hint={
+          keyLeftBehind
+            ? "The saved key stays with the gateway it was saved for. Add this gateway's key if it needs one."
+            : "Stored in your macOS keychain. It never leaves this Mac except to call your gateway."
+        }
         label={needsKey ? "API key" : "API key (optional)"}
       >
         {(id) => (
@@ -120,7 +128,7 @@ export function GatewayForm({
             id={id}
             onChange={(event) => edited(setApiKey)(event.target.value)}
             placeholder={
-              saved.hasApiKey
+              keySaved
                 ? "•••••••• saved"
                 : chosen?.keyHeader
                   ? `Your ${chosen.name} API key`

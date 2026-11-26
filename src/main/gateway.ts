@@ -4,6 +4,7 @@ import { generateText } from "ai";
 import { safeStorage } from "electron";
 import { describeError } from "@/errors";
 import type { GatewayDraft, GatewayTest } from "@/shared/api";
+import { gatewayEndpoint, sameGateway } from "@/shared/gateway-endpoint";
 import type { GatewayPresetId } from "@/shared/types";
 import { gatewayPreset } from "@/shared/types";
 import type { Store } from "@/store";
@@ -13,24 +14,80 @@ import type { Store } from "@/store";
 
 const API_KEY = "gatewayApiKey";
 
-export function readApiKey(store: Store): string {
+/**
+ * The saved key and the gateway it was saved for. It's only ever sent there:
+ * typing another URL in Settings, or saving one without a new key, never hands
+ * it to a different gateway.
+ */
+type SavedKey = { endpoint: string; key: string };
+
+const isSavedKey = (value: unknown): value is SavedKey =>
+  typeof value === "object" &&
+  value !== null &&
+  "endpoint" in value &&
+  typeof value.endpoint === "string" &&
+  "key" in value &&
+  typeof value.key === "string";
+
+function readSavedKey(store: Store): SavedKey | null {
   const saved = store.secret(API_KEY);
   if (!saved) {
-    return "";
+    return null;
   }
   const [scheme, payload = ""] = saved.split(":", 2) as [string, string?];
   const bytes = Buffer.from(payload, "base64");
-  return scheme === "enc"
-    ? safeStorage.decryptString(bytes)
-    : bytes.toString("utf8");
+  const text =
+    scheme === "enc"
+      ? safeStorage.decryptString(bytes)
+      : bytes.toString("utf8");
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isSavedKey(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // A key saved before keys were bound to their gateway: it's the bare key.
+  }
+  return { endpoint: store.settings().gateway.baseURL, key: text };
 }
 
-export function saveApiKey(store: Store, apiKey: string) {
+/** The saved key, if it belongs to the gateway at `baseURL`; otherwise none. */
+export function readApiKey(store: Store, baseURL: string): string {
+  const saved = readSavedKey(store);
+  return saved && sameGateway(saved.endpoint, baseURL) ? saved.key : "";
+}
+
+function saveApiKey(store: Store, key: string, baseURL: string) {
+  const text = JSON.stringify({
+    endpoint: gatewayEndpoint(baseURL),
+    key,
+  } satisfies SavedKey);
   // The OS keychain protects the key when available; otherwise it is stored as-is.
   const value = safeStorage.isEncryptionAvailable()
-    ? `enc:${safeStorage.encryptString(apiKey).toString("base64")}`
-    : `raw:${Buffer.from(apiKey).toString("base64")}`;
-  store.saveSecret(API_KEY, apiKey ? value : "");
+    ? `enc:${safeStorage.encryptString(text).toString("base64")}`
+    : `raw:${Buffer.from(text).toString("base64")}`;
+  store.saveSecret(API_KEY, key ? value : "");
+}
+
+/**
+ * Saves the gateway. Without a new key the saved one stays only if the
+ * gateway is the same; a different gateway starts with no key.
+ */
+export function saveGateway(store: Store, draft: GatewayDraft) {
+  const settings = store.settings();
+  const baseURL = draft.baseURL.trim();
+  const key = draft.apiKey?.trim() ?? readApiKey(store, baseURL);
+  saveApiKey(store, key, baseURL);
+  store.saveSettings({
+    ...settings,
+    gateway: {
+      preset: draft.preset,
+      baseURL,
+      model: draft.model.trim(),
+      vision: draft.vision,
+      hasApiKey: key !== "",
+    },
+  });
 }
 
 const TRAILING_SLASHES = /\/+$/u;
@@ -47,6 +104,16 @@ function authHeaders(preset: GatewayPresetId, apiKey: string) {
   return header ? { [header]: apiKey } : { Authorization: `Bearer ${apiKey}` };
 }
 
+/**
+ * Requests that carry the key never follow a redirect: fetch drops
+ * Authorization when one changes origin, but not a header like Portkey's.
+ */
+const noRedirects: typeof fetch = Object.assign(
+  (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    fetch(input, { ...init, redirect: "error" }),
+  { preconnect: fetch.preconnect }
+);
+
 export function createModel(
   endpoint: Endpoint,
   apiKey: string,
@@ -57,6 +124,7 @@ export function createModel(
     baseURL: trimSlash(endpoint.baseURL),
     headers: authHeaders(endpoint.preset, apiKey),
     includeUsage: true,
+    fetch: noRedirects,
   });
   return provider.chatModel(model);
 }
@@ -70,18 +138,20 @@ export function gatewayModel(store: Store, model: string): LanguageModel {
       "No AI gateway is set up yet. Open Settings → Models to connect one."
     );
   }
-  return createModel(gateway, readApiKey(store), id);
+  return createModel(gateway, readApiKey(store, gateway.baseURL), id);
 }
 
-/** Drafts may omit the key to mean "use the saved one". */
-const draftKey = (store: Store, draft: Pick<GatewayDraft, "apiKey">) =>
-  draft.apiKey ?? readApiKey(store);
+/** Drafts may omit the key to mean "the saved one", which only goes to its own gateway. */
+const draftKey = (
+  store: Store,
+  draft: Pick<GatewayDraft, "apiKey" | "baseURL">
+) => draft.apiKey ?? readApiKey(store, draft.baseURL);
 
 export async function listModels(
   store: Store,
   draft: Pick<GatewayDraft, "baseURL" | "apiKey" | "preset">
 ): Promise<string[]> {
-  const response = await fetch(`${trimSlash(draft.baseURL)}/models`, {
+  const response = await noRedirects(`${trimSlash(draft.baseURL)}/models`, {
     headers: authHeaders(draft.preset, draftKey(store, draft)),
     signal: AbortSignal.timeout(10_000),
   });

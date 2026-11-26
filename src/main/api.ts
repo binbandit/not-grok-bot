@@ -9,7 +9,7 @@ import { draftSkill } from "@/agent/teach";
 import { settleWaiter } from "@/agent/waiters";
 import { addBot, freshMark, removeBot } from "@/bots";
 import { createDataControls } from "@/data";
-import { listModels, saveApiKey, testGateway } from "@/gateway";
+import { listModels, saveGateway, testGateway } from "@/gateway";
 import { changesSince } from "@/git";
 import { createDeveloperControls } from "@/local-api/developer";
 import { createModControls } from "@/mods/api";
@@ -87,25 +87,7 @@ export function createApi(
       hooks.applyTheme();
     },
 
-    saveGateway: (draft) => {
-      const settings = store.settings();
-      if (draft.apiKey !== undefined) {
-        saveApiKey(store, draft.apiKey.trim());
-      }
-      store.saveSettings({
-        ...settings,
-        gateway: {
-          preset: draft.preset,
-          baseURL: draft.baseURL.trim(),
-          model: draft.model.trim(),
-          vision: draft.vision,
-          hasApiKey:
-            draft.apiKey === undefined
-              ? settings.gateway.hasApiKey
-              : draft.apiKey.trim() !== "",
-        },
-      });
-    },
+    saveGateway: (draft) => saveGateway(store, draft),
 
     testGateway: (draft) => testGateway(store, draft),
     providerStatus: (provider) => checks.status(provider),
