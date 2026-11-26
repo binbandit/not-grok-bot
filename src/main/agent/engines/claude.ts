@@ -27,6 +27,7 @@ import {
   transcript,
 } from "@/agent/engines/bridge";
 import { claudeFailure, SIGNED_OUT_ERROR } from "@/agent/engines/failures";
+import { runtimeEnv } from "@/agent/engines/runtime-env";
 import type {
   SubscriptionEngine,
   TurnPart,
@@ -62,17 +63,6 @@ const FALLBACK_MODELS: ProviderModel[] = [
   { id: "haiku", label: "Haiku" },
 ];
 
-/**
- * Claude Code prefers these to the plan it's signed in with, so a bot would
- * bill an API account (or a gateway) instead. They only ever reach the app when
- * it's started from a terminal.
- */
-const API_AUTH = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-];
-
 function claudePath() {
   const path = findExecutable("claude");
   if (!path) {
@@ -81,17 +71,13 @@ function claudePath() {
   return path;
 }
 
-/** The app's environment, minus whatever would take Claude Code off the plan. */
-function planEnv() {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    CLAUDE_AGENT_SDK_CLIENT_APP: "not-grok-bot",
-  };
-  for (const name of API_AUTH) {
-    delete env[name];
-  }
-  return env;
-}
+/**
+ * Only what Claude Code needs to run on the plan it's signed in with: an API
+ * key, a base URL, Bedrock or Vertex, or another config folder exported in a
+ * terminal the app was opened from would bill something else.
+ */
+const planEnv = () =>
+  runtimeEnv(process.env, { CLAUDE_AGENT_SDK_CLIENT_APP: "not-grok-bot" });
 
 const isEffort = (level: string): level is Effort =>
   EFFORTS.some((effort) => effort === level);
@@ -323,6 +309,12 @@ function authStatus(path: string) {
 /** Single-quotes a value for zsh. */
 const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** NAME='value' pairs for `env`, quoted for zsh. */
+const envAssignments = (env: Record<string, string>) =>
+  Object.entries(env)
+    .map(([name, value]) => `${name}=${quoted(value)}`)
+    .join(" ");
+
 export function createClaudeEngine() {
   // `claude auth status` still says signed in after a login expires; only a
   // turn finds out. So a refused login is remembered until the human signs in again.
@@ -464,7 +456,8 @@ export function createClaudeEngine() {
           "#!/bin/zsh",
           "# Opened by Not Grok Bot to sign Claude Code in to your Claude plan.",
           'rm -f -- "$0"',
-          `if ${quoted(path)} auth login --claudeai; then`,
+          // The same environment turns get, so the login lands where they look.
+          `if env -i ${envAssignments(planEnv())} ${quoted(path)} auth login --claudeai; then`,
           "  echo",
           '  echo "Signed in. You can close this window and go back to Not Grok Bot."',
           "fi",

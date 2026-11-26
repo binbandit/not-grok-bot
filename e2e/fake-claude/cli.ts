@@ -7,13 +7,17 @@ import { createInterface } from "node:readline";
 // protocol (the initialize handshake, a streamed reply, a plan limit) and the
 // `auth` commands. State lives in $FAKE_CLAUDE_DIR: `signed-in` marks the
 // login, `expired` makes turns fail on it (while `auth status` still says
-// signed in, as Claude Code does), and `calls.jsonl` gets each run's arguments.
+// signed in, as Claude Code does), and `calls.jsonl` gets each run's arguments
+// and the names of the environment variables it was started with.
 
 const dir = process.env.FAKE_CLAUDE_DIR ?? "";
 const signedIn = join(dir, "signed-in");
 const expired = join(dir, "expired");
 const args = process.argv.slice(2);
-appendFileSync(join(dir, "calls.jsonl"), `${JSON.stringify({ args })}\n`);
+appendFileSync(
+  join(dir, "calls.jsonl"),
+  `${JSON.stringify({ args, env: Object.keys(process.env) })}\n`
+);
 
 /** Splits text into words that keep their trailing space, to stream them like tokens. */
 const AFTER_SPACE = /(?<= )/u;

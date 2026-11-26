@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { CodexRateLimits } from "@/agent/engines/failures";
+import { runtimeEnv } from "@/agent/engines/runtime-env";
 import { log } from "@/logs";
 
 // `codex app-server` speaks JSON-RPC over stdio, one message per line. Only the
@@ -138,7 +139,9 @@ const isToolCall = (
 
 export function startCodexServer(command: string, home: string) {
   const child = spawn(command, ["app-server"], {
-    env: { ...process.env, CODEX_HOME: home },
+    // Only what Codex needs, in the app's own home: OPENAI_BASE_URL or an API
+    // key exported in a terminal would send the plan's turns somewhere else.
+    env: runtimeEnv(process.env, { CODEX_HOME: home }),
     stdio: ["pipe", "pipe", "pipe"],
   });
   const pending = new Map<

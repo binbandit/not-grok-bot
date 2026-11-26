@@ -20,6 +20,7 @@ import {
   transcript,
 } from "@/agent/engines/bridge";
 import { copilotFailure } from "@/agent/engines/failures";
+import { runtimeEnv } from "@/agent/engines/runtime-env";
 import type {
   SubscriptionEngine,
   TurnPart,
@@ -47,12 +48,6 @@ const TOO_OLD =
   "This version of GitHub Copilot CLI doesn't work with Not Grok Bot. Update it with `brew upgrade copilot-cli`, then check again.";
 const PROTOCOL_MISMATCH = /protocol version mismatch/iu;
 
-/**
- * Tokens Copilot prefers to the account it's signed in with. They only reach
- * the app when it's started from a terminal, so they're left out for bots to
- * think with the same account either way.
- */
-const TOKEN_ENV = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
 /** Copilot's own GitHub MCP server, which would sign in to GitHub for tools bots never get. */
 const GITHUB_MCP = "github-mcp-server";
 /** In "empty" mode Copilot reads its sign-in from its home, not the keychain, so `copilot login` must save it there too. */
@@ -60,15 +55,6 @@ const NO_KEYCHAIN = "COPILOT_DISABLE_KEYTAR";
 
 const isEffort = (level: string): level is Effort =>
   EFFORTS.some((effort) => effort === level);
-
-/** The app's environment, minus tokens that would sign Copilot in as someone else. */
-function runtimeEnv() {
-  const env: Record<string, string | undefined> = { ...process.env };
-  for (const name of TOKEN_ENV) {
-    delete env[name];
-  }
-  return env;
-}
 
 /** A tool's result as Copilot takes it: text for the model, and any images beside it. */
 function toolResult({ parts, isError }: ToolOutcome): ToolResultObject {
@@ -331,7 +317,9 @@ export function createCopilotEngine(home: string, version: string) {
         path,
         baseDirectory: home,
         workingDirectory: home,
-        env: runtimeEnv(),
+        // Only what Copilot needs: a GH_TOKEN or GITHUB_TOKEN exported in a
+        // terminal would sign it in as someone else.
+        env: runtimeEnv(process.env),
       }),
       clientInfo: {
         applicationName: "not-grok-bot",

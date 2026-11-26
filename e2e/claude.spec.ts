@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -19,37 +20,53 @@ const FAKE_BIN = join(import.meta.dirname, "fake-claude");
 const COMMAND_FILE = /\.command$/u;
 const THOUGHT_FOR = /^Thought for (?:a moment|\d+s)$/u;
 const STOPPED = / stopped$/u;
+const PROVIDER_VARIABLE =
+  /^(?:CLAUDE_CODE_USE_BEDROCK|AWS_PROFILE|AWS_REGION|ANTHROPIC_BASE_URL|ANTHROPIC_MODEL|CLAUDE_CONFIG_DIR|NODE_OPTIONS)$/u;
 const PLAN_LIMIT =
   /^Your Claude plan's limit is reached\. It resets (?:at|tomorrow at) \d{1,2}:\d{2}/u;
 
-/** Puts the fake first on the app's PATH (after it borrowed the login shell's) and stubs opening files. */
+/**
+ * Puts the fake first on the app's PATH (after it borrowed the login shell's)
+ * and stubs opening files. The app hands Claude Code only the environment it
+ * needs, so a launcher in the state folder tells the fake where its state is.
+ */
 async function installFakeClaude(app: ElectronApplication, state: string) {
-  await app.evaluate(
-    ({ shell }, fake) => {
-      process.env.PATH = `${fake.bin}:${process.env.PATH}`;
-      process.env.FAKE_CLAUDE_DIR = fake.state;
-      // Instead of a real Terminal window, keep the script for the test to run.
-      shell.openPath = (path) => {
-        process.env.NGB_TEST_OPENED = path;
-        return Promise.resolve("");
-      };
-    },
-    { bin: FAKE_BIN, state }
+  const bin = join(state, "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh\nFAKE_CLAUDE_DIR='${state}' exec '${join(FAKE_BIN, "claude")}' "$@"\n`,
+    { mode: 0o755 }
   );
+  await app.evaluate(({ shell }, path) => {
+    process.env.PATH = `${path}:${process.env.PATH}`;
+    // Instead of a real Terminal window, keep the script for the test to run.
+    shell.openPath = (opened) => {
+      process.env.NGB_TEST_OPENED = opened;
+      return Promise.resolve("");
+    };
+  }, bin);
+}
+
+type Call = { args: string[]; env: string[] };
+
+/** Every time the app ran the fake, with its arguments and environment. */
+function calls(state: string): Call[] {
+  const path = join(state, "calls.jsonl");
+  if (!existsSync(path)) {
+    return [];
+  }
+  return readFileSync(path, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Call);
 }
 
 /** The arguments of each turn the fake ran (not `auth` or model listing). */
-function turns(state: string) {
-  const calls = join(state, "calls.jsonl");
-  if (!existsSync(calls)) {
-    return [];
-  }
-  return readFileSync(calls, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => (JSON.parse(line) as { args: string[] }).args)
+const turns = (state: string) =>
+  calls(state)
+    .map((call) => call.args)
     .filter((args) => args.includes("--include-partial-messages"));
-}
 
 /** The effort flag on the fake's latest turn, if it had one. */
 const lastEffort = (state: string) =>
@@ -240,6 +257,49 @@ test("Claude: a turn stopped while it's getting ready never starts", async () =>
     await page.waitForTimeout(1000);
     expect(turns(state)).toEqual([]);
     await expect(timeline.getByText("Hello from Claude.")).toHaveCount(0);
+  } finally {
+    await close();
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+/** What a terminal set up for Claude on Bedrock (or a proxy) exports. */
+const OTHER_ACCOUNT = {
+  CLAUDE_CODE_USE_BEDROCK: "1",
+  AWS_PROFILE: "work",
+  AWS_REGION: "us-east-1",
+  ANTHROPIC_BASE_URL: "https://llm.corp.example",
+  ANTHROPIC_MODEL: "us.anthropic.claude-opus",
+  CLAUDE_CONFIG_DIR: "/tmp/another-claude-login",
+  NODE_OPTIONS: "--max-old-space-size=4096",
+};
+
+test("Claude: opened from a terminal set up for another provider, bots still use the plan", async () => {
+  const { app, page, gateway, close } = await launchApp({ env: OTHER_ACCOUNT });
+  const state = mkdtempSync(join(tmpdir(), "ngb-fake-claude-"));
+  try {
+    writeFileSync(join(state, "signed-in"), "");
+    await onboard(page, gateway.url);
+    await installFakeClaude(app, state);
+    await page.getByRole("button", { name: "Details" }).click();
+    await page
+      .getByRole("combobox", { name: "Thinks with" })
+      .selectOption("claude");
+    await page.getByTestId("composer").fill("Hello");
+    await page.getByTestId("composer").press("Enter");
+    await expect(
+      page.getByTestId("timeline").getByText("Hello from Claude.")
+    ).toBeVisible();
+
+    // Every run (the turn, listing models, auth status) saw none of it.
+    const seen = calls(state);
+    expect(turns(state)).toHaveLength(1);
+    for (const call of seen) {
+      expect(call.env).not.toEqual(
+        expect.arrayContaining([expect.stringMatching(PROVIDER_VARIABLE)])
+      );
+    }
+    expect(seen.flatMap((call) => call.env)).toContain("HOME");
   } finally {
     await close();
     rmSync(state, { recursive: true, force: true });
