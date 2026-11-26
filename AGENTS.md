@@ -49,13 +49,16 @@ their own terms: any model, local data, an app they can hack.
   `src/main/agent` (runner, tools, instructions, approvals),
   `src/main/agent/engines` (gateway, Claude, Codex), `src/renderer`,
   and `src/shared` (types and the typed `Api` contract).
-- Gate before any commit: `bun run check && bun run typecheck && bun run test && bun run e2e`.
+- Gate before any commit: `bun run gate` (lint, types, unit tests, then the
+  end-to-end tests). It exits non-zero if anything fails; check that, not grep.
   Fix whatever fails, even if you didn't cause it.
 - Tests: unit tests for pure modules (`src/**/*.test.ts`, no Electron
   imports) and end-to-end specs that drive the real app (`e2e/*.spec.ts`,
   with the scripted gateway in `e2e/mock-gateway.ts` and the fake Codex in
   `e2e/fake-codex/`). Reproduce a bug end to end before fixing it.
-- Verify like a user: run the app, take screenshots and look at them.
+- Verify like a user: run the app, take screenshots and look at them. Launch it
+  with `NGB_BACKGROUND=1` (the e2e helpers do) so test windows never take focus
+  from the person using the Mac.
 - Code: strict TypeScript without `any`, `@/` imports, kebab-case file
   names, comments that explain why, never the em dash.
 - Commits: conventional messages, no co-author or agent attribution.
