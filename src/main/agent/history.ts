@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { redact } from "@/redact";
 import type { Bot, Item } from "@/shared/types";
 
 // Bots see a conversation as a transcript built from the chat items, not as raw
@@ -70,7 +71,7 @@ function describe(
       return mine
         ? {
             role: "assistant",
-            text: `[Asked for approval to ${item.title}: ${item.detail} → ${item.status}]`,
+            text: `[Asked for approval to ${item.title}: ${redact(item.detail)} → ${item.status}]`,
           }
         : null;
     case "takeover":

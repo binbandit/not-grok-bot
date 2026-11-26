@@ -162,7 +162,8 @@ export function createProviderTurns(store: Store, chat: Chat) {
     if (!refused) {
       log.error(
         "turn",
-        `${turn.bot.name}'s turn failed on ${on}: ${describeError(error)}`,
+        // The log's summary of the error says what failed, not the provider's words.
+        `${turn.bot.name}'s turn failed on ${on}`,
         error
       );
       return false;

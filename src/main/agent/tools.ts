@@ -6,6 +6,7 @@ import { Cron } from "croner";
 import { z } from "zod";
 import { waitFor } from "@/agent/waiters";
 import { formatSnapshot } from "@/computer/page-script";
+import { redact } from "@/redact";
 import type { Services } from "@/services";
 import { commandRuleFor } from "@/shared/approval-rules";
 import type { Bot, EventIcon } from "@/shared/types";
@@ -284,9 +285,11 @@ export function createTools(services: Services, run: Run): ToolSet {
         }
         // A rule allows without waiting, so a Stop that came first is checked here.
         signal.throwIfAborted();
+        // The chat keeps this line, so it shows the command with credentials masked.
+        const masked = redact(command);
         event(
           "terminal",
-          `Ran ${command.length > 60 ? `${command.slice(0, 57)}…` : command}`
+          `Ran ${masked.length > 60 ? `${masked.slice(0, 57)}…` : masked}`
         );
         const result = await services.terminal.run(bot.id, command, {
           cwd: workspace.root,

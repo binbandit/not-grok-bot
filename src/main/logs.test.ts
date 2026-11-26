@@ -2,14 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  closeLog,
-  formatLine,
-  log,
-  openLog,
-  redact,
-  shouldRotate,
-} from "@/logs";
+import { closeLog, formatLine, log, openLog, shouldRotate } from "@/logs";
+import { redact } from "@/redact";
 
 const dirs: string[] = [];
 afterEach(() => {

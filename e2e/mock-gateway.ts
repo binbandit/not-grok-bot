@@ -142,6 +142,24 @@ function stepByStep(last: string, step: number): Reply | null {
   return plan[Math.floor(step / 2)] ?? { text: "Wrote both." };
 }
 
+/** A token a bot found somewhere and puts in a command (see data.spec.ts). Built so no scanner flags this file. */
+export const FOUND_TOKEN = ["ghp", "E2eFoundToken".padEnd(36, "x")].join("_");
+
+/** A command that carries a credential, asked for and then denied. */
+function credentialCheck(last: string, step: number): Reply | null {
+  if (!last.includes("Check my GitHub login")) {
+    return null;
+  }
+  return step === 0
+    ? {
+        tool: "run_command",
+        args: {
+          command: `curl -s -H "Authorization: Bearer ${FOUND_TOKEN}" https://api.github.com/user`,
+        },
+      }
+    : { text: "That needs your OK, so I'll leave it." };
+}
+
 /** Test output piped in under a question with `ngb ask` (see anywhere.spec.ts). */
 function pipedOutput(last: string): Reply | null {
   if (!last.includes("why does this fail?")) {
@@ -324,6 +342,10 @@ function reply(messages: Message[]): Reply {
   if (piped) {
     return piped;
   }
+  const credential = credentialCheck(last, step);
+  if (credential) {
+    return credential;
+  }
   if (last.includes("Coffee")) {
     return { text: "Coffee it is." };
   }
@@ -402,6 +424,16 @@ export async function startMockGateway(): Promise<{
     const { messages = [], stream, model } = await body(request);
     models.push(model ?? "");
     requests.push(messages);
+    // History merges the human's messages into one turn, so only its newest line counts.
+    if (textOf(messages.at(-1)).trim().endsWith("Echo my key")) {
+      // Like a gateway that quotes the key it refused, with no shape to spot it by.
+      const key = (request.headers.authorization ?? "").replace("Bearer ", "");
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({ error: { message: `Key ${key} isn't valid here.` } })
+      );
+      return;
+    }
     if (textOf(messages.at(-1)).includes("fail this turn")) {
       response.writeHead(400, { "content-type": "application/json" });
       response.end(

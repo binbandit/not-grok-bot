@@ -1,3 +1,4 @@
+import { redact } from "@/redact";
 import type { ChatLine, Reply } from "@/shared/local-api";
 import type { Item } from "@/shared/types";
 
@@ -81,7 +82,7 @@ export function chatLines(
             at,
             kind: "activity",
             author: who(item.botId),
-            text: `asked to ${item.title}: ${item.detail.split("\n")[0] ?? ""} (${item.status === "pending" ? "waiting for you" : item.status})`,
+            text: `asked to ${item.title}: ${redact(item.detail).split("\n")[0] ?? ""} (${item.status === "pending" ? "waiting for you" : item.status})`,
           },
         ];
       case "takeover":

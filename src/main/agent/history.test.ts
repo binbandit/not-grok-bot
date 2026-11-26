@@ -22,7 +22,33 @@ const base = () => ({
   createdAt: clock,
 });
 
+// Built from parts, so the fixture never looks like a real credential to a scanner.
+const TOKEN = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("");
+const withToken = `curl -H "Authorization: Bearer ${TOKEN}" https://api.github.com/user`;
+
 describe("buildHistory", () => {
+  test("an approval's command reaches history with its credentials masked", () => {
+    const history = buildHistory(
+      [
+        {
+          ...base(),
+          kind: "approval",
+          botId: "slm",
+          tool: "run_command",
+          title: "run a command",
+          detail: withToken,
+          status: "pending",
+        },
+      ],
+      slm,
+      bots,
+      { userName: "Sam", group: false }
+    );
+    const text = JSON.stringify(history);
+    expect(text).toContain("api.github.com");
+    expect(text).not.toContain(TOKEN);
+  });
+
   test("own messages are the assistant; everything else is the user side, merged into turns", () => {
     const items: Item[] = [
       { ...base(), kind: "bot", botId: "slm", text: "Hi! What first?" },

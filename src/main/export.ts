@@ -1,3 +1,4 @@
+import { redact } from "@/redact";
 import { plainText } from "@/shared/plain-text";
 import type { ApprovalStatus, Conversation, Item } from "@/shared/types";
 
@@ -150,7 +151,7 @@ export function chatMarkdown(chat: ChatExport, clock: Clock = {}): string {
       case "event":
         return italic(item.text);
       case "approval": {
-        const [detail = ""] = item.detail.trim().split("\n");
+        const [detail = ""] = redact(item.detail).trim().split("\n");
         return `*${escapeInline(`${who(item.botId)} asked to ${flat(item.title)}`)}${detail ? `: ${code(detail)}` : ""} (${APPROVAL_STATUS[item.status]})*`;
       }
       case "takeover":

@@ -1,3 +1,4 @@
+import { TOKEN_SHAPES } from "@/redact";
 import type { Connector } from "@/shared/types";
 
 // A pack leaves this Mac, so nothing secret may ride along. Connector fields
@@ -29,26 +30,6 @@ export const fillPlaceholders = (
 
 /** What free text has in place of a token it held. */
 export const REMOVED = "[secret removed]";
-
-/** Shapes of credentials that are secret wherever they turn up. */
-const TOKEN_SHAPES = [
-  // OpenAI, Anthropic, and the many APIs that copied their sk- prefix. Real
-  // ones mix digits and capitals, which keeps CSS names like sk-loading-spinner out.
-  /\bsk-(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{20,}/gu,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}/gu,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/gu,
-  /\bglpat-[A-Za-z0-9_-]{20,}/gu,
-  /\bxox[abeprs]-[A-Za-z0-9-]{10,}/gu,
-  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/gu,
-  /\bAIza[0-9A-Za-z_-]{35}/gu,
-  /\blin_(?:api|oauth)_[A-Za-z0-9]{20,}/gu,
-  /\bnpm_[A-Za-z0-9]{36}\b/gu,
-  /\b(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/gu,
-  /\bhf_[A-Za-z0-9]{30,}/gu,
-  // JSON Web Tokens: three base64url parts, the first a JSON header.
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/gu,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gu,
-];
 
 /** Cuts well-known token shapes out of free text. `count` says how many went. */
 export function scrubText(text: string): { text: string; count: number } {

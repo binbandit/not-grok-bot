@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { APICallError, RetryError } from "ai";
-import { describeError } from "@/errors";
+import { describeError, failureSummary, withoutSecret } from "@/errors";
 
 const apiError = (statusCode: number, responseBody: string) =>
   new APICallError({
@@ -63,5 +63,59 @@ describe("describeError", () => {
       )
     ).toBe("model `nope` does not exist");
     expect(describeError(new Error("fetch failed"))).toBe("fetch failed");
+  });
+});
+
+describe("keeping what providers say safe", () => {
+  // Built from parts, so the fixture never looks like a real credential to a scanner.
+  const key = ["sk", "-proj-", "4fJ9xK2mQ8vR7tY1wZ3nB6cD"].join("");
+
+  test("a credential the provider quotes is masked, and a long message is cut short", () => {
+    const echoed = apiError(
+      400,
+      JSON.stringify({ error: { message: `Bad request with key ${key}` } })
+    );
+    expect(describeError(echoed)).toBe("Bad request with key [redacted]");
+    const long = describeError(new Error("x".repeat(2000)));
+    expect(long).toHaveLength(500);
+    expect(long.endsWith("…")).toBe(true);
+  });
+
+  test("a key with no shape is masked by name when the provider quotes it", () => {
+    const opaque = "opaque-7Qz9Lm2Vx";
+    const error = retried(
+      apiError(
+        401,
+        JSON.stringify({
+          error: { message: `Key ${opaque} isn't valid here.` },
+        })
+      )
+    );
+    const safe = withoutSecret(error, opaque);
+    expect(describeError(safe)).toBe("Key [redacted] isn't valid here.");
+    // Unquoted, the error is left as it was.
+    expect(withoutSecret(error, "something-else")).toBe(error);
+    // The log still knows what kind of failure it was.
+    expect(failureSummary(safe)).toBe(
+      "HTTP 401 from openrouter.ai after 3 tries"
+    );
+  });
+
+  test("the log keeps a provider error's status and code, never its words", () => {
+    const quota = apiError(
+      429,
+      JSON.stringify({
+        error: {
+          message: "Your prompt about payroll…",
+          code: "insufficient_quota",
+        },
+      })
+    );
+    expect(failureSummary(quota)).toBe(
+      "HTTP 429 from openrouter.ai (insufficient_quota)"
+    );
+    expect(
+      failureSummary(new Error(`Claude said no\nwith ${key} on line two`))
+    ).toBe("Error: Claude said no");
   });
 });

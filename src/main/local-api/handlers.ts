@@ -3,6 +3,7 @@ import { matchBot } from "@/local-api/match";
 import type { LocalHandlers } from "@/local-api/server";
 import { chatLines, replyFrom } from "@/local-api/transcript";
 import { isTaskBot } from "@/projects";
+import { redact } from "@/redact";
 import type { Services } from "@/services";
 import type { BotInfo, Reply } from "@/shared/local-api";
 import type { Bot, Item } from "@/shared/types";
@@ -20,7 +21,7 @@ const TURN_ITEMS = 400;
 /** What the human is asked for in the app, worded for someone waiting elsewhere. */
 function needsYou(item: Item) {
   if (item.kind === "approval" && item.status === "pending") {
-    const [detail = ""] = item.detail.trim().split("\n");
+    const [detail = ""] = redact(item.detail).trim().split("\n");
     return `wants to ${item.title}${detail ? `: ${detail}` : ""}`;
   }
   if (item.kind === "takeover" && item.status === "pending") {

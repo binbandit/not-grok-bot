@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { forKeeping } from "@/redact";
 import type { Events } from "@/shared/api";
 import type { UsageEntry } from "@/shared/plans";
 import type {
@@ -179,13 +180,14 @@ export function openStore(file: string, emit: Emit) {
       return row ? parse<Item>(row) : undefined;
     },
     put: <T extends Item>(item: T) => {
+      const kept = forKeeping(item);
       itemPut.run(
-        item.id,
-        item.conversationId,
-        item.createdAt,
-        JSON.stringify(item)
+        kept.id,
+        kept.conversationId,
+        kept.createdAt,
+        JSON.stringify(kept)
       );
-      emit("items", { conversationId: item.conversationId, upserts: [item] });
+      emit("items", { conversationId: kept.conversationId, upserts: [kept] });
       return item;
     },
     /** Streaming text updates go to the renderer often but to disk only when asked. */

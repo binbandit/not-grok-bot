@@ -150,6 +150,36 @@ Thanks!
 `);
 });
 
+// Built from parts, so the fixture never looks like a real credential to a scanner.
+const TOKEN = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("");
+const withToken = `curl -H "Authorization: Bearer ${TOKEN}" https://api.github.com/user`;
+
+test("an approval's command is exported with its credentials masked", () => {
+  const markdown = chatMarkdown(
+    {
+      conversation: direct,
+      items: [
+        {
+          ...base,
+          id: "a",
+          kind: "approval",
+          createdAt: at("2026-11-20T09:16:00Z"),
+          botId: "ada",
+          tool: "run_command",
+          title: "run a command",
+          detail: withToken,
+          status: "pending",
+        },
+      ],
+      names,
+      userName: "Sam",
+    },
+    clock
+  );
+  expect(markdown).toContain("api.github.com");
+  expect(markdown).not.toContain(TOKEN);
+});
+
 test("groups are titled by name or members, and empty chats say so", () => {
   const group: Conversation = {
     ...direct,
