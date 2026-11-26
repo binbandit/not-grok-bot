@@ -57,3 +57,51 @@ test("take over a bot's screen, type into it, and teach it a task", async () => 
     await close();
   }
 });
+
+/** The preload bridge, as the page sees it. */
+type Bridge = {
+  ngb: { invoke: (method: string, ...args: unknown[]) => Promise<unknown> };
+};
+
+test("keys still on their way to a screen that closes are dropped quietly", async () => {
+  const { app, page, gateway, close } = await launchApp();
+  try {
+    await app.evaluate(() => {
+      const errors: string[] = [];
+      Object.assign(globalThis, { mainErrors: errors });
+      process.on("uncaughtException", (error) => errors.push(String(error)));
+    });
+    await onboard(page, gateway.url);
+    await page.getByRole("button", { name: "Computer view" }).click();
+    await expect(page.getByTestId("screen").locator("img")).toBeVisible();
+    await page.getByRole("button", { name: "Take control" }).click();
+    await expect(page.getByText("You're in control")).toBeVisible();
+
+    // The page loses focus, so the next key is held until it gets focus back...
+    await app.evaluate(({ webContents }) => {
+      for (const contents of webContents.getAllWebContents()) {
+        if (contents.isOffscreen()) {
+          void contents.executeJavaScript("window.blur()");
+        }
+      }
+    });
+    await page.getByTestId("screen").focus();
+    await page.keyboard.press("a");
+    // ...but its bot is removed (and its screen closed) before that happens.
+    await page.evaluate(async () => {
+      const { ngb } = globalThis as unknown as Bridge;
+      const { bots } = (await ngb.invoke("bootstrap")) as {
+        bots: { id: string }[];
+      };
+      await ngb.invoke("deleteBot", bots[0]?.id);
+    });
+    await page.waitForTimeout(500);
+    expect(
+      await app.evaluate(
+        () => (globalThis as { mainErrors?: string[] }).mainErrors
+      )
+    ).toEqual([]);
+  } finally {
+    await close();
+  }
+});

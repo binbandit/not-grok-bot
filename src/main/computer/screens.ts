@@ -278,15 +278,22 @@ export function createScreens(emit: Emit, downloadsDir: string) {
     }
     if (!screen.pendingKeys) {
       screen.pendingKeys = [];
+      // Whichever comes first, focus or the timeout, replays once. The screen
+      // may have closed by then (the bot removed, the app quitting): its keys go.
       const replay = () => {
+        clearTimeout(timer);
         const keys = screen.pendingKeys ?? [];
         screen.pendingKeys = null;
+        if (contents.isDestroyed()) {
+          return;
+        }
+        contents.off("focus", replay);
         for (const key of keys) {
           contents.sendInputEvent(key);
         }
       };
+      const timer = setTimeout(replay, FOCUS_SETTLE_MS);
       contents.once("focus", replay);
-      setTimeout(replay, FOCUS_SETTLE_MS);
       contents.focus();
     }
     screen.pendingKeys.push(event);
