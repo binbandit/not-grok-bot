@@ -62,8 +62,7 @@ const TOP_LEVEL = [
   ".node-version",
   ".python-version",
   ".ruby-version",
-  // Git hooks kept in the tree, and the hook managers that run commands from it.
-  ".husky",
+  // Hook managers that run commands from the tree.
   ".pre-commit-config.yaml",
   "lefthook.yml",
   ".lefthook.yml",
@@ -82,7 +81,12 @@ const TOP_LEVEL_PATTERNS = [
   "lint-staged.config.*",
 ].map((pattern) => `:(glob,icase)${pattern}`);
 
-/** Build files anywhere in the tree, since recipes run nested ones (make -C, just modules). Ignored ones are dependencies'. */
+/**
+ * Build files anywhere in the tree, since recipes run nested ones (make -C,
+ * just modules), and git hooks kept in it. Ignored ones are what an install
+ * generated (dependencies' Makefiles, husky's .husky/_ stubs), which count as
+ * installed code rather than the recipe.
+ */
 const ANYWHERE = [
   "**/makefile",
   "**/gnumakefile",
@@ -90,6 +94,7 @@ const ANYWHERE = [
   "**/justfile",
   "**/.justfile",
   "**/*.just",
+  ".husky/**",
 ].map((pattern) => `:(glob,icase)${pattern}`);
 const PACKAGE_JSON = ":(glob)**/package.json";
 
@@ -321,12 +326,8 @@ export async function setupTrust(
       trustedCommit(folder, base),
       hooksOf(folder),
     ]);
-    const topLevel = [
-      ...TOP_LEVEL,
-      ...TOP_LEVEL_PATTERNS,
-      ...includes,
-      ...(hooks.spec ? [hooks.spec] : []),
-    ];
+    const topLevel = [...TOP_LEVEL, ...TOP_LEVEL_PATTERNS, ...includes];
+    const anywhere = [...ANYWHERE, ...(hooks.spec ? [hooks.spec] : [])];
     const [changed, added, addedAnywhere] = await Promise.all([
       git(folder, [
         "diff",
@@ -338,7 +339,7 @@ export async function setupTrust(
         commit,
         "--",
         ...topLevel,
-        ...ANYWHERE,
+        ...anywhere,
         PACKAGE_JSON,
       ]),
       git(folder, ["ls-files", "--others", "-z", "--", ...topLevel]),
@@ -348,7 +349,7 @@ export async function setupTrust(
         "--exclude-standard",
         "-z",
         "--",
-        ...ANYWHERE,
+        ...anywhere,
         PACKAGE_JSON,
       ]),
     ]);

