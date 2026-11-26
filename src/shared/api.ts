@@ -72,6 +72,13 @@ export type ProviderStatus =
 
 export type SubscriptionId = "claude" | "codex" | "copilot";
 
+/** Whether macOS opens the app when the human logs in, for Settings → General. */
+export type LoginItem = {
+  openAtLogin: boolean;
+  /** Turned on, but macOS waits for the human to allow it in System Settings → Login Items. */
+  needsApproval: boolean;
+};
+
 /** Where the app keeps its things, for Settings → Data. */
 export type DataInfo = { dataDir: string; logFile: string; version: string };
 
@@ -175,6 +182,7 @@ export type Api = {
         | "claude"
         | "codex"
         | "copilot"
+        | "keepAwake"
       >
     >
   ) => Promise<void>;
@@ -369,6 +377,13 @@ export type Api = {
     name: string,
     input: unknown
   ) => Promise<{ ok: true; value: unknown } | { error: string }>;
+
+  /** Pauses the whole team (nothing new starts, running turns stop at their next step) or resumes it. */
+  setPaused: (paused: boolean) => Promise<void>;
+  loginItem: () => Promise<LoginItem>;
+  /** Opens the app hidden at login, in the menu bar, so routines keep running after a restart. */
+  setOpenAtLogin: (open: boolean) => Promise<LoginItem>;
+  openLoginItemsSettings: () => Promise<void>;
 
   ngbCommand: () => Promise<NgbCommand>;
   /** Links `ngb` into a folder on the PATH. */

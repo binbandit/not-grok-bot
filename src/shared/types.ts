@@ -474,6 +474,8 @@ export type Settings = {
   copilot: { model: string; effort?: Effort };
   /** Running shell commands on this Mac: ask every time, or just do it. */
   commandPolicy: "ask" | "allow";
+  /** Keeps the Mac from sleeping while bots work or a routine is about to run. */
+  keepAwake: boolean;
 };
 
 export type TerminalEntry = {
@@ -509,6 +511,8 @@ export type Snapshot = {
   formerBots: FormerBot[];
   /** Conversation id -> bots currently working in it. */
   working: Record<string, string[]>;
+  /** Paused by the human: no new turns start until they resume. */
+  paused: boolean;
   workspaceDir: string;
 };
 

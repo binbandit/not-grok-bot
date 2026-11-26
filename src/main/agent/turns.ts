@@ -25,6 +25,29 @@ export type LoggedJob = Job & { id: string };
 
 type Entry = { job: LoggedJob; started: boolean };
 
+/**
+ * The job already waiting in a bot's queue that covers a new one, if any. A
+ * pending turn in a chat already sees every newer message there, so a second
+ * one for the same reason adds nothing (and @mention chains would multiply).
+ * A pending run of a routine covers its next run too, so a routine due every
+ * few minutes doesn't pile up while its bot is busy or the team is paused.
+ */
+export function coveredBy(queue: readonly LoggedJob[], job: Job) {
+  if (job.kind === "routine") {
+    return queue.find(
+      (queued) =>
+        queued.kind === "routine" && queued.routineId === job.routineId
+    );
+  }
+  if (job.kind === "user" || job.kind === "mention") {
+    return queue.find(
+      (queued) =>
+        (queued.kind === "user" || queued.kind === "mention") &&
+        queued.conversationId === job.conversationId
+    );
+  }
+}
+
 const KEY = "unfinishedJobs";
 
 export function createTurnLog(store: Store) {

@@ -13,6 +13,8 @@ import {
 import { createApprovals } from "@/agent/approvals";
 import { createEngines } from "@/agent/engines";
 import { createRunner } from "@/agent/runner";
+import type { AlwaysOn } from "@/always-on";
+import { createAlwaysOn, openedAtLogin } from "@/always-on";
 import { createApi } from "@/api";
 import { createChat } from "@/chat";
 import { createScreens } from "@/computer/screens";
@@ -83,8 +85,13 @@ const ICON = join(import.meta.dirname, "../../resources/icon.png");
 const MERGE_CHECK_MS = 45_000;
 let mainWindow: BrowserWindow | null = null;
 let viewing: string | null = null;
+/** A chat to open once a window that was just created has loaded. */
+let pendingFocus: string | null = null;
+/** Keeping awake, opening at login, the menu bar item, and pausing the team. */
+let alwaysOn: AlwaysOn | null = null;
 
 const emit: Emit = (event, payload) => {
+  alwaysOn?.observe(event, payload);
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(`ev:${event}`, payload);
   }
@@ -115,6 +122,7 @@ function createWindow() {
   mainWindow.on("closed", () => {
     mainWindow = null;
     viewing = null;
+    alwaysOn?.windowClosed();
     if (process.platform !== "darwin") {
       app.quit();
     }
@@ -168,7 +176,10 @@ function migrateBotModels(store: Store) {
 const CHAT_SHORTCUTS = 9;
 
 /** The native menu. Its shortcuts are the app's shortcuts; the renderer acts on the commands. */
-function setMenu(modItems: MenuItemConstructorOptions[]) {
+function setMenu(
+  modItems: MenuItemConstructorOptions[],
+  teamItems: MenuItemConstructorOptions[]
+) {
   const command = (name: MenuCommand) => () => emit("menu", { command: name });
   const isMac = process.platform === "darwin";
   // Like tab switching in Safari, ⌘1 to ⌘9 work without crowding the menu.
@@ -193,6 +204,8 @@ function setMenu(modItems: MenuItemConstructorOptions[]) {
                   accelerator: "CmdOrCtrl+,",
                   click: command("settings"),
                 },
+                { type: "separator" as const },
+                ...teamItems,
                 { type: "separator" as const },
                 { role: "services" as const },
                 { type: "separator" as const },
@@ -276,22 +289,31 @@ function showUnreadCount(conversations: Conversation[]) {
   app.setBadgeCount(conversations.filter(({ unread }) => unread).length);
 }
 
+/** Brings the window back (opening a new one if it was closed), on a chat if given. */
+function showWindow(conversationId?: string) {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    mainWindow.show();
+    mainWindow.focus();
+    if (conversationId) {
+      emit("focusConversation", { conversationId });
+    }
+    return;
+  }
+  // A new window opens on the latest chat; this one follows once it has (see setViewing).
+  pendingFocus = conversationId ?? null;
+  createWindow();
+}
+
 /** A notification; clicking it shows the window, and the chat when there is one. */
 function notify(conversationId: string | null, title: string, body: string) {
   if (background || !Notification.isSupported()) {
     return;
   }
   const notification = new Notification({ title, body: body.slice(0, 180) });
-  notification.on("click", () => {
-    if (!mainWindow) {
-      createWindow();
-    }
-    mainWindow?.show();
-    mainWindow?.focus();
-    if (conversationId) {
-      emit("focusConversation", { conversationId });
-    }
-  });
+  notification.on("click", () => showWindow(conversationId ?? undefined));
   notification.show();
 }
 
@@ -362,7 +384,8 @@ app.whenReady().then(async () => {
         safeMode,
         openSettings: () => emit("menu", { command: "mod-settings" }),
         failed: (error) => notify(null, "A mod's command failed", error),
-      })
+      }),
+      alwaysOn?.appMenuItems() ?? []
     );
   setModsMenu();
   observeForMods = (event, payload) => mods.observe(event, payload);
@@ -431,12 +454,27 @@ app.whenReady().then(async () => {
   settleUnfinished(store);
   migrateBotModels(store);
   runner.resumeUnfinished();
+  alwaysOn = createAlwaysOn({
+    store,
+    runner,
+    nextRoutineAt: () => scheduler.nextDue(),
+    background,
+    showWindow,
+    notify: (title, body) => notify(null, title, body),
+    menuChanged: () => setModsMenu(),
+  });
+  setModsMenu();
 
   const api = createApi(services, runner, {
     setViewing: (conversationId) => {
       viewing = conversationId;
+      if (pendingFocus) {
+        emit("focusConversation", { conversationId: pendingFocus });
+        pendingFocus = null;
+      }
     },
     applyTheme,
+    alwaysOn: alwaysOn.controls,
   });
   for (const [method, handler] of Object.entries(api) as [
     keyof Handlers,
@@ -471,5 +509,8 @@ app.whenReady().then(async () => {
     }
   });
 
-  createWindow();
+  // Opened at login, the app starts in the menu bar and the bots get on with it.
+  if (background || !openedAtLogin() || !store.settings().onboarded) {
+    createWindow();
+  }
 });

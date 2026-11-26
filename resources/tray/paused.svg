@@ -1,0 +1,33 @@
+<svg
+  height="18"
+  viewBox="0 0 100 100"
+  width="18"
+  xmlns="http://www.w3.org/2000/svg"
+>
+  <title>The team is paused: eyes closed.</title>
+  <!-- A template image: macOS only reads the alpha, and tints it for the menu bar. -->
+  <mask id="eyes">
+    <rect fill="#fff" height="100" width="100" />
+    <g fill="#000">
+      <path
+        d="M28 48q9 9 18 0"
+        fill="none"
+        stroke="#000"
+        stroke-linecap="round"
+        stroke-width="7"
+      />
+      <path
+        d="M54 48q9 9 18 0"
+        fill="none"
+        stroke="#000"
+        stroke-linecap="round"
+        stroke-width="7"
+      />
+    </g>
+  </mask>
+  <path
+    d="M53 6c25 1 42 19 41 45-1 27-21 44-47 43C22 93 5 75 6 49 7 24 27 5 53 6Z"
+    fill="#000"
+    mask="url(#eyes)"
+  />
+</svg>

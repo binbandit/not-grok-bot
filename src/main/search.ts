@@ -17,7 +17,8 @@ export function snippet(text: string, query: string) {
   return `${start > 0 ? "…" : ""}${piece}${start + SNIPPET_CHARS < flat.length ? "…" : ""}`;
 }
 
-const titleOf = (store: Store, conversation: Conversation) =>
+/** A chat's name: a group's own, or its bots' names. */
+export const titleOf = (store: Store, conversation: Conversation) =>
   conversation.name ??
   conversation.botIds.map((id) => store.bots.get(id)?.name ?? "Bot").join(", ");
 

@@ -1,0 +1,35 @@
+<svg
+  height="18"
+  viewBox="0 0 100 100"
+  width="18"
+  xmlns="http://www.w3.org/2000/svg"
+>
+  <title>Bots are working: the eyes glance aside, busy reading.</title>
+  <!-- A template image: macOS only reads the alpha, and tints it for the menu bar. -->
+  <mask id="eyes">
+    <rect fill="#fff" height="100" width="100" />
+    <g fill="#000">
+      <rect
+        height="24"
+        rx="6"
+        transform="rotate(14 44 43)"
+        width="12"
+        x="38"
+        y="31"
+      />
+      <rect
+        height="24"
+        rx="6"
+        transform="rotate(14 66 43)"
+        width="12"
+        x="60"
+        y="31"
+      />
+    </g>
+  </mask>
+  <path
+    d="M53 6c25 1 42 19 41 45-1 27-21 44-47 43C22 93 5 75 6 49 7 24 27 5 53 6Z"
+    fill="#000"
+    mask="url(#eyes)"
+  />
+</svg>

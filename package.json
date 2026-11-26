@@ -62,6 +62,7 @@
     "files": [
       "out/**",
       "resources/icon.png",
+      "resources/tray/*.png",
       "package.json",
       "!out/cli/**",
       "!node_modules/@anthropic-ai/claude-agent-sdk-*/**",

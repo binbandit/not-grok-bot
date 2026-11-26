@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useEffect, useState } from "react";
+import { BackgroundSettings } from "@/components/always-on";
 import { Developer } from "@/components/developer";
 import { confirmWithOption } from "@/components/dialog";
 import { BotBubble, UserBubble } from "@/components/messages";
@@ -176,6 +177,7 @@ function General() {
           </div>
         )}
       </Field>
+      <BackgroundSettings />
     </>
   );
 }

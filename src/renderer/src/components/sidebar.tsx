@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { PausedBanner } from "@/components/always-on";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar } from "@/components/mark";
 import { openMenu } from "@/components/menu";
@@ -457,6 +458,7 @@ export function Sidebar() {
           <Plus size={19} />
         </IconButton>
       </header>
+      <PausedBanner />
       <Slot name="sidebar.top" props={() => ({})} wrap="shrink-0 px-2 pb-2" />
       {searching ? (
         <SearchPanel />

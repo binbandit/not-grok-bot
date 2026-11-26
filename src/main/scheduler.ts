@@ -38,6 +38,11 @@ export function createScheduler(store: Store, run: (routine: Routine) => void) {
 
   return {
     sync,
+    /** When the next enabled routine is due, or null when none is scheduled. */
+    nextDue(): number | null {
+      const times = jobs.flatMap((job) => job.nextRun()?.getTime() ?? []);
+      return times.length > 0 ? Math.min(...times) : null;
+    },
     stop() {
       for (const job of jobs) {
         job.stop();

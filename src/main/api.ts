@@ -31,6 +31,10 @@ export function createApi(
   hooks: {
     setViewing: (conversationId: string | null) => void;
     applyTheme: () => void;
+    alwaysOn: Pick<
+      Handlers,
+      "setPaused" | "loginItem" | "setOpenAtLogin" | "openLoginItemsSettings"
+    >;
   }
 ): Handlers {
   const { store, chat, screens, workspace } = services;
@@ -66,6 +70,7 @@ export function createApi(
       projects: store.projects.all(),
       formerBots: store.formerBots.all(),
       working: runner.working(),
+      paused: runner.paused(),
       workspaceDir: workspace.root,
     }),
 
@@ -518,5 +523,6 @@ export function createApi(
     ...createModControls(services.mods),
     ...createPackControls(services, runner),
     ...createDeveloperControls(),
+    ...hooks.alwaysOn,
   };
 }

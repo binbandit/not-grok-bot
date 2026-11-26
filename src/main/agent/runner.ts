@@ -2,6 +2,7 @@ import type { Engine, TurnRequest } from "@/agent/engines/types";
 import { buildHistory, withTrigger } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
 import { buildInstructions } from "@/agent/instructions";
+import { PAUSED, pausedMidway, stoppingWhenPaused } from "@/agent/pause";
 import { createProjectTools } from "@/agent/project-tools";
 import type { RoutineRun } from "@/agent/routine-runs";
 import { createRoutineTools, startRoutineRun } from "@/agent/routine-runs";
@@ -9,7 +10,7 @@ import { createThoughts } from "@/agent/thoughts";
 import type { Delegated, Run } from "@/agent/tools";
 import { createTools } from "@/agent/tools";
 import type { Job, LoggedJob } from "@/agent/turns";
-import { createTurnLog } from "@/agent/turns";
+import { coveredBy, createTurnLog } from "@/agent/turns";
 import type { Chat } from "@/chat";
 import { describeError } from "@/errors";
 import { log as appLog } from "@/logs";
@@ -28,6 +29,9 @@ const MAX_DELEGATION_DEPTH = 3;
 const MAX_GROUP_HOPS = 4;
 /** Streaming text reaches the window at most this often. */
 const STREAM_FLUSH_MS = 50;
+
+/** Where whether the team is paused is kept, so a pause outlasts a restart. */
+const PAUSED_KEY = "paused";
 
 /** Added to a job picked back up after the app closed partway through it. */
 const RESUME_NOTE =
@@ -105,6 +109,10 @@ export function createRunner(services: Services) {
   const log = createTurnLog(store);
   /** Set when the app quits: interrupted jobs stay logged, to resume next launch. */
   let quitting = false;
+  /** While paused, queued turns wait and running ones stop at their next step (see pause.ts). */
+  let paused = store.readState<boolean>(PAUSED_KEY) ?? false;
+  /** Routine runs a pause stopped partway. Each carries on with its own check, so a quiet run still folds into one line. */
+  const pausedChecks = new Map<string, ReturnType<typeof startRoutineRun>>();
   const busy = new Set<string>();
   const running = new Map<
     string,
@@ -123,6 +131,8 @@ export function createRunner(services: Services) {
   const drop = (jobs: LoggedJob[]) => {
     log.finish(...jobs.map((job) => job.id));
     for (const job of jobs) {
+      pausedChecks.get(job.id)?.finish(true);
+      pausedChecks.delete(job.id);
       end(job, { status: "stopped", botId: job.botId });
     }
   };
@@ -205,7 +215,8 @@ export function createRunner(services: Services) {
     trigger: string | null,
     signal: AbortSignal,
     chain: string[],
-    routineRun?: RoutineRun
+    routineRun?: RoutineRun,
+    pausable?: AbortController
   ): Promise<{ engine: Engine; request: TurnRequest }> {
     const settings = store.settings();
     const { provider, model, effort } = modelFor(settings, bot);
@@ -255,6 +266,13 @@ export function createRunner(services: Services) {
     };
 
     const workspaceDir = services.workspaceFor(bot).root;
+    const tools = {
+      ...createTools(services, run),
+      ...createProjectTools(services, run),
+      ...createRoutineTools(services, routineRun),
+      ...connected.tools,
+      ...services.mods.toolsFor(run),
+    };
     const request: TurnRequest = {
       model,
       effort,
@@ -278,13 +296,13 @@ export function createRunner(services: Services) {
         now: new Date(),
       }),
       messages,
-      tools: {
-        ...createTools(services, run),
-        ...createProjectTools(services, run),
-        ...createRoutineTools(services, routineRun),
-        ...connected.tools,
-        ...services.mods.toolsFor(run),
-      },
+      tools: pausable
+        ? stoppingWhenPaused(
+            tools,
+            () => paused,
+            () => pausable.abort(PAUSED)
+          )
+        : tools,
       endsTurn: ["ask_user", "nothing_to_report"],
       maxSteps: MAX_STEPS,
       cwd: workspaceDir,
@@ -296,7 +314,8 @@ export function createRunner(services: Services) {
   /**
    * Runs one bot turn and returns everything it said. A turn the human didn't
    * start is silent for a project's bots: task bots and chiefs talking among
-   * themselves shouldn't buzz the human once per task.
+   * themselves shouldn't buzz the human once per task. A `pausable` turn stops
+   * at its next step when the team is paused.
    */
   async function execute(
     bot: Bot,
@@ -305,7 +324,8 @@ export function createRunner(services: Services) {
     signal: AbortSignal,
     chain: string[],
     routineRun?: RoutineRun,
-    silent = false
+    silent = false,
+    pausable?: AbortController
   ) {
     const bubbles = createBubbles(chat, conversationId, bot.id, silent);
     const thoughts = createThoughts(chat, conversationId, bot.id);
@@ -317,7 +337,8 @@ export function createRunner(services: Services) {
         trigger,
         signal,
         chain,
-        routineRun
+        routineRun,
+        pausable
       );
       for await (const part of engine.stream(request)) {
         switch (part.type) {
@@ -345,7 +366,8 @@ export function createRunner(services: Services) {
     } catch (error) {
       thoughts.finish();
       bubbles.finish();
-      if (signal.aborted && quitting) {
+      // Quitting and pausing aren't the human pressing Stop: the turn picks up later.
+      if (signal.aborted && (quitting || signal.reason === PAUSED)) {
         return bubbles.texts.join("\n\n");
       }
       if (!signal.aborted) {
@@ -429,7 +451,9 @@ export function createRunner(services: Services) {
     const trigger = `[${from.name} just sent you the message above and is waiting on your reply. Earlier messages in this chat are already handled. Do what this one asks yourself, then answer in one short message. Don't hand the work back to them.]`;
     // Stops when the asking bot stops, or when the human hits Stop in this bot's chat.
     const controller = new AbortController();
-    signal.addEventListener("abort", () => controller.abort(), { once: true });
+    signal.addEventListener("abort", () => controller.abort(signal.reason), {
+      once: true,
+    });
     busy.add(to.id);
     running.set(to.id, { conversationId, controller });
     return execute(
@@ -463,7 +487,10 @@ export function createRunner(services: Services) {
     running.set(botId, { conversationId: job.conversationId, controller });
     log.start(job.id);
     const startedAt = Date.now();
-    const check = routine ? startRoutineRun(services, routine) : null;
+    const check = routine
+      ? (pausedChecks.get(job.id) ?? startRoutineRun(services, routine))
+      : null;
+    pausedChecks.delete(job.id);
     const reply = await execute(
       bot,
       job.conversationId,
@@ -472,10 +499,19 @@ export function createRunner(services: Services) {
       [],
       check?.run,
       bot.projectId !== undefined &&
-        (job.kind === "wake" || job.kind === "message")
+        (job.kind === "wake" || job.kind === "message"),
+      controller
     );
-    check?.finish(controller.signal.aborted);
     running.delete(botId);
+    if (controller.signal.reason === PAUSED) {
+      // Still logged and still awaited: it goes back to the front of the queue for Resume.
+      if (check) {
+        pausedChecks.set(job.id, check);
+      }
+      queues.set(botId, [pausedMidway(job), ...(queues.get(botId) ?? [])]);
+      return;
+    }
+    check?.finish(controller.signal.aborted);
     if (!quitting) {
       log.finish(job.id);
     }
@@ -493,17 +529,17 @@ export function createRunner(services: Services) {
     }
   }
 
+  /** The next job a bot should take, unless the team is paused. */
+  const next = (botId: string) =>
+    paused ? undefined : queues.get(botId)?.shift();
+
   async function drain(botId: string) {
-    if (busy.has(botId)) {
+    if (busy.has(botId) || paused) {
       return;
     }
     busy.add(botId);
     try {
-      for (
-        let job = queues.get(botId)?.shift();
-        job;
-        job = queues.get(botId)?.shift()
-      ) {
+      for (let job = next(botId); job; job = next(botId)) {
         // biome-ignore lint/performance/noAwaitInLoops: a bot answers one turn at a time, in order.
         await runJob(botId, job);
       }
@@ -516,16 +552,7 @@ export function createRunner(services: Services) {
   /** Queues a job and returns the one that will handle it (a pending turn may already cover it). */
   function enqueue(job: Job): LoggedJob {
     const queue = queues.get(job.botId) ?? [];
-    // A pending turn in a chat already sees every newer message there, so a second
-    // one for the same reason adds nothing (and @mention chains would multiply).
-    const pending =
-      job.kind === "user" || job.kind === "mention"
-        ? queue.find(
-            (queued) =>
-              (queued.kind === "user" || queued.kind === "mention") &&
-              queued.conversationId === job.conversationId
-          )
-        : undefined;
+    const pending = coveredBy(queue, job);
     if (pending) {
       return pending;
     }
@@ -754,6 +781,28 @@ export function createRunner(services: Services) {
     },
 
     working: workingSnapshot,
+
+    /** Whether the team is paused: nothing new starts until it's resumed. */
+    paused: () => paused,
+
+    /**
+     * Pauses or resumes the whole team. Paused, queued turns (messages,
+     * routines, wakes) wait and running ones stop at their next step; resuming
+     * picks all of it up, in order. Survives a restart.
+     */
+    setPaused(pause: boolean) {
+      if (pause === paused) {
+        return;
+      }
+      paused = pause;
+      store.writeState(PAUSED_KEY, pause);
+      emit("snapshot", { paused: pause });
+      if (!pause) {
+        for (const botId of queues.keys()) {
+          void drain(botId);
+        }
+      }
+    },
 
     /** Whether a bot has no turn running or waiting. */
     isIdle: (botId: string) => !(busy.has(botId) || queues.get(botId)?.length),

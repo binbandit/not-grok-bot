@@ -49,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   codex: { model: "" },
   copilot: { model: "" },
   commandPolicy: "ask",
+  keepAwake: true,
 };
 
 export const directConversationId = (botId: string) => `dm:${botId}`;

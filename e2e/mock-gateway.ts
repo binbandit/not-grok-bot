@@ -21,7 +21,8 @@ type Message = {
 type Reply =
   /** `thoughts` streams first as reasoning, the way reasoning models send it. */
   | { text: string; thoughts?: string }
-  | { tool: string; args: Record<string, unknown> }
+  /** `delayMs` holds the reply back, like a slow model. */
+  | { tool: string; args: Record<string, unknown>; delayMs?: number }
   /** Starts answering and never finishes, like a long turn. */
   | { hold: true };
 
@@ -52,6 +53,25 @@ function routineCheck(last: string, step: number): Reply | null {
       : { text: "Main is red: the build job fails at Run tests." };
   }
   return null;
+}
+
+/** A turn of steps, the second slow to come, so a test can pause the team in between (see always-on.spec.ts). */
+function stepByStep(last: string, step: number): Reply | null {
+  if (last.includes("The team was paused partway through")) {
+    return { text: "Picked it back up." };
+  }
+  if (!last.includes("Write the notes step by step")) {
+    return null;
+  }
+  const plan: Reply[] = [
+    { tool: "write_file", args: { path: "one.txt", content: "one" } },
+    {
+      tool: "write_file",
+      args: { path: "two.txt", content: "two" },
+      delayMs: 1500,
+    },
+  ];
+  return plan[Math.floor(step / 2)] ?? { text: "Wrote both." };
 }
 
 /** Test output piped in under a question with `ngb ask` (see anywhere.spec.ts). */
@@ -185,6 +205,10 @@ function reply(messages: Message[]): Reply {
     messages.findLastIndex((message) => message.role === "user");
   if (last.includes("The app closed while you were in the middle")) {
     return { text: "Back on it." };
+  }
+  const stepped = stepByStep(last, step);
+  if (stepped) {
+    return stepped;
   }
   if (last.toLowerCase().includes("take your time")) {
     return { hold: true };
@@ -348,6 +372,7 @@ export async function startMockGateway(): Promise<{
       }
       response.write(chunk({}, "stop"));
     } else {
+      await sleep(answer.delayMs ?? 0);
       response.write(
         chunk({
           role: "assistant",
