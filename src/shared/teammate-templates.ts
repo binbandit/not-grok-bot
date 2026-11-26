@@ -62,7 +62,7 @@ Report new failures and recoveries as your instructions say. On the first run, w
 - what should change before it merges: bugs, missing tests, risky changes, each with its file and line
 - your verdict: ready, needs changes, or needs a closer human look
 
-Draft the review comments you'd leave in a markdown file and send it when there are more than a couple. Post to GitHub (gh pr review or gh pr comment) only when I ask; the app has me approve each one. When a pull request from {chief}'s task bots needs changes, tell {chief} with message_bot instead of fixing it yourself. Skip drafts unless I ask.`,
+Under each review, draft the comments you'd leave on GitHub, each with its file and line, ready to post. Post to GitHub (gh pr review or gh pr comment) only when I ask; the app has me approve each one. When a pull request from {chief}'s task bots needs changes, tell {chief} with message_bot instead of fixing it yourself. Skip drafts unless I ask.`,
     routines: [
       {
         name: "Review new pull requests",
