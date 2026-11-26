@@ -2,8 +2,12 @@ import {
   Bot as BotIcon,
   Cable,
   ChevronRight,
+  Database,
+  FolderOpen,
   KeyRound,
+  Loader2,
   Plus,
+  ScrollText,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -11,7 +15,8 @@ import {
   X,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { confirmWithOption } from "@/components/dialog";
 import { BotBubble, UserBubble } from "@/components/messages";
 import { ModelsSetup } from "@/components/models";
 import {
@@ -29,7 +34,7 @@ import {
 import { api } from "@/lib/bridge";
 import type { SettingsTab } from "@/lib/store";
 import { actions, useStore } from "@/lib/store";
-import type { ConnectorDraft } from "@/shared/api";
+import type { ConnectorDraft, DataInfo } from "@/shared/api";
 import type { BotItem, Connector, UserItem } from "@/shared/types";
 
 const KEY_VALUE_SEPARATOR = /[:=]/u;
@@ -41,6 +46,7 @@ const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: "permissions", label: "Permissions", icon: <ShieldCheck size={15} /> },
   { id: "connectors", label: "Connectors", icon: <Cable size={15} /> },
   { id: "skills", label: "Skills", icon: <Sparkles size={15} /> },
+  { id: "data", label: "Data", icon: <Database size={15} /> },
 ];
 
 /** The notches on the Text size slider, as a share of the standard size (14.5px bubbles). */
@@ -505,6 +511,75 @@ function Skills() {
   );
 }
 
+function Data() {
+  const [info, setInfo] = useState<DataInfo | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => {
+    void api.dataInfo().then(setInfo);
+  }, []);
+
+  const deleteAll = async () => {
+    const answer = await confirmWithOption({
+      title: "Delete all data?",
+      message:
+        "Every bot, chat and setting goes, along with your keys and sign-ins. Not Grok Bot then starts over. This can't be undone.",
+      option: "Also delete the files in the Computer folder",
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (answer) {
+      setDeleting(true);
+      // The app relaunches once it's done, so this never comes back.
+      await api.deleteAllData({ computerFiles: answer.checked });
+    }
+  };
+
+  return (
+    <>
+      <Group caption="Chats, settings, the Computer folder and task bot worktrees all live here.">
+        <Row onClick={() => void api.openDataFolder()}>
+          <FolderOpen className="text-fg-2" size={16} />
+          <span className="min-w-0 flex-1">
+            <span className="block">Open data folder</span>
+            <span className="text-fg-3 block truncate text-[12px]">
+              {info?.dataDir ?? "\u00a0"}
+            </span>
+          </span>
+        </Row>
+        <Row onClick={() => void api.revealLogs()}>
+          <ScrollText className="text-fg-2" size={16} />
+          <span className="min-w-0 flex-1">
+            <span className="block">Reveal logs</span>
+            <span className="text-fg-3 block truncate text-[12px]">
+              Errors and app events, never what's said in chats
+            </span>
+          </span>
+        </Row>
+      </Group>
+      <Group title="About">
+        <Row>
+          <span className="flex-1">Version</span>
+          <span className="selectable text-fg-2">{info?.version}</span>
+        </Row>
+      </Group>
+      <Group caption="Deletes every bot, chat, routine, memory, skill, connector and setting, your gateway key and ChatGPT sign-in, and the logins on the bots' browser. Task bots' worktrees and branches go too; your repos are otherwise untouched.">
+        <Row
+          className="text-danger justify-center"
+          onClick={deleting ? undefined : () => void deleteAll()}
+        >
+          {deleting ? (
+            <>
+              <Loader2 className="animate-spin" size={15} /> Deleting…
+            </>
+          ) : (
+            "Delete all data…"
+          )}
+        </Row>
+      </Group>
+    </>
+  );
+}
+
 const closeModals = () => actions.openModal(null);
 const backToSkills = () =>
   actions.openModal({ kind: "settings", tab: "skills" });
@@ -566,6 +641,7 @@ export function SettingsModal({
           {tab === "permissions" && <Permissions />}
           {tab === "connectors" && <Connectors />}
           {tab === "skills" && <Skills />}
+          {tab === "data" && <Data />}
         </div>
       </div>
     </div>

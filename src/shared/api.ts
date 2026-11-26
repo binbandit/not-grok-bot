@@ -53,6 +53,9 @@ export type ProviderStatus =
 
 export type SubscriptionId = "claude" | "codex";
 
+/** Where the app keeps its things, for Settings → Data. */
+export type DataInfo = { dataDir: string; logFile: string; version: string };
+
 /** Pointer and keyboard input forwarded from the computer view into a bot's screen. */
 export type ScreenInput =
   | {
@@ -211,6 +214,16 @@ export type Api = {
     | { kind: "binary" }
   >;
   revealInFinder: (path: string) => Promise<void>;
+
+  /** Saves a chat as Markdown where the human picks. Null when they cancel the dialog. */
+  exportChat: (
+    conversationId: string
+  ) => Promise<{ path: string } | { error: string } | null>;
+  dataInfo: () => Promise<DataInfo>;
+  openDataFolder: () => Promise<void>;
+  revealLogs: () => Promise<void>;
+  /** Stops every bot, deletes everything the app keeps, then relaunches it on onboarding. */
+  deleteAllData: (options: { computerFiles: boolean }) => Promise<void>;
 };
 
 /** Push events from main to the renderer. */

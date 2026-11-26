@@ -536,6 +536,9 @@ export function createScreens(emit: Emit, downloadsDir: string) {
       }
       screens.clear();
     },
+
+    /** Forgets every login, cookie and cached page on the shared browser. */
+    clearBrowsingData: () => computerSession.clearData(),
   };
 }
 

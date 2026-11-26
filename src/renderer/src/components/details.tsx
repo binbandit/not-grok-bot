@@ -2,6 +2,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  FileDown,
   FileText,
   FolderGit2,
   FolderOpen,
@@ -22,7 +23,7 @@ import { useShallow } from "zustand/react/shallow";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import { BotModelRows } from "@/components/models";
-import { conversationTitle } from "@/components/sidebar";
+import { conversationTitle, exportChat } from "@/components/sidebar";
 import {
   Button,
   Chip,
@@ -791,6 +792,8 @@ function BotDetails({ bot }: { bot: Bot }) {
           </Row>
         </Group>
 
+        <ExportChatRow conversationId={`dm:${bot.id}`} />
+
         {bot.projectId ? null : (
           <Group>
             <Row
@@ -814,6 +817,17 @@ function BotDetails({ bot }: { bot: Bot }) {
         )}
       </div>
     </>
+  );
+}
+
+function ExportChatRow({ conversationId }: { conversationId: string }) {
+  return (
+    <Group>
+      <Row onClick={() => void exportChat(conversationId)}>
+        <FileDown className="text-fg-2" size={16} />
+        <span className="flex-1">Export chat…</span>
+      </Row>
+    </Group>
   );
 }
 
@@ -868,6 +882,7 @@ function GroupDetails({ conversation }: { conversation: Conversation }) {
             </Row>
           ))}
         </Group>
+        <ExportChatRow conversationId={conversation.id} />
         <Group>
           <Row
             className="text-danger justify-center"

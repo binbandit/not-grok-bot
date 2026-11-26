@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   CircleDot,
+  FileDown,
   FolderGit2,
   FolderOpen,
   MessageCircle,
@@ -32,6 +33,18 @@ export function conversationTitle(conversation: Conversation, bots: Bot[]) {
   return conversation.botIds
     .map((id) => bots.find((bot) => bot.id === id)?.name ?? "Bot")
     .join(", ");
+}
+
+/** Saves a chat as Markdown. Success is the file landing where it was saved; only a failure needs saying. */
+export async function exportChat(conversationId: string) {
+  const result = await api.exportChat(conversationId);
+  if (result && "error" in result) {
+    await confirmDialog({
+      title: "Couldn't export the chat",
+      message: result.error,
+      cancellable: false,
+    });
+  }
 }
 
 function Initials({ name }: { name: string }) {
@@ -105,6 +118,11 @@ function ConversationRow({
           void api.updateConversation(conversation.id, {
             unread: !conversation.unread,
           }),
+      },
+      {
+        label: "Export chat…",
+        icon: <FileDown size={15} />,
+        onSelect: () => void exportChat(conversation.id),
       },
       { separator: true },
       {

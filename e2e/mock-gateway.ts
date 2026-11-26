@@ -176,6 +176,13 @@ export async function startMockGateway(): Promise<{
     }
     const { messages = [], stream, model } = await body(request);
     models.push(model ?? "");
+    if (textOf(messages.at(-1)).includes("fail this turn")) {
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({ error: { message: "Mock gateway refused this" } })
+      );
+      return;
+    }
     const answer = textOf(messages.at(-1)).includes("single word")
       ? { text: "ready" }
       : reply(messages);

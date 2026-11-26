@@ -191,6 +191,10 @@ export function openStore(file: string, emit: Emit) {
     writeState(key: string, value: unknown) {
       kvPut.run(`state:${key}`, JSON.stringify(value));
     },
+    /** Closes the file for good (all data is about to be deleted). */
+    close() {
+      db.close();
+    },
     bots: collection("bots"),
     conversations: collection("conversations"),
     routines: collection("routines"),

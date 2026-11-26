@@ -15,7 +15,8 @@ export type SettingsTab =
   | "models"
   | "permissions"
   | "connectors"
-  | "skills";
+  | "skills"
+  | "data";
 
 type State = Snapshot & {
   ready: boolean;

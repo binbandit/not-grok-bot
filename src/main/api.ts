@@ -6,6 +6,7 @@ import type { Runner } from "@/agent/runner";
 import { draftSkill } from "@/agent/teach";
 import { settleWaiter } from "@/agent/waiters";
 import { addBot, freshMark, removeBot } from "@/bots";
+import { createDataControls } from "@/data";
 import { listModels, saveApiKey, testGateway } from "@/gateway";
 import { changesSince } from "@/git";
 import { isTaskBot } from "@/projects";
@@ -483,5 +484,7 @@ export function createApi(
 
     revealInFinder: (path) =>
       shell.showItemInFolder(knownFolder(path).resolvePath(path)),
+
+    ...createDataControls(services, runner),
   };
 }

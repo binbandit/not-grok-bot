@@ -1,10 +1,12 @@
-import { useEffect } from "react";
+import { Check } from "lucide-react";
+import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { cx } from "@/components/ui";
 
-// An alert-style confirmation, in the app's own look. Await `confirmDialog(...)`.
+// An alert-style confirmation, in the app's own look. Await `confirmDialog(...)`,
+// or `confirmWithOption(...)` when the answer comes with a checkbox.
 
-type Request = {
+type Options = {
   title: string;
   message?: string;
   confirmLabel?: string;
@@ -12,7 +14,13 @@ type Request = {
   /** Omit the Cancel button for plain notices. */
   cancellable?: boolean;
   danger?: boolean;
-  resolve: (confirmed: boolean) => void;
+};
+
+type Request = Options & {
+  /** A checkbox label; unticked to start. */
+  option?: string;
+  /** Null when cancelled. */
+  resolve: (answer: { checked: boolean } | null) => void;
 };
 
 /** About as many characters as fit on one of two side-by-side buttons. */
@@ -22,9 +30,22 @@ const useDialog = create<{ request: Request | null }>()(() => ({
   request: null,
 }));
 
-export function confirmDialog(
-  options: Omit<Request, "resolve">
-): Promise<boolean> {
+export function confirmDialog(options: Options): Promise<boolean> {
+  return new Promise((resolve) =>
+    useDialog.setState({
+      request: {
+        cancellable: true,
+        ...options,
+        resolve: (answer) => resolve(answer !== null),
+      },
+    })
+  );
+}
+
+/** Resolves null when cancelled, otherwise whether the checkbox was ticked. */
+export function confirmWithOption(
+  options: Options & { option: string }
+): Promise<{ checked: boolean } | null> {
   return new Promise((resolve) =>
     useDialog.setState({ request: { cancellable: true, ...options, resolve } })
   );
@@ -32,6 +53,7 @@ export function confirmDialog(
 
 export function DialogHost() {
   const request = useDialog((state) => state.request);
+  const [checked, setChecked] = useState(false);
 
   useEffect(() => {
     if (!request) {
@@ -42,20 +64,22 @@ export function DialogHost() {
         event.preventDefault();
         event.stopPropagation();
         useDialog.setState({ request: null });
-        request.resolve(event.key === "Enter");
+        setChecked(false);
+        request.resolve(event.key === "Enter" ? { checked } : null);
       }
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () =>
       window.removeEventListener("keydown", onKey, { capture: true });
-  }, [request]);
+  }, [request, checked]);
 
   if (!request) {
     return null;
   }
   const answer = (confirmed: boolean) => {
     useDialog.setState({ request: null });
-    request.resolve(confirmed);
+    setChecked(false);
+    request.resolve(confirmed ? { checked } : null);
   };
   const confirmLabel = request.confirmLabel ?? "OK";
   // Like an iOS alert, buttons whose labels won't fit side by side stack, the action on top.
@@ -75,6 +99,27 @@ export function DialogHost() {
           <p className="text-fg-2 mt-1.5 text-[13px] leading-snug">
             {request.message}
           </p>
+        ) : null}
+        {request.option ? (
+          <label className="bg-surface hover:bg-surface-strong mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] leading-snug transition">
+            <input
+              checked={checked}
+              className="peer sr-only"
+              onChange={(event) => setChecked(event.target.checked)}
+              type="checkbox"
+            />
+            <span
+              className={cx(
+                "flex size-[18px] shrink-0 items-center justify-center rounded-md transition peer-focus-visible:ring-2 peer-focus-visible:ring-link/60",
+                checked
+                  ? "bg-accent text-accent-fg"
+                  : "bg-raised ring-1 ring-line"
+              )}
+            >
+              {checked ? <Check size={12} strokeWidth={3} /> : null}
+            </span>
+            {request.option}
+          </label>
         ) : null}
         <div className={cx("mt-4 flex gap-2", stacked && "flex-col-reverse")}>
           {request.cancellable ? (
