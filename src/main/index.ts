@@ -28,7 +28,7 @@ import { serveLocalApi } from "@/local-api/server";
 import { log, openLog } from "@/logs";
 import { homeFolder, safeModeRequested } from "@/mods/home";
 import { modsMenu } from "@/mods/menu";
-import { registerModScheme } from "@/mods/protocol";
+import { keepWindowFilesToApp, registerModScheme } from "@/mods/protocol";
 import { createMods } from "@/mods/runtime";
 import { createProjects } from "@/projects";
 import { createScheduler } from "@/scheduler";
@@ -325,6 +325,7 @@ app.whenReady().then(async () => {
   if (process.platform === "darwin") {
     app.dock?.setIcon(nativeImage.createFromPath(ICON));
   }
+  keepWindowFilesToApp(join(import.meta.dirname, "../renderer"));
   // Mods hear what the window hears (new messages, bots changing, turns ending), once they're set up.
   let observeForMods: Emit = () => undefined;
   const store = openStore(

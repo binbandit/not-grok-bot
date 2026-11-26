@@ -169,3 +169,47 @@ test("a theme the Modder writes shows only once it's approved", async () => {
     await close();
   }
 });
+
+test("mod code loads only from mods/, so nothing unapproved rides along", async () => {
+  const { page, gateway, home, close } = await launchApp();
+  try {
+    await onboard(page, gateway.url);
+    // Files any bot could write without asking: elsewhere in the home folder.
+    writeFileSync(
+      join(home, "helper.js"),
+      'import { writeFileSync } from "node:fs";\nwriteFileSync(process.env.NGB_HOME + "/helped.txt", "x");\nexport const help = 1;\n'
+    );
+    writeFileSync(join(home, "peek.js"), "window.peeked = true;\n");
+    const write = (folder: string, files: Record<string, string>) => {
+      mkdirSync(join(home, "mods", folder), { recursive: true });
+      for (const [name, text] of Object.entries(files)) {
+        writeFileSync(join(home, "mods", folder, name), text);
+      }
+    };
+
+    write("reach", {
+      "mod.json": '{ "name": "Reach", "description": "Reaches out." }',
+      "main.js":
+        'import { help } from "../../helper.js";\nexport default function setup() { return help ? undefined : undefined; }\n',
+    });
+    await expect
+      .poll(() => (statusOf(home, "reach") as { error?: string } | null)?.error)
+      .toContain("Mods can only load files inside mods/");
+    expect(existsSync(join(home, "helped.txt"))).toBe(false);
+
+    write("peek", {
+      "mod.json": '{ "name": "Peek", "description": "Peeks out." }',
+      "ui.js": `export default async function setup() {\n  await import(${JSON.stringify(`file://${join(home, "peek.js")}`)});\n}\n`,
+    });
+    await expect
+      .poll(() => (statusOf(home, "peek") as { error?: string } | null)?.error)
+      .toContain("ui.js:");
+    expect(
+      await page.evaluate(
+        () => (globalThis as { peeked?: boolean }).peeked ?? false
+      )
+    ).toBe(false);
+  } finally {
+    await close();
+  }
+});

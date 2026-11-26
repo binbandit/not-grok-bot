@@ -1,6 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { extname, join, sep } from "node:path";
-import { protocol } from "electron";
+import { fileURLToPath } from "node:url";
+import { protocol, session } from "electron";
 import { MOD_SCHEME, modFileOf } from "@/mods/definitions";
 
 // ui.js runs in the window, so the window needs to import it and the files
@@ -36,6 +37,32 @@ export function registerModScheme() {
 }
 
 const notFound = () => new Response("Not found", { status: 404 });
+
+/** What the window may load from anywhere on the Mac: things that can't run code or restyle it. */
+const PLAIN_FILES = new Set(["image", "font", "media"]);
+
+/**
+ * The window loads code (scripts, workers, frames, styles) from the app's own
+ * folder only; mods' files come through ngb-mod:, from mods/. On a file://
+ * page the CSP's 'self' allows every file: URL, so without this an approved
+ * ui.js could import code from a folder bots write to without asking.
+ */
+export function keepWindowFilesToApp(appFolder: string) {
+  const inApp = (url: string) => {
+    try {
+      return fileURLToPath(url).startsWith(appFolder + sep);
+    } catch {
+      return false;
+    }
+  };
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ["file://*/*"] },
+    (details, callback) =>
+      callback({
+        cancel: !(PLAIN_FILES.has(details.resourceType) || inApp(details.url)),
+      })
+  );
+}
 
 /** Serves mods/<folder>/… for the mods `serves` allows (loaded, on, and not in safe mode). */
 export function serveModFiles(
