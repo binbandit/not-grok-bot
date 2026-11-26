@@ -21,18 +21,21 @@ export const EFFORT_NAMES: Record<Effort, string> = {
   max: "Max",
 };
 
+/** The team's model on a provider: the one picked for it in Settings → Models. */
+export const teamModel = (
+  settings: Settings,
+  provider: ProviderId
+): ModelRef =>
+  provider === "gateway"
+    ? { provider, model: settings.gateway.model }
+    : { provider, ...settings[provider] };
+
 /** The model a bot thinks with: its own choice, or the team's default. */
 export function modelFor(
   settings: Settings,
   bot?: Pick<Bot, "model">
 ): ModelRef {
-  if (bot?.model) {
-    return bot.model;
-  }
-  const { provider } = settings;
-  return provider === "gateway"
-    ? { provider, model: settings.gateway.model }
-    : { provider, ...settings[provider] };
+  return bot?.model ?? teamModel(settings, settings.provider);
 }
 
 /** "Claude · Opus · High effort", "ChatGPT", or a gateway's model ID. */

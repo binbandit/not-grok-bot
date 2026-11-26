@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Events } from "@/shared/api";
+import type { UsageEntry } from "@/shared/plans";
 import type {
   ApprovalRule,
   Bot,
@@ -45,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
     hasApiKey: false,
   },
   provider: "gateway",
+  fallback: [],
   claude: { model: "default" },
   codex: { model: "" },
   copilot: { model: "" },
@@ -113,6 +115,31 @@ export function openStore(file: string, emit: Emit) {
   const itemsSearch = db.prepare(
     "SELECT data FROM items WHERE json_extract(data, '$.kind') IN ('user', 'bot') AND json_extract(data, '$.text') LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 40"
   );
+
+  // Usage adds up per day, provider and bot, so a busy team's thousands of
+  // turns a day stay a few hundred rows.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS usage (
+      day TEXT NOT NULL, provider TEXT NOT NULL, bot_id TEXT NOT NULL, project_id TEXT,
+      turns INTEGER NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+      premium_requests REAL NOT NULL,
+      PRIMARY KEY (day, provider, bot_id)
+    );
+  `);
+  const usageAdd = db.prepare(`
+    INSERT INTO usage (day, provider, bot_id, project_id, turns, input_tokens, output_tokens, premium_requests)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (day, provider, bot_id) DO UPDATE SET
+      project_id = excluded.project_id,
+      turns = turns + excluded.turns,
+      input_tokens = input_tokens + excluded.input_tokens,
+      output_tokens = output_tokens + excluded.output_tokens,
+      premium_requests = premium_requests + excluded.premium_requests
+  `);
+  const usageOn = db.prepare(
+    "SELECT day, provider, bot_id AS botId, project_id AS projectId, turns, input_tokens AS inputTokens, output_tokens AS outputTokens, premium_requests AS premiumRequests FROM usage WHERE day = ?"
+  );
+  const usagePrune = db.prepare("DELETE FROM usage WHERE day < ?");
 
   const parse = <T>(row: unknown) =>
     JSON.parse((row as { data: string }).data) as T;
@@ -213,6 +240,22 @@ export function openStore(file: string, emit: Emit) {
     },
     writeState(key: string, value: unknown) {
       kvPut.run(`state:${key}`, JSON.stringify(value));
+    },
+    usage: {
+      add: (entry: UsageEntry) =>
+        usageAdd.run(
+          entry.day,
+          entry.provider,
+          entry.botId,
+          entry.projectId,
+          entry.turns,
+          entry.inputTokens,
+          entry.outputTokens,
+          entry.premiumRequests
+        ),
+      on: (day: string) => usageOn.all(day) as UsageEntry[],
+      /** Forgets days before `day`. */
+      prune: (day: string) => usagePrune.run(day),
     },
     /** Closes the file for good (all data is about to be deleted). */
     close() {

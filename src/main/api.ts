@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { dialog, shell } from "electron";
 
+import { createProviderChecks } from "@/agent/engines/checks";
+import { createPlans } from "@/agent/engines/plans";
 import type { Runner } from "@/agent/runner";
 import { draftSkill } from "@/agent/teach";
 import { settleWaiter } from "@/agent/waiters";
@@ -38,6 +40,8 @@ export function createApi(
   }
 ): Handlers {
   const { store, chat, screens, workspace } = services;
+  const plans = createPlans(store);
+  const checks = createProviderChecks(services.engines, plans);
 
   /** The bot folder a path belongs to; the renderer may only touch files inside one. */
   const knownFolder = (path: string) => {
@@ -104,7 +108,9 @@ export function createApi(
     },
 
     testGateway: (draft) => testGateway(store, draft),
-    providerStatus: (provider) => services.engines[provider].status(),
+    providerStatus: (provider) => checks.status(provider),
+    detectProviders: () => checks.detect(),
+    plans: () => plans.info(),
     signInCodex: () => services.engines.codex.signIn(),
     signOutCodex: () => services.engines.codex.signOut(),
     signInClaude: () => services.engines.claude.signIn(),

@@ -4,6 +4,7 @@ import type { ProjectRole } from "@/agent/instructions";
 import { buildInstructions } from "@/agent/instructions";
 import { PAUSED, pausedMidway, stoppingWhenPaused } from "@/agent/pause";
 import { createProjectTools } from "@/agent/project-tools";
+import { createProviderTurns } from "@/agent/provider-turns";
 import type { RoutineRun } from "@/agent/routine-runs";
 import { createRoutineTools, startRoutineRun } from "@/agent/routine-runs";
 import { createThoughts } from "@/agent/thoughts";
@@ -18,12 +19,10 @@ import {
 } from "@/agent/turns";
 import type { Chat } from "@/chat";
 import { describeError } from "@/errors";
-import { log as appLog } from "@/logs";
 import { isTaskBot } from "@/projects";
 import type { Services } from "@/services";
 import { findMentions } from "@/shared/mentions";
-import { modelFor } from "@/shared/models";
-import type { Bot, BotItem, Item, Routine } from "@/shared/types";
+import type { Bot, BotItem, Item, ModelRef, Routine } from "@/shared/types";
 import { directConversationId } from "@/store";
 
 const HISTORY_ITEMS = 80;
@@ -120,6 +119,8 @@ export function createRunner(services: Services) {
   const log = createTurnLog(store);
   /** What the last session left unfinished, read before this one adds anything. */
   const leftOver = log.entries();
+  // Hands a turn to the next provider in the team's order when one turns it away.
+  const providerTurns = createProviderTurns(store, chat);
   /** Set when the app quits: interrupted jobs stay logged, to resume next launch. */
   let quitting = false;
   /** While paused, queued turns wait and running ones stop at their next step (see pause.ts). */
@@ -228,9 +229,10 @@ export function createRunner(services: Services) {
     };
   }
 
-  /** Everything a run needs from the store, or why it can't start. */
+  /** Everything a run on `model` needs from the store, or why it can't start. */
   async function prepare(
     bot: Bot,
+    { provider, model, effort }: ModelRef,
     conversationId: string,
     trigger: string | null,
     signal: AbortSignal,
@@ -240,7 +242,6 @@ export function createRunner(services: Services) {
     job?: LoggedJob
   ): Promise<{ engine: Engine; request: TurnRequest }> {
     const settings = store.settings();
-    const { provider, model, effort } = modelFor(settings, bot);
     // Claude and ChatGPT models always see images; a gateway model only if it says so.
     const vision = provider !== "gateway" || settings.gateway.vision;
     const bots = store.bots.all();
@@ -357,53 +358,56 @@ export function createRunner(services: Services) {
     const thoughts = createThoughts(chat, conversationId, bot.id);
     setWorking(conversationId, bot.id, 1);
     try {
-      const { engine, request } = await prepare(
+      await providerTurns.run({
         bot,
         conversationId,
-        trigger,
         signal,
-        chain,
-        routineRun,
-        pausable,
-        job
-      );
-      for await (const part of engine.stream(request)) {
-        switch (part.type) {
-          case "text-delta":
-            // Thoughts sit above the reply they led to; any after it get their own line.
-            if (part.text.trim()) {
-              thoughts.finish();
-            }
-            bubbles.append(part.text);
-            break;
-          case "text-end":
-            bubbles.finish();
-            break;
-          case "reasoning-start":
-            thoughts.start();
-            break;
-          case "reasoning-delta":
-            thoughts.append(part.text);
-            break;
-          case "reasoning-end":
-            thoughts.end();
-            break;
-        }
-      }
+        prepare: (model, note) =>
+          prepare(
+            bot,
+            model,
+            conversationId,
+            [trigger, note].filter(Boolean).join("\n\n") || null,
+            signal,
+            chain,
+            routineRun,
+            pausable,
+            job
+          ),
+        onPart: (part) => {
+          switch (part.type) {
+            case "text-delta":
+              // Thoughts sit above the reply they led to; any after it get their own line.
+              if (part.text.trim()) {
+                thoughts.finish();
+              }
+              bubbles.append(part.text);
+              break;
+            case "text-end":
+              bubbles.finish();
+              break;
+            case "reasoning-start":
+              thoughts.start();
+              break;
+            case "reasoning-delta":
+              thoughts.append(part.text);
+              break;
+            case "reasoning-end":
+              thoughts.end();
+              break;
+          }
+        },
+        onCutOff: () => {
+          thoughts.finish();
+          bubbles.finish();
+        },
+      });
     } catch (error) {
       thoughts.finish();
       bubbles.finish();
       // Quitting and pausing aren't the human pressing Stop: the turn picks up later.
       if (signal.aborted && (quitting || signal.reason === PAUSED)) {
         return bubbles.texts.join("\n\n");
-      }
-      if (!signal.aborted) {
-        const { provider, model } = modelFor(store.settings(), bot);
-        appLog.error(
-          "turn",
-          `${bot.name}'s turn failed on ${provider} (${model || "default model"}): ${describeError(error)}`,
-          error
-        );
       }
       chat.post(
         signal.aborted

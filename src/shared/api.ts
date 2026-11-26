@@ -6,6 +6,7 @@ import type {
   SharePlan,
   ShareRequest,
 } from "@/shared/packs";
+import type { PlansInfo } from "@/shared/plans";
 import type { ProjectPolicy } from "@/shared/policy";
 import type { TeammateTemplateId } from "@/shared/teammate-templates";
 import type {
@@ -179,6 +180,7 @@ export type Api = {
         | "commandPolicy"
         | "onboarded"
         | "provider"
+        | "fallback"
         | "claude"
         | "codex"
         | "copilot"
@@ -188,6 +190,10 @@ export type Api = {
   ) => Promise<void>;
   saveGateway: (draft: GatewayDraft) => Promise<void>;
   providerStatus: (provider: SubscriptionId) => Promise<ProviderStatus>;
+  /** Looks for Claude Code, Codex and Copilot CLI on this Mac, and whether each is signed in. */
+  detectProviders: () => Promise<Record<SubscriptionId, ProviderStatus>>;
+  /** Today's usage per provider, project and bot, and what's known of each plan's limits. */
+  plans: () => Promise<PlansInfo>;
   /** Signs in to ChatGPT for Codex in the browser; resolves once it's done. */
   signInCodex: () => Promise<{ ok: true } | { error: string }>;
   /** Signs Codex out of ChatGPT, so another account can sign in. */

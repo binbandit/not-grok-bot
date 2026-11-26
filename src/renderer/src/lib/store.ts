@@ -57,6 +57,7 @@ export const useStore = create<State>()(() => ({
       hasApiKey: false,
     },
     provider: "gateway",
+    fallback: [],
     claude: { model: "default" },
     codex: { model: "" },
     copilot: { model: "" },

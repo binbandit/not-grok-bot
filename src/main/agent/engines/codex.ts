@@ -139,6 +139,49 @@ function turnPart(
   }
 }
 
+const count = (value: unknown) => (typeof value === "number" ? value : 0);
+
+/** A thread's tokens so far, from `thread/tokenUsage/updated`. */
+function tokensOf(params: Record<string, unknown>) {
+  const total = record(record(params.tokenUsage).total);
+  return { input: count(total.inputTokens), output: count(total.outputTokens) };
+}
+
+/** The plan's current window (the shorter one, which runs out first), from `account/rateLimits/updated`. */
+function windowOf(params: Record<string, unknown>): TurnPart | null {
+  const limits = record(params.rateLimits);
+  const window = record(limits.primary ?? limits.secondary);
+  return typeof window.resetsAt === "number"
+    ? {
+        type: "window",
+        resetsAt: window.resetsAt * 1000,
+        usedPercent:
+          typeof window.usedPercent === "number" ? window.usedPercent : null,
+      }
+    : null;
+}
+
+/**
+ * What Codex says about the plan as a turn goes: the thread's tokens so far
+ * (passed on as what's new since the last report) and the account's limits.
+ */
+function planReader() {
+  let counted = { input: 0, output: 0 };
+  return (method: string, params: Record<string, unknown>): TurnPart | null => {
+    if (method === "thread/tokenUsage/updated") {
+      const tokens = tokensOf(params);
+      const part: TurnPart = {
+        type: "usage",
+        inputTokens: Math.max(0, tokens.input - counted.input),
+        outputTokens: Math.max(0, tokens.output - counted.output),
+      };
+      counted = tokens;
+      return part;
+    }
+    return method === "account/rateLimits/updated" ? windowOf(params) : null;
+  };
+}
+
 /** A failed turn's error, as Codex reports it in notifications. */
 function turnError(value: unknown, fallback: string): CodexTurnError {
   const error = record(value);
@@ -212,7 +255,7 @@ export function createCodexEngine(home: string, version: string) {
             .then(({ rateLimits }) => rateLimits)
             .catch(() => null)
         : null;
-    return new Error(codexFailure(error, limits));
+    return codexFailure(error, limits);
   }
 
   async function* stream(request: TurnRequest): AsyncGenerator<TurnPart> {
@@ -237,6 +280,12 @@ export function createCodexEngine(home: string, version: string) {
     // After ask_user the bot waits for the human, so whatever it starts next is cut off.
     let waitingOnHuman = false;
     const events = channel<Notification>();
+    // The account's rate limits aren't the thread's, so they're heard server-wide.
+    const unlisten = codex.listen((notification) => {
+      if (notification.method === "account/rateLimits/updated") {
+        events.push(notification);
+      }
+    });
     const detach = codex.attach(thread.id, {
       notify: (notification) => events.push(notification),
       fail: (error) => events.end(error),
@@ -288,12 +337,13 @@ export function createCodexEngine(home: string, version: string) {
       if (request.signal.aborted) {
         interrupt();
       }
+      const readPlan = planReader();
       for await (const { method, params } of events) {
         if (waitingOnHuman && method === "item/started") {
           interrupt();
           break;
         }
-        const part = turnPart(method, params);
+        const part = turnPart(method, params) ?? readPlan(method, params);
         if (part) {
           yield part;
         } else if (method === "error" && params.willRetry === false) {
@@ -315,6 +365,7 @@ export function createCodexEngine(home: string, version: string) {
     } finally {
       request.signal.removeEventListener("abort", interrupt);
       detach();
+      unlisten();
     }
   }
 

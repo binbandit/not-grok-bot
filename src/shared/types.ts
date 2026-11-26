@@ -465,6 +465,8 @@ export type Settings = {
   textSize: number;
   /** Which provider bots think with unless they have a model of their own. */
   provider: ProviderId;
+  /** Who takes a turn, in order, when `provider` can't (a plan's limit, a rate limit, a sign-in). */
+  fallback: ProviderId[];
   gateway: GatewaySettings;
   /** "default" lets Claude Code pick the recommended model for the plan. */
   claude: { model: string; effort?: Effort };

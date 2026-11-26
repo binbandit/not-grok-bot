@@ -34,6 +34,12 @@ export function createGatewayEngine(store: Store): Engine {
           part.type === "reasoning-end"
         ) {
           yield { type: part.type };
+        } else if (part.type === "finish") {
+          yield {
+            type: "usage",
+            inputTokens: part.totalUsage.inputTokens ?? 0,
+            outputTokens: part.totalUsage.outputTokens ?? 0,
+          };
         } else if (part.type === "error") {
           throw part.error;
         }

@@ -26,11 +26,7 @@ import {
   runTool,
   transcript,
 } from "@/agent/engines/bridge";
-import {
-  CLAUDE_SIGNED_OUT,
-  claudeFailure,
-  SIGNED_OUT_ERROR,
-} from "@/agent/engines/failures";
+import { claudeFailure, SIGNED_OUT_ERROR } from "@/agent/engines/failures";
 import type {
   SubscriptionEngine,
   TurnPart,
@@ -157,6 +153,8 @@ function baseOptions(model: string, instructions: string, cwd?: string) {
   };
 }
 
+type ResultMessage = Extract<SDKMessage, { type: "result" }>;
+
 /**
  * Keeps what a turn's stream says about its API calls and the plan's limits,
  * since a failed result alone doesn't say when the plan resets. `onSignedOut`
@@ -173,18 +171,47 @@ function failureWatch(onSignedOut: () => void) {
         ({ error } = message);
       }
     },
-    explain(message: Extract<SDKMessage, { type: "result" }>) {
+    explain(message: ResultMessage) {
       const detail =
         message.subtype === "success"
           ? message.result
           : message.errors.join("\n") || message.subtype;
-      const explained = claudeFailure({ detail, error, limit });
-      if (explained === CLAUDE_SIGNED_OUT) {
+      const failure = claudeFailure({ detail, error, limit });
+      if (failure.refusal === "signed-out") {
         onSignedOut();
       }
-      return explained;
+      return failure;
     },
   };
+}
+
+/** What a turn's model calls used, from its result: every model, with cache reads and writes as input. */
+function usageOf({ modelUsage }: ResultMessage): TurnPart {
+  const models = Object.values(modelUsage ?? {});
+  return {
+    type: "usage",
+    inputTokens: models.reduce(
+      (sum, model) =>
+        sum +
+        model.inputTokens +
+        model.cacheReadInputTokens +
+        model.cacheCreationInputTokens,
+      0
+    ),
+    outputTokens: models.reduce((sum, model) => sum + model.outputTokens, 0),
+  };
+}
+
+/**
+ * When the plan's five-hour window resets, from Claude Code's rate limit
+ * news. Longer windows and refusals (a failure says those) are left out.
+ */
+function windowOf(info: SDKRateLimitInfo): TurnPart | null {
+  return info.resetsAt &&
+    info.status !== "rejected" &&
+    (info.rateLimitType ?? "five_hour") === "five_hour"
+    ? { type: "window", resetsAt: info.resetsAt * 1000, usedPercent: null }
+    : null;
 }
 
 /** The open content blocks that reach the chat, by index: replies and thinking. */
@@ -348,12 +375,16 @@ export function createClaudeEngine() {
             if (part) {
               yield part;
             }
-          } else if (
-            message.type === "result" &&
-            message.is_error &&
-            !request.signal.aborted
-          ) {
-            throw new Error(failures.explain(message));
+          } else if (message.type === "rate_limit_event") {
+            const window = windowOf(message.rate_limit_info);
+            if (window) {
+              yield window;
+            }
+          } else if (message.type === "result") {
+            yield usageOf(message);
+            if (message.is_error && !request.signal.aborted) {
+              throw failures.explain(message);
+            }
           }
         }
       } finally {
@@ -372,7 +403,7 @@ export function createClaudeEngine() {
         failures.see(message);
         if (message.type === "result") {
           if (message.is_error || message.subtype !== "success") {
-            throw new Error(failures.explain(message));
+            throw failures.explain(message);
           }
           answer = message.result;
         }

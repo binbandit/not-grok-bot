@@ -191,9 +191,27 @@ function eventQueue() {
   };
 }
 
+type UsageData = Extract<SessionEvent, { type: "assistant.usage" }>["data"];
+
 /**
- * Turns a session's events into the chat's parts. Text and reasoning stream in
- * as deltas; a model that doesn't stream still sends the whole message.
+ * What one model call used. A call that carries the human's prompt costs
+ * premium requests (its model's multiplier); the follow-ups after tool calls
+ * don't. Older versions don't say who started a call, so theirs count.
+ */
+const usageOf = (data: UsageData): TurnPart => ({
+  type: "usage",
+  inputTokens: data.inputTokens ?? 0,
+  outputTokens: data.outputTokens ?? 0,
+  premiumRequests:
+    data.initiator === undefined || data.initiator === "user"
+      ? (data.cost ?? 0)
+      : 0,
+});
+
+/**
+ * Turns a session's events into the turn's parts. Text and reasoning stream in
+ * as deltas; a model that doesn't stream still sends the whole message. Each
+ * model call also says what it used.
  */
 function partsReader() {
   const reasoning = new Set<string>();
@@ -221,6 +239,9 @@ function partsReader() {
       case "assistant.message_delta":
         streamed.add(event.data.messageId);
         yield { type: "text-delta", text: event.data.deltaContent };
+        break;
+      case "assistant.usage":
+        yield usageOf(event.data);
         break;
       case "assistant.message": {
         const { messageId, content } = event.data;
@@ -288,17 +309,14 @@ function explained(error: unknown) {
   if (typeof data?.errorType !== "string") {
     return error;
   }
-  return new Error(
-    copilotFailure({
-      errorType: data.errorType,
-      errorCode:
-        typeof data.errorCode === "string" ? data.errorCode : undefined,
-      statusCode:
-        typeof data.statusCode === "number" ? data.statusCode : undefined,
-      message:
-        typeof data.message === "string" ? data.message : describeError(error),
-    })
-  );
+  return copilotFailure({
+    errorType: data.errorType,
+    errorCode: typeof data.errorCode === "string" ? data.errorCode : undefined,
+    statusCode:
+      typeof data.statusCode === "number" ? data.statusCode : undefined,
+    message:
+      typeof data.message === "string" ? data.message : describeError(error),
+  });
 }
 
 export function createCopilotEngine(home: string, version: string) {
@@ -407,7 +425,7 @@ export function createCopilotEngine(home: string, version: string) {
           }
         } else if (event.type === "session.error") {
           if (!request.signal.aborted) {
-            throw new Error(copilotFailure(event.data));
+            throw copilotFailure(event.data);
           }
         } else if (event.type === "session.idle") {
           break;
