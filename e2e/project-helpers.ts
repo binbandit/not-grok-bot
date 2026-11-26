@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
+import type { FakeGitHub } from "./fake-gh/gh";
 
 // Repos and chiefs for the project specs.
 
@@ -26,6 +27,55 @@ export function scratchRepo() {
   git("commit", "-qm", "init");
   return { repo, git };
 }
+
+/**
+ * A scratch repo whose origin is a bare repo standing in for GitHub, with
+ * e2e/fake-gh as its `gh`. `launch` goes to launchApp; `github` reads and changes
+ * what the fake GitHub says.
+ */
+export function githubRepo() {
+  const scratch = scratchRepo();
+  const origin = mkdtempSync(join(tmpdir(), "ngb-origin-"));
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  scratch.git("remote", "add", "origin", origin);
+  scratch.git("push", "-q", "-u", "origin", "main");
+  const state = join(origin, "fake-gh.json");
+  const initial: FakeGitHub = { origin, prs: [], checks: {}, calls: [] };
+  writeFileSync(state, JSON.stringify(initial));
+  const read = () => JSON.parse(readFileSync(state, "utf8")) as FakeGitHub;
+  return {
+    ...scratch,
+    origin,
+    /** For launchApp: the fake gh on the app's PATH, and where it keeps what GitHub says. */
+    launch: {
+      path: [join(import.meta.dirname, "fake-gh")],
+      env: { FAKE_GH_STATE: state },
+    },
+    github: {
+      read,
+      change(patch: (current: FakeGitHub) => void) {
+        const current = read();
+        patch(current);
+        writeFileSync(state, JSON.stringify(current));
+      },
+      /** A file's contents on origin's main. */
+      onMain: (file: string) =>
+        execFileSync("git", ["--git-dir", origin, "show", `main:${file}`], {
+          encoding: "utf8",
+        }),
+    },
+  };
+}
+
+/** Runs the app's regular sweep now: merges, checks, retirements and the queue. */
+export const sweep = (page: Page) =>
+  page.evaluate(() =>
+    (
+      globalThis as unknown as {
+        ngb: { invoke: (method: string) => Promise<unknown> };
+      }
+    ).ngb.invoke("checkMerges")
+  );
 
 /** Adds a scratch repo as a project; its chief studies it, then its chat opens with a hello. */
 export async function addProject(
