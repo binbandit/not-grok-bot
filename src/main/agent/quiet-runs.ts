@@ -26,7 +26,9 @@ const TRACE_ICONS = new Set<EventIcon>([
   "connector",
 ]);
 const isTrace = (item: Item) =>
-  item.kind === "bot" || (item.kind === "event" && TRACE_ICONS.has(item.icon));
+  item.kind === "bot" ||
+  item.kind === "thoughts" ||
+  (item.kind === "event" && TRACE_ICONS.has(item.icon));
 
 /** The latest turn's prompt for a routine run: its notes from last time, and how to stay quiet. */
 export function routineTrigger(routine: Routine, human: string): string {

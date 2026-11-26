@@ -67,6 +67,32 @@ describe("isQuietRun", () => {
     ).toBe(true);
   });
 
+  test("a reasoning model's thoughts fold away with the rest of a quiet run", () => {
+    const thought: Item = {
+      ...base(),
+      kind: "thoughts",
+      botId: "b1",
+      text: "Main's last run passed; nothing new.",
+      durationMs: 900,
+    };
+    const items = [start, thought, ran];
+    expect(isQuietRun({ saidNothingNew: true, items, aborted: false })).toBe(
+      true
+    );
+    const fold = foldQuietRun({
+      routine,
+      checked: "CI",
+      items,
+      startId: start.id,
+      chat: items,
+      at: 0,
+    });
+    expect(fold.remove).toContain(thought.id);
+    expect(fold.line.quietRun?.steps).toEqual([
+      { icon: "terminal", text: "Ran gh run list --branch main" },
+    ]);
+  });
+
   test("a message without nothing_to_report is news", () => {
     expect(
       isQuietRun({

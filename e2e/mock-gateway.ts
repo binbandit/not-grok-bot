@@ -30,6 +30,24 @@ const textOf = (message: Message | undefined) =>
     ? message.content
     : (message?.content ?? []).map((part) => part.text ?? "").join("");
 
+/** Routine checks: one looks, notes what it saw and stays quiet; one finds news. */
+function routineCheck(last: string, step: number): Reply | null {
+  if (last.includes("Check for news: none")) {
+    const plan: Reply[] = [
+      { tool: "run_command", args: { command: "git status" } },
+      { tool: "save_routine_state", args: { state: "last main run: 9912" } },
+      { tool: "nothing_to_report", args: { checked: "CI on main" } },
+    ];
+    return plan[Math.floor(step / 2)] ?? { text: "" };
+  }
+  if (last.includes("Check for news: some")) {
+    return step === 0
+      ? { tool: "run_command", args: { command: "git status" } }
+      : { text: "Main is red: the build job fails at Run tests." };
+  }
+  return null;
+}
+
 /** The script: what the "model" says given the conversation so far. */
 function reply(messages: Message[]): Reply {
   const last = textOf(messages.findLast((message) => message.role === "user"));
@@ -44,19 +62,9 @@ function reply(messages: Message[]): Reply {
   if (last.toLowerCase().includes("take your time")) {
     return { hold: true };
   }
-  // Routine checks: one looks, notes what it saw and stays quiet; one finds news.
-  if (last.includes("Check for news: none")) {
-    const plan: Reply[] = [
-      { tool: "run_command", args: { command: "git status" } },
-      { tool: "save_routine_state", args: { state: "last main run: 9912" } },
-      { tool: "nothing_to_report", args: { checked: "CI on main" } },
-    ];
-    return plan[Math.floor(step / 2)] ?? { text: "" };
-  }
-  if (last.includes("Check for news: some")) {
-    return step === 0
-      ? { tool: "run_command", args: { command: "git status" } }
-      : { text: "Main is red: the build job fails at Run tests." };
+  const check = routineCheck(last, step);
+  if (check) {
+    return check;
   }
   // The human asked a task bot to fix a merge conflict: update, take both lines, commit.
   if (last.includes("Run update_branch")) {
