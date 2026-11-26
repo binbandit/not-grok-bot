@@ -7,7 +7,7 @@ import {
 import { ShareSheet } from "@/components/share-bot";
 import { api } from "@/lib/bridge";
 import { usePackSheet } from "@/lib/packs";
-import { PACK_EXTENSION } from "@/shared/packs";
+import { MAX_PACK_BYTES, PACK_EXTENSION } from "@/shared/packs";
 
 const hasFiles = (event: DragEvent) =>
   event.dataTransfer?.types.includes("Files") ?? false;
@@ -32,12 +32,15 @@ function usePackDrop() {
       const file = [...(event.dataTransfer?.files ?? [])].find((candidate) =>
         candidate.name.toLowerCase().endsWith(`.${PACK_EXTENSION}`)
       );
-      if (file) {
-        void file
-          .text()
-          .then((text) => api.readPack(text, file.name))
-          .then(previewPack);
+      if (!file) {
+        return;
       }
+      // Main says no to anything this big too, but there's no point reading it in.
+      void (
+        file.size > MAX_PACK_BYTES
+          ? Promise.resolve({ error: "This file is too big to be a bot pack." })
+          : file.text().then((text) => api.readPack(text, file.name))
+      ).then(previewPack);
     };
     window.addEventListener("dragover", over);
     window.addEventListener("drop", drop);

@@ -25,6 +25,70 @@ The home folder (`~/.config/not-grok-bot`, or `NGB_HOME`) is the app's interface
 - **Settings → Mods** lists mods with their status and turns them on and off. Hold Option while opening the app (or set `NGB_SAFE_MODE=1`) to start without any mods or `theme.css`.
 - Mods run with full access to your Mac, so only add ones you trust. The **Modder** bot works in the home folder: ask it for a change and it writes the mod and checks its status.
 
+### Bot packs: share teammates as files
+
+Share a bot the way you share dotfiles. **Share bot…** in its details saves a `.ngbbot` file: who it is (name, job, mark, instructions), the model it thinks with, its routines, the connectors it uses, and the skills and mods it relies on (the ones it cites are ticked; add or drop others). What it remembers stays out unless you tick **Include what it remembers**.
+
+- **No secrets travel.** Connector keys, tokens, URL passwords and secret-looking environment values become placeholders like `{{secret:GITHUB_TOKEN}}`, and well-known token shapes are cut out of instructions, skills and mod code. The gateway key never goes. After saving, the app lists what it left out.
+- **Import** with **New chat → Import a bot…**, or drop a `.ngbbot` on the window. A preview shows who the bot is and what it brings, and asks for the secrets its connectors need (leave one blank to fill it in later in Settings → Connectors). A name already on your team gets a number (Deal Scout 2); a skill, connector or mod you already have the same of is shared instead of copied, and a connector to the same server uses your own secrets. Keeping its model is on only when this Mac can think with it, and a bot that wants the home folder only gets it if you say so.
+- **Mods arrive switched off.** A pack is someone else's code, and mods run with full access to your Mac. After the import, open each mod's folder, read it, and turn it on there or in Settings → Mods.
+- The new teammate introduces itself like any hire.
+
+The file is pretty-printed JSON so it diffs and reviews well. Version 1:
+
+```jsonc
+{
+  "format": "not-grok-bot.pack",
+  "version": 1,
+  "exportedAt": "2026-11-26T09:41:00.000Z",
+  "app": "0.1.0",
+  "bots": [
+    {
+      "name": "Deal Scout",
+      "role": "Tracks prices",
+      "instructions": "…",
+      "mark": { "color": "amber", "shape": "hexagon" },
+      "model": { "provider": "claude", "model": "opus", "effort": "high" }, // optional
+      "routines": [
+        {
+          "name": "Check prices",
+          "cron": "0 9 * * 1",
+          "instructions": "…",
+          "enabled": true
+        }
+      ],
+      "connectors": ["GitHub"], // names of connectors in this pack
+      "memories": ["…"] // only with "Include what it remembers"
+    }
+  ],
+  "skills": [{ "name": "Compare sellers", "description": "…", "body": "…" }],
+  "connectors": [
+    {
+      "name": "GitHub",
+      "description": "",
+      "kind": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_TOKEN": "{{secret:GITHUB_TOKEN}}" },
+      "secrets": [{ "id": "GITHUB_TOKEN", "label": "GITHUB_TOKEN" }]
+    }
+  ],
+  "mods": [
+    {
+      "folder": "dice",
+      "name": "Dice",
+      "description": "…",
+      "files": [
+        { "path": "main.js", "text": "…" },
+        { "path": "assets/icon.png", "base64": "…" }
+      ]
+    }
+  ]
+}
+```
+
+An http connector has `url` and `headers` instead of `command`, `args` and `env`. Every `{{secret:<id>}}` must be listed in its connector's `secrets`. Mod files are plain relative paths (no hidden files, `node_modules` or `status.json`), at most 2 MB each. The app checks all of this on import and says what's wrong, and refuses a newer `version` than it knows.
+
 ### Projects: a chief per repo, with temporary task bots
 
 Add a git repo from **New chat → Add a project** (or "Or start with a git repo" during onboarding). Each project gets a **Chief** that works in the repo's main checkout. It's built for leading repo work at scale by chat: you set direction and policy, the chief and its task bots do the rest, and you hear about it in batches.

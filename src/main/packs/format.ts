@@ -4,41 +4,12 @@ import { placeholdersIn, SECRET_ID } from "@/packs/secrets";
 import type { MarkColor } from "@/shared/types";
 import { EFFORTS, MARK_COLORS, MARK_SHAPES, PROVIDERS } from "@/shared/types";
 
-/*
-  A bot pack (.ngbbot) is one JSON file holding one or more bots, so people
-  share teammates the way they share dotfiles. Pretty-printed, so it diffs and
-  reviews well. Version 1:
-
-  {
-    "format": "not-grok-bot.pack",
-    "version": 1,
-    "exportedAt": "2026-11-26T09:41:00.000Z",
-    "app": "0.1.0",
-    "bots": [{
-      "name": "Deal Scout", "role": "Tracks prices", "instructions": "…",
-      "mark": { "color": "amber", "shape": "hexagon" },
-      "model": { "provider": "claude", "model": "opus", "effort": "high" },
-      "routines": [{ "name": "Check prices", "cron": "0 9 * * *", "instructions": "…", "enabled": true }],
-      "connectors": ["GitHub"],
-      "memories": ["…"]                 // only when "Include what it remembers" was ticked
-    }],
-    "skills": [{ "name": "Compare sellers", "description": "…", "body": "…" }],
-    "connectors": [{
-      "name": "GitHub", "description": "", "kind": "stdio",
-      "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": { "GITHUB_TOKEN": "{{secret:GITHUB_TOKEN}}" },
-      "secrets": [{ "id": "GITHUB_TOKEN", "label": "GITHUB_TOKEN" }]
-    }],
-    "mods": [{
-      "folder": "dice", "name": "Dice", "description": "…",
-      "files": [{ "path": "main.js", "text": "…" }, { "path": "icon.png", "base64": "…" }]
-    }]
-  }
-
-  Secrets never travel: each {{secret:<id>}} in a connector is listed in its
-  `secrets`, and the importer is asked for it. A newer app that changes the
-  shape bumps `version`; this one refuses versions it doesn't know.
-*/
+// A bot pack (.ngbbot) is one pretty-printed JSON file holding one or more
+// bots, so people share teammates the way they share dotfiles. README.md
+// ("Bot packs") shows a whole file. Secrets never travel: each {{secret:<id>}}
+// in a connector is listed in its `secrets`, and the importer is asked for it.
+// A newer app that changes the shape bumps `version`; this one refuses
+// versions it doesn't know.
 
 export const PACK_FORMAT = "not-grok-bot.pack";
 export const PACK_VERSION = 1;

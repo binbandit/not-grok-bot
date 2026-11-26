@@ -4,6 +4,8 @@ import type { Mark, ModelRef } from "@/shared/types";
 // The format itself lives in the main process (src/main/packs/format.ts).
 
 export const PACK_EXTENSION = "ngbbot";
+/** Bigger than any honest pack: a few bots and their mods' code. */
+export const MAX_PACK_BYTES = 64 * 1024 * 1024;
 
 /** What sharing these bots would put in a pack, for the share sheet to offer. */
 export type SharePlan = {

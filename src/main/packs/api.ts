@@ -26,7 +26,7 @@ import { isTaskBot } from "@/projects";
 import type { Services } from "@/services";
 import type { ConnectorDraft, Handlers } from "@/shared/api";
 import type { ImportChoices, OpenedPack } from "@/shared/packs";
-import { PACK_EXTENSION } from "@/shared/packs";
+import { MAX_PACK_BYTES, PACK_EXTENSION } from "@/shared/packs";
 import type { Bot } from "@/shared/types";
 import { directConversationId } from "@/store";
 
@@ -44,8 +44,7 @@ type PackHandlers = Pick<
   | "revealMod"
 >;
 
-/** Bigger than any honest pack: a few bots and their mods' code. */
-const MAX_PACK_BYTES = 64 * 1024 * 1024;
+const TOO_BIG = "This file is too big to be a bot pack.";
 const FILTERS = [{ name: "Bot pack", extensions: [PACK_EXTENSION] }];
 
 const isSkipped = (name: string, atRoot: boolean) =>
@@ -422,7 +421,7 @@ export function createPackControls(
       }
       try {
         if ((await stat(path)).size > MAX_PACK_BYTES) {
-          return { error: "This file is too big to be a bot pack." };
+          return { error: TOO_BIG };
         }
         return await open(await readFile(path, "utf8"), basename(path));
       } catch (error) {
@@ -430,7 +429,10 @@ export function createPackControls(
       }
     },
 
-    readPack: (text, fileName) => open(text, fileName),
+    readPack: (text, fileName) =>
+      Buffer.byteLength(text) > MAX_PACK_BYTES
+        ? { error: TOO_BIG }
+        : open(text, fileName),
 
     importPack: async (text, choices) => {
       const parsed = parsePack(text);
