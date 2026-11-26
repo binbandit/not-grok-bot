@@ -190,6 +190,7 @@ function RoutineEditor({
   const [time, setTime] = useState("08:00");
   const [weekday, setWeekday] = useState("1");
   const [custom, setCustom] = useState(existing?.cron ?? "0 8 * * *");
+  const [notes, setNotes] = useState(existing?.state ?? "");
   const [preview, setPreview] = useState("");
 
   const [hour = "8", minute = "0"] = time
@@ -228,6 +229,8 @@ function RoutineEditor({
       name: name.trim(),
       instructions: instructions.trim(),
       cron,
+      // Runs keep updating the notes, so only an edit here replaces them.
+      ...(notes === (existing?.state ?? "") ? {} : { state: notes || null }),
     });
     onDone();
   };
@@ -330,6 +333,22 @@ function RoutineEditor({
             />
           )}
         </Field>
+        {existing?.state ? (
+          <Field
+            hint={`What ${bot.name} noted last time, so it only reports what's new. Clear it to start fresh.`}
+            label="Notes for next run"
+          >
+            {(id) => (
+              <textarea
+                className={`${textareaClass} font-mono text-[12.5px]`}
+                id={id}
+                onChange={(event) => setNotes(event.target.value)}
+                rows={4}
+                value={notes}
+              />
+            )}
+          </Field>
+        ) : null}
         {existing && (
           <div className="mt-5 flex gap-2">
             <Button onClick={() => void api.runRoutine(existing.id)}>
@@ -407,7 +426,13 @@ function RoutineRow({
         checked={routine.enabled}
         label={`${routine.name} enabled`}
         onChange={(enabled) =>
-          void api.saveRoutine(routine.id, { ...routine, enabled })
+          void api.saveRoutine(routine.id, {
+            botId: routine.botId,
+            name: routine.name,
+            instructions: routine.instructions,
+            cron: routine.cron,
+            enabled,
+          })
         }
       />
     </Row>

@@ -396,6 +396,7 @@ export function createTools(services: Services, run: Run): ToolSet {
           enabled: true,
           lastRunAt: existing?.lastRunAt ?? null,
           createdAt: existing?.createdAt ?? Date.now(),
+          state: existing?.state,
         });
         services.syncRoutines();
         event("routine", `${existing ? "Updated" : "New"} routine "${name}"`);

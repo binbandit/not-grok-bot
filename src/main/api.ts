@@ -338,6 +338,11 @@ export function createApi(
         enabled: draft.enabled ?? existing?.enabled ?? true,
         lastRunAt: existing?.lastRunAt ?? null,
         createdAt: existing?.createdAt ?? Date.now(),
+        // The bot's notes stay unless the human edited or cleared them.
+        state:
+          draft.state === undefined
+            ? existing?.state
+            : draft.state?.trim() || undefined,
       });
       services.syncRoutines();
       return routine;

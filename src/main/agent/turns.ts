@@ -14,6 +14,8 @@ export type Job = {
   kind: "user" | "routine" | "mention" | "intro" | "wake" | "message";
   /** Appended to the history as the latest user turn. */
   trigger: string | null;
+  /** The routine a "routine" job runs. Its prompt is written when the run starts, with its latest notes. */
+  routineId?: string;
   hops: number;
   /** Set on a job picked back up after being cut off, so it's only resumed once. */
   resumed?: boolean;

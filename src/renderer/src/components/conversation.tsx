@@ -16,6 +16,7 @@ import {
   TypingBubble,
   UserBubble,
 } from "@/components/messages";
+import { QuietRunLine } from "@/components/quiet-run";
 import { conversationTitle } from "@/components/sidebar";
 import { cx, IconButton } from "@/components/ui";
 import { separatorTime } from "@/lib/format";
@@ -262,7 +263,11 @@ function TimelineItem({
     case "user":
       return <UserBubble item={item} quoted={quoted} />;
     case "event":
-      return <EventLine item={item} />;
+      return item.quietRun ? (
+        <QuietRunLine item={item} run={item.quietRun} />
+      ) : (
+        <EventLine item={item} />
+      );
     case "error":
       return <ErrorLine item={item} />;
     default: {

@@ -156,6 +156,14 @@ export type EventItem = ItemBase & {
   targetBotId?: string;
   /** Extra context the bots see in their history (never shown inline). */
   detail?: string;
+  /** Set on the one line a routine run leaves when it found nothing new. */
+  quietRun?: QuietRun;
+};
+
+/** A routine run that found nothing worth saying: what it did, folded under one faint line. */
+export type QuietRun = {
+  routineId: string;
+  steps: { icon: EventIcon; text: string }[];
 };
 export type FileItem = ItemBase & {
   kind: "file";
@@ -217,6 +225,11 @@ export type Routine = {
   enabled: boolean;
   lastRunAt: number | null;
   createdAt: number;
+  /**
+   * What the bot noted for its next run (the last CI run it saw, the pull
+   * requests it reviewed), so each check reports only what's new.
+   */
+  state?: string;
 };
 
 export type Memory = {

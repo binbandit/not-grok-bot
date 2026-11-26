@@ -97,6 +97,9 @@ export function openStore(file: string, emit: Emit) {
   const itemPut = db.prepare(
     "INSERT INTO items (id, conversation_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data"
   );
+  const itemDelete = db.prepare(
+    "DELETE FROM items WHERE id = ? AND conversation_id = ?"
+  );
   const itemsDeleteConversation = db.prepare(
     "DELETE FROM items WHERE conversation_id = ?"
   );
@@ -159,6 +162,15 @@ export function openStore(file: string, emit: Emit) {
     /** Streaming text updates go to the renderer often but to disk only when asked. */
     broadcast: (item: Item) =>
       emit("items", { conversationId: item.conversationId, upserts: [item] }),
+    remove: (conversationId: string, ids: readonly string[]) => {
+      if (ids.length === 0) {
+        return;
+      }
+      for (const id of ids) {
+        itemDelete.run(id, conversationId);
+      }
+      emit("items", { conversationId, upserts: [], removed: [...ids] });
+    },
     deleteConversation: (conversationId: string) =>
       itemsDeleteConversation.run(conversationId),
     unfinished: () => itemsUnfinished.all().map((row) => parse<Item>(row)),

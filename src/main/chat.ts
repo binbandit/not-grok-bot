@@ -49,8 +49,32 @@ const wantsAttention = (item: Item) =>
   (item.kind === "approval" && item.status === "pending") ||
   (item.kind === "takeover" && item.status === "pending");
 
+/** Items that need the human now, even from a bot whose posts are held back. */
+const needsHumanNow = (item: Item) =>
+  item.kind === "choice" ||
+  (item.kind === "approval" && item.status === "pending") ||
+  (item.kind === "takeover" && item.status === "pending");
+
+const holdKey = (conversationId: string, botId: string) =>
+  `${conversationId}\n${botId}`;
+
 export function createChat(store: Store, hooks: Hooks) {
+  /** Bots whose posts in a chat are held back from unread, previews and notifications. */
+  const holds = new Map<string, string[]>();
+
   function touch(item: Item) {
+    const held =
+      "botId" in item && item.botId
+        ? holds.get(holdKey(item.conversationId, item.botId))
+        : undefined;
+    if (held) {
+      if (!held.includes(item.id)) {
+        held.push(item.id);
+      }
+      if (!needsHumanNow(item)) {
+        return;
+      }
+    }
     const conversation = store.conversations.get(item.conversationId);
     const preview = previewOf(item);
     if (!conversation || preview === null) {
@@ -86,6 +110,37 @@ export function createChat(store: Store, hooks: Hooks) {
       store.items.put(full as Item);
       touch(full as Item);
       return full;
+    },
+
+    /**
+     * Holds back what a bot posts in one chat (approvals and questions aside)
+     * from marking it unread, changing its preview or notifying. A routine run
+     * holds its bot's posts until it knows whether it found anything: `release`
+     * with `speak` then lets its last message through as if just posted.
+     */
+    hold(conversationId: string, botId: string) {
+      const key = holdKey(conversationId, botId);
+      const ids: string[] = [];
+      holds.set(key, ids);
+      return {
+        /** Everything the bot posted here while held, oldest first. */
+        ids: () => [...ids],
+        release(speak: boolean) {
+          if (holds.get(key) === ids) {
+            holds.delete(key);
+          }
+          const last = speak
+            ? ids
+                .flatMap((id) => store.items.get(id) ?? [])
+                .findLast(
+                  (item) => wantsAttention(item) && previewOf(item) !== null
+                )
+            : undefined;
+          if (last) {
+            touch(last);
+          }
+        },
+      };
     },
 
     /** Saves a changed item; pass `quiet` for streaming updates that shouldn't hit disk. */

@@ -131,12 +131,12 @@ export const actions = {
         void actions.select(replacement);
       }
     });
-    on("items", ({ conversationId, upserts }) => {
+    on("items", ({ conversationId, upserts, removed = [] }) => {
       const current = get().items[conversationId];
       if (!current) {
         return;
       }
-      const next = [...current];
+      const next = current.filter((item) => !removed.includes(item.id));
       for (const item of upserts) {
         const at = next.findIndex((existing) => existing.id === item.id);
         if (at === -1) {

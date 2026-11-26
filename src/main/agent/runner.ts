@@ -3,6 +3,8 @@ import { buildHistory, withTrigger } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
 import { buildInstructions } from "@/agent/instructions";
 import { createProjectTools } from "@/agent/project-tools";
+import type { RoutineRun } from "@/agent/routine-runs";
+import { createRoutineTools, startRoutineRun } from "@/agent/routine-runs";
 import { createThoughts } from "@/agent/thoughts";
 import type { Delegated, Run } from "@/agent/tools";
 import { createTools } from "@/agent/tools";
@@ -168,7 +170,8 @@ export function createRunner(services: Services) {
     conversationId: string,
     trigger: string | null,
     signal: AbortSignal,
-    chain: string[]
+    chain: string[],
+    routineRun?: RoutineRun
   ): Promise<{ engine: Engine; request: TurnRequest }> {
     const settings = store.settings();
     const { provider, model, effort } = modelFor(settings, bot);
@@ -244,9 +247,10 @@ export function createRunner(services: Services) {
       tools: {
         ...createTools(services, run),
         ...createProjectTools(services, run),
+        ...createRoutineTools(services, routineRun),
         ...connected.tools,
       },
-      endsTurn: ["ask_user"],
+      endsTurn: ["ask_user", "nothing_to_report"],
       maxSteps: MAX_STEPS,
       cwd: workspaceDir,
       signal,
@@ -260,7 +264,8 @@ export function createRunner(services: Services) {
     conversationId: string,
     trigger: string | null,
     signal: AbortSignal,
-    chain: string[]
+    chain: string[],
+    routineRun?: RoutineRun
   ) {
     const bubbles = createBubbles(chat, conversationId, bot.id);
     const thoughts = createThoughts(chat, conversationId, bot.id);
@@ -271,7 +276,8 @@ export function createRunner(services: Services) {
         conversationId,
         trigger,
         signal,
-        chain
+        chain,
+        routineRun
       );
       for await (const part of engine.stream(request)) {
         switch (part.type) {
@@ -403,7 +409,10 @@ export function createRunner(services: Services) {
         job = queues.get(botId)?.shift()
       ) {
         const bot = store.bots.get(job.botId);
-        if (!bot) {
+        const routine = job.routineId
+          ? store.routines.get(job.routineId)
+          : undefined;
+        if (!bot || (job.routineId && !routine)) {
           log.finish(job.id);
           continue;
         }
@@ -411,14 +420,17 @@ export function createRunner(services: Services) {
         running.set(botId, { conversationId: job.conversationId, controller });
         log.start(job.id);
         const startedAt = Date.now();
+        const check = routine ? startRoutineRun(services, routine) : null;
         // biome-ignore lint/performance/noAwaitInLoops: a bot answers one turn at a time, in order.
         const reply = await execute(
           bot,
           job.conversationId,
-          job.trigger,
+          [check?.trigger, job.trigger].filter(Boolean).join("\n\n") || null,
           controller.signal,
-          []
+          [],
+          check?.run
         );
+        check?.finish(controller.signal.aborted);
         running.delete(botId);
         if (!quitting) {
           log.finish(job.id);
@@ -554,21 +566,15 @@ export function createRunner(services: Services) {
       });
     },
 
+    /** Queues a routine run; it says what it's doing once it starts (see routine-runs.ts). */
     runRoutine(routine: Routine) {
-      const conversationId = directConversationId(routine.botId);
-      chat.post({
-        kind: "event",
-        conversationId,
-        botId: routine.botId,
-        icon: "routine",
-        text: `Running routine "${routine.name}"`,
-      });
       store.routines.put({ ...routine, lastRunAt: Date.now() });
       enqueue({
         botId: routine.botId,
-        conversationId,
+        conversationId: directConversationId(routine.botId),
         kind: "routine",
-        trigger: `[Your routine "${routine.name}" is running now. Do it end to end, then report back briefly.]\n${routine.instructions}`,
+        routineId: routine.id,
+        trigger: null,
         hops: 0,
       });
     },

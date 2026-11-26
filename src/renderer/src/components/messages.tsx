@@ -500,7 +500,7 @@ export function TakeoverCard({ item }: { item: TakeoverItem }) {
   );
 }
 
-const EVENT_ICONS: Record<EventIcon, ReactNode> = {
+export const EVENT_ICONS: Record<EventIcon, ReactNode> = {
   routine: <AlarmClock size={13} />,
   "message-out": null,
   "message-in": null,

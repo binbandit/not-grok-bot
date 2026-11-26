@@ -174,9 +174,10 @@ export type Api = {
   react: (itemId: string, emoji: string | null) => Promise<void>;
   pickAttachments: () => Promise<FileRef[]>;
 
+  /** `state` replaces the routine's notes for its next run; null clears them, leaving it out keeps them. */
   saveRoutine: (
     id: string | null,
-    draft: RoutineDraft & { enabled?: boolean }
+    draft: RoutineDraft & { enabled?: boolean; state?: string | null }
   ) => Promise<Routine>;
   deleteRoutine: (id: string) => Promise<void>;
   runRoutine: (id: string) => Promise<void>;
@@ -241,7 +242,8 @@ export type Api = {
 /** Push events from main to the renderer. */
 export type Events = {
   snapshot: Partial<Omit<Snapshot, "workspaceDir">>;
-  items: { conversationId: string; upserts: Item[] };
+  /** New and changed items in a chat, and the ids of any taken out of it. */
+  items: { conversationId: string; upserts: Item[]; removed?: string[] };
   /** A JPEG frame of a bot's screen, sent only while the computer view watches it. */
   frame: { botId: string; jpeg: Uint8Array; width: number; height: number };
   screen: ScreenInfo;
