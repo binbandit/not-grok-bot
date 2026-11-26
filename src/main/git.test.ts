@@ -454,3 +454,36 @@ test("a local merge takes exactly the approved commit, and a review reads exactl
   expect(await isAncestor(local, "not-a-commit", "main")).toBe(false);
   expect(await branchTip(local, "ngb/no-such-branch")).toBeNull();
 });
+
+test("the base can't be stood in for by a ref a task makes, like a branch named origin/main or a tag named main", async () => {
+  const origin = join(scratch, "shadow-origin.git");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  const local = initRepo("shadow", "notes.md", "one\n");
+  git(local, "remote", "add", "origin", origin);
+  git(local, "push", "-q", "origin", "main");
+  git(local, "fetch", "-q", "origin");
+  const base = git(local, "rev-parse", "refs/heads/main");
+
+  // A task's own commit, then refs named so that short names would find them first.
+  const tree = join(scratch, "worktrees", "shadow-task");
+  await createWorktree(local, "ngb/shadow-task", "main", tree);
+  commitFile(tree, "task.md", "task\n");
+  const task = git(tree, "rev-parse", "HEAD");
+  git(local, "branch", "origin/main", task);
+  git(local, "tag", "main", task);
+  git(local, "tag", "ngb/shadow-task", base);
+
+  // The task's work still counts as its own and unmerged, and nothing moved under it.
+  expect(await hasNewCommits(tree, "main")).toBe(true);
+  expect(await forkPoint(tree, "main")).toBe(base);
+  expect(await commitsBehind(tree, "main")).toBe(0);
+  expect(await updateBranch(tree, "main")).toEqual({ kind: "current" });
+  expect(await isMergedLocally(local, "ngb/shadow-task", "main", true)).toBe(
+    false
+  );
+  // A new task starts from the real base.
+  const next = join(scratch, "worktrees", "shadow-next");
+  expect(await createWorktree(local, "ngb/shadow-next", "main", next)).toBe(
+    base
+  );
+});

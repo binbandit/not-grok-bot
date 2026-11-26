@@ -42,12 +42,15 @@ const failure = (error: unknown) =>
 
 /**
  * The base a task branch keeps up with: origin's copy when the repo has one
- * (that's where pull requests merge), otherwise the local branch.
+ * (that's where pull requests merge), otherwise the local branch. `ref` is
+ * spelled out in full, since a short name like origin/main can be stood in for
+ * by a branch or tag a task makes; `name` is for people.
  */
 async function baseRef(cwd: string, base: string) {
-  return (await refExists(cwd, `refs/remotes/origin/${base}`))
-    ? `origin/${base}`
-    : base;
+  const remote = `refs/remotes/origin/${base}`;
+  return (await refExists(cwd, remote))
+    ? { ref: remote, name: `origin/${base}` }
+    : { ref: `refs/heads/${base}`, name: base };
 }
 
 /** Files git stopped on because both sides changed them, while a merge is underway. */
@@ -118,9 +121,9 @@ export async function createWorktree(
 ) {
   // Best effort: an offline or remote-less repo still works from the local base.
   await git(repo, ["fetch", "origin", base], 20_000).catch(() => undefined);
-  const from = await baseRef(repo, base);
+  const { ref } = await baseRef(repo, base);
   // No upstream: a bare `git pull` in the worktree must not drag in base-branch commits.
-  await git(repo, ["worktree", "add", "--no-track", "-b", branch, path, from]);
+  await git(repo, ["worktree", "add", "--no-track", "-b", branch, path, ref]);
   return git(path, ["rev-parse", "HEAD"]);
 }
 
@@ -141,9 +144,9 @@ export async function removeWorktree(
  * Pulling or merging the base branch in adds none; only the task's own work counts.
  */
 export async function unmergedCommits(cwd: string, tip: string, base: string) {
-  const exclude = [`^${base}`];
+  const exclude = [`^refs/heads/${base}`];
   if (await refExists(cwd, `refs/remotes/origin/${base}`)) {
-    exclude.push(`^origin/${base}`);
+    exclude.push(`^refs/remotes/origin/${base}`);
   }
   const count = await git(cwd, ["rev-list", "--count", tip, ...exclude]).catch(
     () => "0"
@@ -170,21 +173,13 @@ export async function isMergedLocally(
   if (!hadWork) {
     return false;
   }
-  const tip = await git(repo, [
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    branch,
-  ]).catch(() => "");
-  return (
-    tip !== "" &&
-    succeeds(git(repo, ["merge-base", "--is-ancestor", tip, base]))
-  );
+  const tip = await branchTip(repo, branch);
+  return tip !== null && isAncestor(repo, tip, `refs/heads/${base}`);
 }
 
 /** How many commits the base has that the worktree's branch doesn't have yet. */
 export async function commitsBehind(worktree: string, base: string) {
-  const range = `HEAD..${await baseRef(worktree, base)}`;
+  const range = `HEAD..${(await baseRef(worktree, base)).ref}`;
   const count = await git(worktree, ["rev-list", "--count", range]).catch(
     () => "0"
   );
@@ -197,7 +192,7 @@ export async function commitsBehind(worktree: string, base: string) {
  * can't tell (the base is gone, say).
  */
 export async function forkPoint(worktree: string, base: string) {
-  const ref = await baseRef(worktree, base);
+  const { ref } = await baseRef(worktree, base);
   return git(worktree, ["merge-base", "HEAD", ref]).catch(() => null);
 }
 
@@ -242,16 +237,16 @@ export async function updateBranch(
       }
     );
   }
-  const from = await baseRef(worktree, base);
+  const { ref, name: from } = await baseRef(worktree, base);
   const commits = Number(
-    await git(worktree, ["rev-list", "--count", `HEAD..${from}`])
+    await git(worktree, ["rev-list", "--count", `HEAD..${ref}`])
   );
   if (commits === 0) {
     return { kind: "current" };
   }
   try {
     // --ff overrides a merge.ff setting: fast-forward when there's no work yet, else a merge commit.
-    await git(worktree, ["merge", "--ff", "--no-edit", from]);
+    await git(worktree, ["merge", "--ff", "--no-edit", ref]);
     return { kind: "merged", from, commits };
   } catch (error) {
     const files = await conflictedFiles(worktree);

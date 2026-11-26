@@ -319,13 +319,13 @@ export function createProjects(
         hadWork
       )
     ) {
-      await retireMerged(bot, project.baseBranch);
+      await retireMerged(bot, `refs/heads/${project.baseBranch}`);
     }
   }
 
   /**
    * Retires a task bot whose work landed (`merged` is what landed: a pull
-   * request's head, or the base branch after a local merge), unless that would
+   * request's head, or refs/heads/<base> after a local merge), unless that would
    * lose work of its own. A bot mid-turn retires once it's idle; one with
    * uncommitted changes is left until they're committed; and commits on its
    * branch that weren't part of the merge (a squash or rebase merge included,
@@ -562,8 +562,11 @@ export function createProjects(
       );
     if (
       !owned &&
-      (await unmergedCommits(project.repoPath, branch, project.baseBranch)) ===
-        0
+      (await unmergedCommits(
+        project.repoPath,
+        `refs/heads/${branch}`,
+        project.baseBranch
+      )) === 0
     ) {
       await removeWorktree(
         project.repoPath,
@@ -874,7 +877,7 @@ export function createProjects(
     try {
       await mergeIntoBase(
         project.repoPath,
-        commit ?? bot.task.branch,
+        commit ?? `refs/heads/${bot.task.branch}`,
         project.baseBranch,
         `Merge ${bot.task.branch}: ${bot.name}`
       );
@@ -890,7 +893,7 @@ export function createProjects(
         error: error instanceof Error ? error.message : String(error),
       };
     }
-    await retireMerged(bot, project.baseBranch);
+    await retireMerged(bot, `refs/heads/${project.baseBranch}`);
     // The base moved on, so the project's other task bots are behind now.
     await trackBase(project);
     return { ok: true };
