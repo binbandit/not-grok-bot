@@ -52,7 +52,8 @@ function Initials({ name }: { name: string }) {
 /** A task bot's chip shows where its work stands instead of a job title. */
 const chipFor = (bot: Bot) => {
   if (!bot.task) {
-    return bot.role;
+    // A chief sits under its repo's header, so "Leads <repo>" would only repeat it.
+    return bot.projectId ? "" : bot.role;
   }
   return bot.task.status === "review"
     ? bot.task.prUrl
@@ -80,6 +81,7 @@ function ConversationRow({
   );
   const [first] = members;
   const title = conversationTitle(conversation, bots);
+  const chip = conversation.kind === "direct" && first ? chipFor(first) : "";
 
   const menu = (event: React.MouseEvent) =>
     openMenu(event, [
@@ -163,15 +165,16 @@ function ConversationRow({
           <span
             className={cx(
               "truncate text-[14px]",
-              nested ? "min-w-0" : "max-w-[70%] shrink-0",
+              // Beside a job title, the name keeps most of the room; alone it takes what's free.
+              nested || !chip ? "min-w-0" : "max-w-[70%] shrink-0",
               conversation.unread ? "font-semibold" : "font-medium"
             )}
           >
             {title}
           </span>
-          {conversation.kind === "direct" && first && chipFor(first) ? (
-            <Chip className={first.task ? "ml-auto shrink-0" : undefined}>
-              {chipFor(first)}
+          {chip ? (
+            <Chip className={first?.task ? "ml-auto shrink-0" : undefined}>
+              {chip}
             </Chip>
           ) : null}
           {nested ? null : (
