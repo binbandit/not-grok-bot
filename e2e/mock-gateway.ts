@@ -86,6 +86,16 @@ function pipedOutput(last: string): Reply | null {
   };
 }
 
+/** Inspection a task bot does before it starts (see routine-checks.spec.ts); only the last one reads outside its folder. */
+const LOOK_AROUND: Reply[] = [
+  "node --version",
+  "which -a node",
+  "cat README.md",
+  "ls -la",
+  "git rev-list --count HEAD",
+  "cat /etc/hosts",
+].map((command) => ({ tool: "run_command", args: { command } }));
+
 /** The script for repo work: chiefs studying, queueing, reviewing and merging, and task bots doing the tasks. */
 function projectReply(last: string, step: number): Reply | undefined {
   // A new chief studies its repo, saves notes on it, then says hi.
@@ -136,6 +146,8 @@ function projectReply(last: string, step: number): Reply | undefined {
       ...(last.includes("carefully")
         ? [{ tool: "run_command", args: { command: "date" } }]
         : []),
+      // Like the soak's task bots: looks over the toolchain and the repo, then reads outside it.
+      ...(last.includes("after a look around") ? LOOK_AROUND : []),
       { tool: "write_file", args: { path, content: `${content}\n` } },
       { tool: "run_command", args: { command: `git add ${path}` } },
       {

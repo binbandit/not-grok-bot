@@ -82,3 +82,36 @@ test("local checks run the human's recipe, and a task that changed it waits for 
     rmSync(outside, { recursive: true, force: true });
   }
 });
+
+test("under routine, looking around the toolchain and the repo doesn't ask; reading elsewhere does", async () => {
+  const { app, page, gateway, close } = await launchApp();
+  const { repo } = scratchRepo();
+  try {
+    await onboard(page, gateway.url);
+    await addProject(page, app, repo);
+    await page.getByRole("button", { name: "Details" }).click();
+    await page.getByLabel("Commands").selectOption("routine");
+    await send(
+      page,
+      'Queue these tasks:\n- Set b.txt to "b" after a look around'
+    );
+    await expect(
+      page.getByTestId("timeline").getByText("Queued them.")
+    ).toBeVisible();
+
+    await row(page, "set-b-txt-to").click();
+    // The one approval is for the file outside its folder.
+    const allow = page.getByRole("button", { name: "Allow once" });
+    await expect(allow).toHaveCount(1);
+    await expect(
+      page.getByTestId("timeline").getByText("cat /etc/hosts", { exact: true })
+    ).toBeVisible();
+    await shot(page, "routine-look-around");
+    await allow.click();
+    await expect(row(page, "set-b-txt-to")).toContainText("Ready to merge");
+    await expect(allow).toHaveCount(0);
+  } finally {
+    await close();
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
