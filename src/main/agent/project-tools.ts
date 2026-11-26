@@ -69,7 +69,7 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
     });
     // An open pull request only sees the update once it's pushed.
     const push = bot.task.prUrl
-      ? " Then git push, so the pull request picks it up."
+      ? ` Then git push origin ${bot.task.branch}, so the pull request picks it up.`
       : "";
     if (!conflicted) {
       return `Merged ${commits} from ${update.from} into ${bot.task.branch} and committed the merge. Run the tests again before you report back.${push}`;

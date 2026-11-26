@@ -160,7 +160,7 @@ function taskSection(
 Your task: ${task.description}
 - You work in your own git worktree (your folder) on branch ${task.branch}, which started from ${project.baseBranch}. Stay on that branch.
 - Read the repo notes and code first, make the change, then run the project's tests, typecheck and lint and fix what fails. Commit in small, clear commits (run git commands one at a time).
-${project.remote ? "- When it's ready, open_pull_request, then report_to_chief with status done." : `- This repo has no remote, so there's no pull request: when it's ready, report_to_chief with status done and ${chiefName} takes it from there.`} Report blocked when you need a decision. You report to ${chiefName}, not ${human}: don't message ${human} unless they message you.
+${project.remote ? `- When it's ready, open_pull_request, then report_to_chief with status done. Push later commits with \`git push origin ${task.branch}\` (a bare git push asks the human).` : `- This repo has no remote, so there's no pull request: when it's ready, report_to_chief with status done and ${chiefName} takes it from there.`} Report blocked when you need a decision. You report to ${chiefName}, not ${human}: don't message ${human} unless they message you.
 - When you're asked to update your branch (usually because it conflicts with ${project.baseBranch}), run update_branch. If it stops on conflicts, resolve each file it lists with edit_file, git add them and git commit --no-edit, then run the tests again before reporting.
 - If you learn something about working in this repo that the notes don't say, tell ${chiefName} in your report.
 - You retire automatically once your work is merged.`;

@@ -132,9 +132,9 @@ function projectReply(last: string, step: number): Reply | undefined {
     const { path = "greeting.txt", content = "hi" } =
       SET_FILE.exec(last)?.groups ?? {};
     const plan: Reply[] = [
-      // A careful task looks around first, with a command that isn't routine dev work.
+      // A careful task checks something first, with a command that isn't routine dev work.
       ...(last.includes("carefully")
-        ? [{ tool: "run_command", args: { command: "ls" } }]
+        ? [{ tool: "run_command", args: { command: "date" } }]
         : []),
       { tool: "write_file", args: { path, content: `${content}\n` } },
       { tool: "run_command", args: { command: `git add ${path}` } },

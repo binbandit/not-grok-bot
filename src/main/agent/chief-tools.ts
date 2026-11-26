@@ -323,7 +323,7 @@ export function createChiefTools(
         note(`Asked ${target.name} for changes`, feedback, target.id);
         run.wake(
           target.id,
-          `[${bot.name} reviewed your work and sent it back (above). Make the changes, run the tests again, commit${target.task.prUrl ? ", git push" : ""}, then report_to_chief with status done.]`
+          `[${bot.name} reviewed your work and sent it back (above). Make the changes, run the tests again, commit${target.task.prUrl ? `, git push origin ${target.task.branch}` : ""}, then report_to_chief with status done.]`
         );
         return `Sent ${target.name} back to work. It reports to you when it's done.`;
       },
