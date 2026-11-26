@@ -73,7 +73,7 @@ function reply(messages: Message[]): Reply {
       args: { question: "Which one?", options: ["Tea", "Coffee"] },
     };
   }
-  if (last.toLowerCase().includes("echo tool")) {
+  if (last.toLowerCase().includes("echo tool") && step === 0) {
     return { tool: "echo__echo", args: { text: "hello" } };
   }
   const lastMessage = messages.at(-1);
