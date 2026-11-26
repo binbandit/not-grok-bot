@@ -98,6 +98,10 @@ export function untilWhen(at: Date, now = new Date(), locale?: string) {
   return day ? `${day} at ${time}` : time;
 }
 
+/** GitHub Copilot's premium requests come back at midnight UTC on the 1st of each month. */
+export const premiumRequestsReset = (now: Date) =>
+  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+
 /** A local calendar day as "2026-11-26". */
 export function dayKey(date: Date) {
   const pad = (value: number) => String(value).padStart(2, "0");

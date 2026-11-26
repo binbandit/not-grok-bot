@@ -5,7 +5,7 @@ import type {
 import type { ErrorData } from "@microsoft/copilot-sdk";
 import { APICallError, RetryError } from "ai";
 import type { Refusal } from "@/shared/plans";
-import { whenItResets } from "@/shared/plans";
+import { premiumRequestsReset, whenItResets } from "@/shared/plans";
 
 // Claude Code, Codex and Copilot explain failures in terminal terms ("You've hit your
 // session limit · resets 4:30pm (America/Los_Angeles)", "/login"). These put
@@ -178,11 +178,6 @@ export type CopilotTrouble = Pick<
   "errorType" | "errorCode" | "statusCode" | "message" | "remediation"
 >;
 
-/** Premium requests come back at midnight UTC on the 1st of each month. */
-function nextMonthStart(now: Date) {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-}
-
 /** Why a Copilot turn failed, in words the human can act on. */
 export function copilotFailure(
   { errorType, errorCode, statusCode, message, remediation }: CopilotTrouble,
@@ -191,7 +186,7 @@ export function copilotFailure(
 ): EngineFailure {
   // HTTP 402 is Copilot's "no premium requests left" (an allowance or a budget).
   if (errorType === "quota" || statusCode === 402) {
-    const resetsAt = nextMonthStart(now);
+    const resetsAt = premiumRequestsReset(now);
     return new EngineFailure(
       `Your GitHub Copilot plan is out of premium requests. They reset ${whenItResets(resetsAt, now, locale)}.`,
       "plan-limit",

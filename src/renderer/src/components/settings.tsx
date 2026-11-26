@@ -25,6 +25,7 @@ import { BotBubble, UserBubble } from "@/components/messages";
 import { addBuiltIn, SlotEntryView } from "@/components/mod-ui";
 import { ModelsSetup } from "@/components/models";
 import { ModsSettings } from "@/components/mods";
+import { TeamPlans } from "@/components/plans";
 import {
   Button,
   cx,
@@ -584,7 +585,14 @@ const backToSkills = () =>
   actions.openModal({ kind: "settings", tab: "skills" });
 
 function ModelsTab() {
-  return <ModelsSetup submitLabel="Save" />;
+  return (
+    <>
+      <ModelsSetup submitLabel="Save" />
+      <div className="mt-8">
+        <TeamPlans />
+      </div>
+    </>
+  );
 }
 
 /**

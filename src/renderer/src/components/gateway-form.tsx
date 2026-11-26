@@ -136,7 +136,7 @@ export function GatewayForm({
       <Field
         hint={
           models.length > 0
-            ? `${models.length} models available from this gateway`
+            ? `${models.length} ${models.length === 1 ? "model" : "models"} available from this gateway`
             : "The model ID, exactly as your gateway names it."
         }
         label="Model"

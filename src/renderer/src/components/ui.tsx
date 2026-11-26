@@ -151,10 +151,12 @@ export function Row({
   children,
   className,
   onClick,
+  "data-testid": testId,
 }: {
   children: ReactNode;
   className?: string;
   onClick?: () => void;
+  "data-testid"?: string;
 }) {
   const classes = cx(
     "flex min-h-11 w-full items-center gap-3 px-3.5 py-2 text-left text-[13.5px] not-last:border-line not-last:border-b",
@@ -162,11 +164,18 @@ export function Row({
     className
   );
   return onClick ? (
-    <button className={classes} onClick={onClick} type="button">
+    <button
+      className={classes}
+      data-testid={testId}
+      onClick={onClick}
+      type="button"
+    >
       {children}
     </button>
   ) : (
-    <div className={classes}>{children}</div>
+    <div className={classes} data-testid={testId}>
+      {children}
+    </div>
   );
 }
 
@@ -256,7 +265,8 @@ export function Segmented<T extends string>({
   options,
   onChange,
 }: {
-  value: T;
+  /** Null shows none picked yet. */
+  value: T | null;
   options: { value: T; label: ReactNode }[];
   onChange: (value: T) => void;
 }) {
