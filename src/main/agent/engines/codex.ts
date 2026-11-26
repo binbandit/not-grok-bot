@@ -121,7 +121,7 @@ function turnError(value: unknown, fallback: string): CodexTurnError {
 /** The efforts the app offers, of those a Codex model takes ("ultra" means sub-agents, which bots don't get). */
 const effortsOf = (model: CodexModel): Effort[] =>
   EFFORTS.filter((effort) =>
-    model.supportedReasoningEfforts.some(
+    (model.supportedReasoningEfforts ?? []).some(
       (option) => option.reasoningEffort === effort
     )
   );
@@ -134,9 +134,10 @@ function asProviderModel(model: CodexModel, label: string): ProviderModel {
     id: model.id,
     label,
     efforts: effortsOf(model),
-    defaultEffort: isEffort(model.defaultReasoningEffort)
-      ? model.defaultReasoningEffort
-      : undefined,
+    defaultEffort:
+      model.defaultReasoningEffort && isEffort(model.defaultReasoningEffort)
+        ? model.defaultReasoningEffort
+        : undefined,
   };
 }
 

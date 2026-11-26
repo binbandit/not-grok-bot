@@ -15,9 +15,12 @@ export type CodexModel = {
   displayName: string;
   hidden: boolean;
   isDefault: boolean;
-  /** Codex's efforts are open-ended strings, such as "ultra" beyond the usual ones. */
-  supportedReasoningEfforts: { reasoningEffort: string }[];
-  defaultReasoningEffort: string;
+  /**
+   * Codex's efforts are open-ended strings, such as "ultra" beyond the usual
+   * ones. Versions from before efforts leave both out.
+   */
+  supportedReasoningEfforts?: { reasoningEffort: string }[];
+  defaultReasoningEffort?: string;
 };
 
 type DynamicTool = {

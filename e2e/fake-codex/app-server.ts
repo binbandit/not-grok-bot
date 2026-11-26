@@ -39,19 +39,35 @@ if (!home || process.argv[2] !== "app-server") {
 const AUTH = join(home, "auth.json");
 const LOG = join(home, "requests.jsonl");
 const ACCOUNT = { email: "sam@example.com", planType: "plus" };
+/** Like real Codex, each model lists the reasoning efforts it supports. */
+const EFFORTS = ["low", "medium", "high"].map((reasoningEffort) => ({
+  reasoningEffort,
+  description: `${reasoningEffort} effort`,
+}));
 const MODELS = [
-  { id: "gpt-fake", displayName: "GPT Fake", hidden: false, isDefault: true },
+  {
+    id: "gpt-fake",
+    displayName: "GPT Fake",
+    hidden: false,
+    isDefault: true,
+    supportedReasoningEfforts: EFFORTS,
+    defaultReasoningEffort: "medium",
+  },
   {
     id: "gpt-fake-mini",
     displayName: "GPT Fake Mini",
     hidden: false,
     isDefault: false,
+    supportedReasoningEfforts: EFFORTS.slice(0, 2),
+    defaultReasoningEffort: "low",
   },
   {
     id: "gpt-fake-internal",
     displayName: "GPT Fake Internal",
     hidden: true,
     isDefault: false,
+    supportedReasoningEfforts: EFFORTS,
+    defaultReasoningEffort: "medium",
   },
 ];
 /** How long sign-in takes, like the browser coming back from auth.openai.com. */
