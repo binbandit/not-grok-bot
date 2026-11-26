@@ -17,6 +17,7 @@ import type { Handlers } from "@/shared/api";
 import { modelFor } from "@/shared/models";
 import type { Item } from "@/shared/types";
 import { directConversationId } from "@/store";
+import { hireTeammate } from "@/teammates";
 
 const LETTERS = "ABCDEFGHIJ";
 
@@ -159,6 +160,18 @@ export function createApi(
           error: error instanceof Error ? error.message : String(error),
         };
       }
+    },
+
+    hireTeammate: async (projectId, templateId) => {
+      const hired = await hireTeammate(store, projectId, templateId);
+      if ("error" in hired) {
+        return hired;
+      }
+      if (hired.isNew) {
+        services.syncRoutines();
+        runner.introduce(hired.bot);
+      }
+      return { conversationId: directConversationId(hired.bot.id) };
     },
 
     removeProject: async (id) => {

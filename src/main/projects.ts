@@ -22,6 +22,7 @@ import {
 import type { Services } from "@/services";
 import type { Bot, BotTask, Project } from "@/shared/types";
 import { directConversationId } from "@/store";
+import { teammatesOf } from "@/teammates";
 
 // A project is a git repo with a chief. The chief spawns temporary task bots,
 // each on its own branch and worktree; once their work is merged they retire.
@@ -431,11 +432,16 @@ export function createProjects(
       return `[${human} tried to merge your branch into ${base}, but it conflicts. Run update_branch to bring in the latest ${base}, resolve the conflicts, run the tests again, commit, then report_to_chief with status done.]`;
     },
 
-    /** Removes a project: its task bots are discarded and its chief removed. The repo itself is untouched. */
+    /** Removes a project: its task bots are discarded, its chief and teammates removed. The repo itself is untouched. */
     async remove(project: Project) {
       await Promise.all(
         taskBotsOf(project.id).map((bot) => retire(bot, "discarded"))
       );
+      for (const teammate of teammatesOf(store, project)) {
+        stopBot(teammate.id);
+        deps.screens.close(teammate.id);
+        removeBot(store, teammate.id);
+      }
       stopBot(project.chiefBotId);
       deps.screens.close(project.chiefBotId);
       removeBot(store, project.chiefBotId);

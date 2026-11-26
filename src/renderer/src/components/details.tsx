@@ -821,7 +821,8 @@ function BotDetails({ bot }: { bot: Bot }) {
 
         <ExportChatRow conversationId={`dm:${bot.id}`} />
 
-        {bot.projectId ? null : (
+        {/* A chief goes with its project, and a task bot by being merged or discarded. */}
+        {bot.task || project?.chiefBotId === bot.id ? null : (
           <Group>
             <Row
               className="text-danger justify-center"

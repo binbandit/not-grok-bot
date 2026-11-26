@@ -4,9 +4,11 @@ export type ProjectChats = {
   project: Project;
   chief: Conversation | null;
   tasks: Conversation[];
+  /** Standing teammates with an ongoing job on the repo, such as a CI watcher. */
+  teammates: Conversation[];
 };
 
-/** What the sidebar lists: each repo's chief and task bots, then every other chat. */
+/** What the sidebar lists: each repo's chief, task bots and teammates, then every other chat. */
 export type SidebarChats = { projects: ProjectChats[]; chats: Conversation[] };
 
 /** Groups chats the way the sidebar shows them. Chats outside projects go pinned first, then newest first. */
@@ -28,6 +30,14 @@ export function sidebarChats({
       tasks: bots
         .filter((bot) => bot.projectId === project.id && bot.task)
         .flatMap((bot) => direct(bot.id) ?? []),
+      teammates: bots
+        .filter(
+          (bot) =>
+            bot.projectId === project.id &&
+            !bot.task &&
+            bot.id !== project.chiefBotId
+        )
+        .flatMap((bot) => direct(bot.id) ?? []),
     })),
     chats: conversations
       .filter((chat) => !inProjects.has(chat.id))
@@ -44,10 +54,10 @@ export function chatOrder(
   collapsed: readonly string[]
 ): Conversation[] {
   return [
-    ...projects.flatMap(({ project, chief, tasks }) =>
+    ...projects.flatMap(({ project, chief, tasks, teammates }) =>
       collapsed.includes(project.id)
         ? []
-        : [...(chief ? [chief] : []), ...tasks]
+        : [...(chief ? [chief] : []), ...tasks, ...teammates]
     ),
     ...chats,
   ];

@@ -51,6 +51,7 @@ const lists = sidebarChats({
     chat("dm:new", 5),
     chat("dm:chief", 2),
     chat("dm:pinned", 0, true),
+    chat("dm:watcher", 7),
   ],
   bots: [
     bot("old"),
@@ -58,6 +59,7 @@ const lists = sidebarChats({
     bot("pinned"),
     bot("chief", { id: "repo", task: false }),
     bot("task", { id: "repo", task: true }),
+    bot("watcher", { id: "repo", task: false }),
   ],
   projects: [project],
 });
@@ -67,6 +69,7 @@ test("chats are counted top to bottom: projects, then pinned, then newest", () =
   expect(ids(chatOrder(lists, []))).toEqual([
     "dm:chief",
     "dm:task",
+    "dm:watcher",
     "dm:pinned",
     "dm:new",
     "dm:old",
@@ -79,9 +82,15 @@ test("chats are counted top to bottom: projects, then pinned, then newest", () =
   ]);
 });
 
+test("a repo's teammates sit in its section, after its task bots", () => {
+  const [repo] = lists.projects;
+  expect(ids(repo?.teammates ?? [])).toEqual(["dm:watcher"]);
+  expect(ids(lists.chats)).not.toContain("dm:watcher");
+});
+
 test("stepping through chats stops at either end", () => {
   const order = chatOrder(lists, []);
-  expect(chatBeside(order, "dm:task", 1)).toBe("dm:pinned");
+  expect(chatBeside(order, "dm:watcher", 1)).toBe("dm:pinned");
   expect(chatBeside(order, "dm:task", -1)).toBe("dm:chief");
   expect(chatBeside(order, "dm:chief", -1)).toBeNull();
   expect(chatBeside(order, "dm:old", 1)).toBeNull();

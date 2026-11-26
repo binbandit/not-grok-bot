@@ -1,3 +1,4 @@
+import type { TeammateTemplateId } from "@/shared/teammate-templates";
 import type {
   Bot,
   Changes,
@@ -134,6 +135,11 @@ export type Api = {
     { conversationId: string } | { error: string } | null
   >;
   removeProject: (id: string) => Promise<void>;
+  /** Hires a developer teammate onto a project with its routines set up, and opens its chat. */
+  hireTeammate: (
+    projectId: string,
+    templateId: TeammateTemplateId
+  ) => Promise<{ conversationId: string } | { error: string }>;
   updateProject: (
     id: string,
     patch: Partial<Pick<Project, "commandPolicy">>

@@ -10,7 +10,9 @@ import type {
 /** Where a bot sits in a repo project, if it belongs to one. */
 export type ProjectRole =
   | { kind: "chief"; project: Project; taskBots: Bot[] }
-  | { kind: "task"; project: Project; task: BotTask; chiefName: string };
+  | { kind: "task"; project: Project; task: BotTask; chiefName: string }
+  /** A standing teammate with an ongoing job on the repo, such as watching CI. */
+  | { kind: "teammate"; project: Project; chiefName: string };
 
 type Context = {
   bot: Bot;
@@ -90,6 +92,12 @@ export function buildInstructions(context: Context): string {
 
 function projectSection(role: ProjectRole, human: string): string {
   const { project } = role;
+  if (role.kind === "teammate") {
+    return `You're a teammate on the ${project.name} repo at ${project.repoPath} (base branch ${project.baseBranch}), alongside ${role.chiefName}, its chief. Your folder is its main checkout: read it, but never switch branches, commit or edit code there.
+- Your job is ongoing: most of it happens in your routines. Report what matters and stay quiet when nothing changed.
+- When something needs a code change, hand it to ${role.chiefName} with message_bot: what's wrong, where, and how to tell it's fixed. The chief gives it to a task bot. Don't make big changes yourself.
+- ${project.remote ? `Use the gh CLI for GitHub. Reading pull requests, checks, runs and issues (gh pr list/view/diff/checks, gh run list/view, gh issue list/view, gh label list) runs without asking; anything that writes to GitHub asks ${human} first.` : `This repo has no remote, so there's no GitHub to watch.`}`;
+  }
   if (role.kind === "chief") {
     const inFlight =
       role.taskBots.length > 0

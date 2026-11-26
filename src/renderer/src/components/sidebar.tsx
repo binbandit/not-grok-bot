@@ -67,7 +67,7 @@ function Initials({ name }: { name: string }) {
 /** A task bot's chip shows where its work stands instead of a job title. */
 const chipFor = (bot: Bot) => {
   if (!bot.task) {
-    // A chief sits under its repo's header, so "Leads <repo>" would only repeat it.
+    // Chiefs and teammates sit under their repo's header, named for their job, so a chip would only repeat it.
     return bot.projectId ? "" : bot.role;
   }
   return bot.task.status === "review"
@@ -318,9 +318,9 @@ function SearchPanel() {
   );
 }
 
-/** A repo: its chief, with the chief's task bots nested underneath. */
+/** A repo: its chief, with the chief's task bots nested underneath, then its teammates. */
 function ProjectSection({
-  chats: { project, chief, tasks },
+  chats: { project, chief, tasks, teammates },
   selectedId,
 }: {
   chats: ProjectChats;
@@ -408,6 +408,13 @@ function ProjectSection({
               conversation={conversation}
               key={conversation.id}
               nested
+              selected={conversation.id === selectedId}
+            />
+          ))}
+          {teammates.map((conversation) => (
+            <ConversationRow
+              conversation={conversation}
+              key={conversation.id}
               selected={conversation.id === selectedId}
             />
           ))}

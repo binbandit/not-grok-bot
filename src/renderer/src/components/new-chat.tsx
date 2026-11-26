@@ -2,6 +2,7 @@ import { Check, FolderGit2, Plus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, MarkGlyph } from "@/components/mark";
+import { TeammatePicker } from "@/components/teammate-picker";
 import {
   Button,
   cx,
@@ -146,6 +147,8 @@ export function NewChatModal() {
 
       <GroupPicker />
 
+      <TeammatePicker />
+
       {templates.length > 0 && (
         <section className="mt-5">
           <h3 className="text-fg-2 mb-1.5 px-3 text-[12px]">
@@ -159,7 +162,11 @@ export function NewChatModal() {
                 onClick={() => void hireTemplate(template)}
                 type="button"
               >
-                <MarkGlyph mark={template.mark} size={36} />
+                <MarkGlyph
+                  className="shrink-0"
+                  mark={template.mark}
+                  size={36}
+                />
                 <span className="min-w-0">
                   <span className="block text-[13.5px] font-medium">
                     {template.name}

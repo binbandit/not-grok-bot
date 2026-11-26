@@ -154,14 +154,19 @@ export function createRunner(services: Services) {
         taskBots: services.projects.taskBotsOf(project.id),
       };
     }
-    return bot.task
-      ? {
-          kind: "task",
-          project,
-          task: bot.task,
-          chiefName: store.bots.get(bot.task.chiefId)?.name ?? "your chief",
-        }
-      : null;
+    if (bot.task) {
+      return {
+        kind: "task",
+        project,
+        task: bot.task,
+        chiefName: store.bots.get(bot.task.chiefId)?.name ?? "your chief",
+      };
+    }
+    return {
+      kind: "teammate",
+      project,
+      chiefName: store.bots.get(project.chiefBotId)?.name ?? "the chief",
+    };
   }
 
   /** Everything a run needs from the store, or why it can't start. */
@@ -556,12 +561,17 @@ export function createRunner(services: Services) {
     wake,
 
     introduce(bot: Bot) {
+      // A bot hired with routines already knows its job, so it says what it'll watch.
+      const hasRoutines = store.routines
+        .all()
+        .some((routine) => routine.botId === bot.id);
       enqueue({
         botId: bot.id,
         conversationId: directConversationId(bot.id),
         kind: "intro",
-        trigger:
-          "[You were just added to the team. Say hi in one short message and ask what to start on. Don't use tools.]",
+        trigger: hasRoutines
+          ? "[You were just added to the team. Say hi in one short message: what you'll keep an eye on and how often. Don't use tools.]"
+          : "[You were just added to the team. Say hi in one short message and ask what to start on. Don't use tools.]",
         hops: 0,
       });
     },
