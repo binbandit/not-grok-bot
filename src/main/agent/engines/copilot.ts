@@ -387,6 +387,8 @@ export function createCopilotEngine(home: string, version: string) {
     const parts = partsReader();
     let steps = 0;
     try {
+      // A stop while the session was starting came too early to hear; nothing is sent then.
+      request.signal.throwIfAborted();
       await session
         .send({ prompt: transcript(request.messages) })
         .catch((error: unknown) => {
