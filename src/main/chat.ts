@@ -34,6 +34,7 @@ function previewOf(item: Item): string | null {
       return item.status === "pending" ? `Needs approval: ${item.title}` : null;
     case "takeover":
       return item.status === "pending" ? `Needs you: ${item.reason}` : null;
+    case "thoughts":
     case "event":
     case "error":
       return null;

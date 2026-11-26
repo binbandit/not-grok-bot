@@ -80,8 +80,11 @@ function result(text: string, isError: boolean) {
   });
 }
 
-/** Streams a reply the way Claude Code does with partial messages on. */
-function reply(text: string) {
+/** Thinking text only comes through when the run asks for it summed up; otherwise it's left out. */
+const sharesThinking = args.includes("--thinking-display=summarized");
+
+/** Streams a reply the way Claude Code does with partial messages on, thinking first. */
+function reply(text: string, thinking: string) {
   const event = (body: object) =>
     send({
       ...base,
@@ -92,16 +95,34 @@ function reply(text: string) {
   event({
     type: "content_block_start",
     index: 0,
+    content_block: { type: "thinking", thinking: "", signature: "" },
+  });
+  for (const word of sharesThinking ? thinking.split(AFTER_SPACE) : []) {
+    event({
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "thinking_delta", thinking: word, estimated_tokens: null },
+    });
+  }
+  event({
+    type: "content_block_delta",
+    index: 0,
+    delta: { type: "signature_delta", signature: "fake" },
+  });
+  event({ type: "content_block_stop", index: 0 });
+  event({
+    type: "content_block_start",
+    index: 1,
     content_block: { type: "text", text: "" },
   });
   for (const word of text.split(AFTER_SPACE)) {
     event({
       type: "content_block_delta",
-      index: 0,
+      index: 1,
       delta: { type: "text_delta", text: word },
     });
   }
-  event({ type: "content_block_stop", index: 0 });
+  event({ type: "content_block_stop", index: 1 });
   result(text, false);
 }
 
@@ -190,7 +211,10 @@ function answer(message: Incoming) {
     } else if (textOf(message).toLowerCase().includes("use up my plan")) {
       planLimit();
     } else {
-      reply("Hello from Claude.");
+      reply(
+        "Hello from Claude.",
+        "**Greeting back**\n\nThey said hello, so a short hello fits."
+      );
     }
   }
 }

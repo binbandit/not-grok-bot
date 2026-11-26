@@ -88,6 +88,33 @@ describe("buildHistory", () => {
     ]);
   });
 
+  test("thoughts stay out, the bot's own and its teammates'", () => {
+    const items: Item[] = [
+      { ...base(), kind: "user", text: "Plan my week", attachments: [] },
+      {
+        ...base(),
+        kind: "thoughts",
+        botId: "slm",
+        text: "**Planning** Meals first, then the gym.",
+        durationMs: 4000,
+      },
+      { ...base(), kind: "bot", botId: "slm", text: "Meals first." },
+      {
+        ...base(),
+        kind: "thoughts",
+        botId: "cos",
+        text: "They might want a digest.",
+        durationMs: 2000,
+      },
+    ];
+    expect(
+      buildHistory(items, slm, bots, { userName: "", group: false })
+    ).toEqual([
+      { role: "user", content: "Plan my week" },
+      { role: "assistant", content: "Meals first." },
+    ]);
+  });
+
   test("choices and their answers read naturally", () => {
     const items: Item[] = [
       {

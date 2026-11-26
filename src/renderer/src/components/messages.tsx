@@ -4,6 +4,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
   CircleCheck,
   CircleStop,
   Copy,
@@ -29,7 +30,7 @@ import type { MenuEntry } from "@/components/menu";
 import { closeMenu, openMenu } from "@/components/menu";
 import { Button, cx } from "@/components/ui";
 import { api } from "@/lib/bridge";
-import { bytes } from "@/lib/format";
+import { bytes, thoughtFor } from "@/lib/format";
 import { isReading, readAloud, stopReading } from "@/lib/speech";
 import { actions, useAuthor, useBot, useStore } from "@/lib/store";
 import { splitMentions } from "@/shared/mentions";
@@ -43,6 +44,7 @@ import type {
   FileItem,
   Item,
   TakeoverItem,
+  ThoughtsItem,
   UserItem,
 } from "@/shared/types";
 
@@ -54,6 +56,7 @@ function copyText(item: Item) {
   switch (item.kind) {
     case "user":
     case "bot":
+    case "thoughts":
     case "event":
     case "error":
       return item.text;
@@ -223,6 +226,41 @@ export function BotBubble({ item }: { item: BotItem }) {
         <span className="bg-fg-2 ml-0.5 inline-block h-[0.965em] w-[2px] translate-y-[0.14em] animate-[blink_1s_steps(1)_infinite]" />
       ) : null}
       <Reaction emoji={item.reaction} side="left" />
+    </div>
+  );
+}
+
+/**
+ * What the bot reasoned on its way to the reply below, like Grok's Thoughts: a
+ * quiet line that opens to the reasoning and folds it away again.
+ */
+export function ThoughtsLine({ item }: { item: ThoughtsItem }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex max-w-[72%] flex-col items-start">
+      <button
+        aria-expanded={open}
+        className="text-chat-xs text-fg-3 hover:text-fg-2 ml-3 flex items-center gap-0.5 py-0.5 transition-colors"
+        onClick={() => setOpen(!open)}
+        type="button"
+      >
+        {item.streaming ? (
+          <span className="animate-shimmer">Thinking…</span>
+        ) : (
+          thoughtFor(item.durationMs)
+        )}
+        <ChevronRight
+          className={cx(
+            "size-[calc(13px*var(--chat-scale))] transition-transform",
+            open && "rotate-90"
+          )}
+        />
+      </button>
+      {open ? (
+        <div className="animate-rise border-line text-chat-sm text-fg-2 mt-1 mb-1.5 ml-3 border-l-2 pl-3">
+          <Markdown text={item.text} />
+        </div>
+      ) : null}
     </div>
   );
 }

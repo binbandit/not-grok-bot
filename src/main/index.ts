@@ -126,7 +126,7 @@ function settleUnfinished(store: Store) {
   for (const item of store.items.unfinished()) {
     if (item.kind === "approval" || item.kind === "takeover") {
       store.items.put({ ...item, status: "expired" });
-    } else if (item.kind === "bot") {
+    } else if (item.kind === "bot" || item.kind === "thoughts") {
       store.items.put({ ...item, streaming: false });
     }
   }

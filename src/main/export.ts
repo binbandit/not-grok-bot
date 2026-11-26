@@ -126,6 +126,9 @@ export function chatMarkdown(chat: ChatExport, clock: Clock = {}): string {
         return item.text.trim()
           ? message(who(item.botId), item.createdAt, item.text.trim())
           : "";
+      // An export is the conversation itself; thoughts were only ever an aside.
+      case "thoughts":
+        return "";
       case "file":
         return message(
           who(item.botId),

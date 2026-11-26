@@ -211,6 +211,39 @@
   }
 }
 
+/* "Thinking…" while a bot's reasoning streams in: a soft sheen sweeps across the muted text. */
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.animate-shimmer {
+  color: transparent;
+  background:
+    linear-gradient(
+      90deg,
+      var(--text-3) 30%,
+      color-mix(in srgb, var(--text-2), var(--text)) 50%,
+      var(--text-3) 70%
+    )
+    0 0 / 200% 100%;
+  /* biome-ignore lint/suspicious/useBaseline: Electron ships Chromium, which supports it unprefixed. */
+  background-clip: text;
+  animation: shimmer 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-shimmer {
+    color: var(--text-3);
+    background: none;
+    animation: none;
+  }
+}
+
 /* A mark says hi when its chat opens: a little hop with squash and stretch, and a blink. */
 @keyframes mark-hop {
   0%,

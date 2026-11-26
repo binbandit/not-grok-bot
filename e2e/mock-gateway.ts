@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders, IncomingMessage, Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 
 // A tiny OpenAI-compatible gateway with scripted replies, so the e2e test is
 // deterministic and free. It speaks just enough of the Chat Completions API.
@@ -10,13 +11,16 @@ const AFTER_SPACE = /(?<= )/u;
 /** A task that sets a file's contents: Set README.md to "Hello". */
 const SET_FILE = /Set (?<path>\S+) to "(?<content>[^"]*)"/u;
 const REPORTING_BOT = /Task bot (?<name>\S+) reported/u;
+/** The gap between streamed words of reasoning, so "Thinking…" lasts long enough to see. */
+const REASONING_DELTA_MS = 120;
 
 type Message = {
   role: string;
   content?: string | { type: string; text?: string }[] | null;
 };
 type Reply =
-  | { text: string }
+  /** `thoughts` streams first as reasoning, the way reasoning models send it. */
+  | { text: string; thoughts?: string }
   | { tool: string; args: Record<string, unknown> }
   /** Starts answering and never finishes, like a long turn. */
   | { hold: true };
@@ -121,6 +125,13 @@ function reply(messages: Message[]): Reply {
   if (last.includes("Coffee")) {
     return { text: "Coffee it is." };
   }
+  if (last.toLowerCase().includes("think it over")) {
+    return {
+      thoughts:
+        "**Weighing it up**\n\nTea is gentler, but the human sounds tired. A strong cup wins.",
+      text: "Coffee, after some thought.",
+    };
+  }
   if (last.toLowerCase().includes("plan the week")) {
     return {
       text: "## Plan\n- **Ship** the beta\n- Rest\n\n```sh\nbun test\n```",
@@ -164,9 +175,12 @@ export async function startMockGateway(): Promise<{
   models: string[];
   /** Each request's headers, in order. */
   headers: IncomingHttpHeaders[];
+  /** The messages each chat request sent, in order. */
+  requests: Message[][];
 }> {
   const models: string[] = [];
   const headers: IncomingHttpHeaders[] = [];
+  const requests: Message[][] = [];
   const server = createServer(async (request, response) => {
     headers.push(request.headers);
     if (request.url?.endsWith("/models")) {
@@ -176,6 +190,7 @@ export async function startMockGateway(): Promise<{
     }
     const { messages = [], stream, model } = await body(request);
     models.push(model ?? "");
+    requests.push(messages);
     if (textOf(messages.at(-1)).includes("fail this turn")) {
       response.writeHead(400, { "content-type": "application/json" });
       response.end(
@@ -229,6 +244,12 @@ export async function startMockGateway(): Promise<{
       return;
     }
     if ("text" in answer) {
+      // Reasoning first, in reasoning_content (as DeepSeek, vLLM and LiteLLM send it).
+      for (const word of answer.thoughts?.split(AFTER_SPACE) ?? []) {
+        response.write(chunk({ role: "assistant", reasoning_content: word }));
+        // biome-ignore lint/performance/noAwaitInLoops: streams one word at a time.
+        await sleep(REASONING_DELTA_MS);
+      }
       for (const word of answer.text.split(AFTER_SPACE)) {
         response.write(chunk({ role: "assistant", content: word }));
       }
@@ -260,5 +281,6 @@ export async function startMockGateway(): Promise<{
     server,
     models,
     headers,
+    requests,
   };
 }

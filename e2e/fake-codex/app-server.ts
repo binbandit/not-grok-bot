@@ -24,8 +24,10 @@ type ContentItem =
 type ToolResult = { contentItems: ContentItem[]; success: boolean };
 type TurnStatus = "completed" | "interrupted" | "failed";
 
-/** What the "model" does with a message: maybe call one tool, then reply. */
+/** What the "model" does with a message: maybe reason and call one tool, then reply. */
 type Plan = {
+  /** Its reasoning summary, part by part, sent when the turn asks for summaries. */
+  thoughts?: string[];
   tool?: { name: string; arguments: Record<string, unknown> };
   reply: (toolOutput: string) => string;
 };
@@ -86,6 +88,10 @@ function script(latest: string): Plan {
   }
   if (text.includes("save a note")) {
     return {
+      thoughts: [
+        "**Saving the note**\n\nThe human wants oat milk on the list.",
+        "**Picking a place**\n\nThe notes folder fits.",
+      ],
       tool: {
         name: "write_file",
         arguments: { path: "notes/todo.txt", content: "Buy oat milk\n" },
@@ -181,12 +187,53 @@ async function callTool(
   return result;
 }
 
+/** Streams a reasoning item the way Codex does with summaries on: part by part, word by word. */
+async function reason(
+  at: { threadId: string; turnId: string },
+  parts: string[]
+) {
+  const item = {
+    type: "reasoning",
+    id: nextId("reasoning"),
+    summary: [],
+    content: [],
+  };
+  notify("item/started", { ...at, item, startedAtMs: Date.now() });
+  for (const [summaryIndex, part] of parts.entries()) {
+    notify("item/reasoning/summaryPartAdded", {
+      ...at,
+      itemId: item.id,
+      summaryIndex,
+    });
+    for (const word of part.split(AFTER_SPACE)) {
+      // biome-ignore lint/performance/noAwaitInLoops: streams one word at a time.
+      await sleep(DELTA_MS);
+      notify("item/reasoning/summaryTextDelta", {
+        ...at,
+        itemId: item.id,
+        delta: word,
+        summaryIndex,
+      });
+    }
+  }
+  notify("item/completed", {
+    ...at,
+    item: { ...item, summary: parts },
+    completedAtMs: Date.now(),
+  });
+}
+
 const signedIn = () => existsSync(AUTH);
 const threads = new Set<string>();
 const interrupted = new Set<string>();
 
-/** Plays one turn: an optional tool call, then a streamed reply. */
-async function play(threadId: string, turnId: string, input: string) {
+/** Plays one turn: optional reasoning and a tool call, then a streamed reply. */
+async function play(
+  threadId: string,
+  turnId: string,
+  input: string,
+  summaries: boolean
+) {
   const at = { threadId, turnId };
   const finish = (status: TurnStatus, error: string | null = null) =>
     notify("turn/completed", {
@@ -207,6 +254,9 @@ async function play(threadId: string, turnId: string, input: string) {
     return;
   }
   const plan = script(latestOf(input));
+  if (plan.thoughts && summaries) {
+    await reason(at, plan.thoughts);
+  }
   let output = "";
   if (plan.tool) {
     const result = await callTool(at, plan.tool);
@@ -315,8 +365,13 @@ const handlers: Record<string, (params: Params) => unknown> = {
       status: "inProgress",
       error: null,
     };
+    // Reasoning is summed up only when the turn asks, so the tests see the app ask.
+    const summaries =
+      typeof params.summary === "string" && params.summary !== "none";
     // After the response, like the real server.
-    setImmediate(() => void play(threadId, turn.id, inputText(params.input)));
+    setImmediate(
+      () => void play(threadId, turn.id, inputText(params.input), summaries)
+    );
     return { turn };
   },
   "turn/interrupt": (params) => {

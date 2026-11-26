@@ -17,6 +17,7 @@ import { launchApp, onboard } from "./helpers";
 
 const FAKE_BIN = join(import.meta.dirname, "fake-claude");
 const COMMAND_FILE = /\.command$/u;
+const THOUGHT_FOR = /^Thought for (?:a moment|\d+s)$/u;
 const PLAN_LIMIT =
   /^Your Claude plan's limit is reached\. It resets (?:at|tomorrow at) \d{1,2}:\d{2}/u;
 
@@ -101,6 +102,11 @@ test("Claude: sign in through Terminal, think at a chosen effort, and hear plain
     await composer.press("Enter");
     await expect(timeline.getByText("Hello from Claude.")).toBeVisible();
     expect(lastEffort(state)).toBe("--effort=high");
+    // Claude's summed-up thinking shows as thoughts above the reply.
+    await timeline.getByRole("button", { name: THOUGHT_FOR }).click();
+    await expect(
+      timeline.locator("strong", { hasText: "Greeting back" })
+    ).toBeVisible();
 
     // A bot of its own picks its own effort, and loses it on a model without one.
     await page.getByRole("button", { name: "Details" }).click();

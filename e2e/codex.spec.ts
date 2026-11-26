@@ -11,6 +11,7 @@ const SIGNED_IN = /Signed in · sam@example\.com · plus/u;
 const AUTH_URL = /^https:\/\/auth\.openai\.com\/oauth\/authorize\?state=/u;
 const SHELL_OFF = /^shell_tool = false$/mu;
 const INSTRUCTIONS = /do, and how\?$/u;
+const THOUGHT_FOR = /^Thought for (?:a moment|\d+s)$/u;
 
 type Logged = { method: string; params: Record<string, unknown> };
 
@@ -97,6 +98,16 @@ test("a bot thinks with a ChatGPT plan through Codex", async () => {
     expect(
       readFileSync(join(dataDir, "Computer", "notes", "todo.txt"), "utf8")
     ).toBe("Buy oat milk\n");
+    // Its reasoning summary shows as thoughts, one paragraph per part.
+    await timeline.getByRole("button", { name: THOUGHT_FOR }).click();
+    await expect(timeline.locator("strong")).toHaveText([
+      "Saving the note",
+      "Picking a place",
+    ]);
+    expect(
+      requestsTo(codexHome).findLast(({ method }) => method === "turn/start")
+        ?.params
+    ).toMatchObject({ summary: "auto" });
 
     // After ask_user the bot waits for the human: Codex is cut off before it says more.
     await page.getByTestId("composer").fill("Pick a drink for me");

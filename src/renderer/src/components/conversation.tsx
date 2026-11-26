@@ -12,6 +12,7 @@ import {
   FileMessage,
   messageMenu,
   TakeoverCard,
+  ThoughtsLine,
   TypingBubble,
   UserBubble,
 } from "@/components/messages";
@@ -63,6 +64,7 @@ function toRows(items: Item[]): Row[] {
 const authorOf = (row: Row | undefined) =>
   row?.kind === "item" &&
   (row.item.kind === "bot" ||
+    row.item.kind === "thoughts" ||
     row.item.kind === "file" ||
     row.item.kind === "choice" ||
     row.item.kind === "approval" ||
@@ -167,13 +169,18 @@ function EmptyState({
 
 type BotAuthored = Extract<
   Item,
-  { botId: string; kind: "bot" | "file" | "choice" | "approval" | "takeover" }
+  {
+    botId: string;
+    kind: "bot" | "thoughts" | "file" | "choice" | "approval" | "takeover";
+  }
 >;
 
 function BotMessageBody({ item }: { item: BotAuthored }) {
   switch (item.kind) {
     case "bot":
       return <BotBubble item={item} />;
+    case "thoughts":
+      return <ThoughtsLine item={item} />;
     case "file":
       return <FileMessage item={item} />;
     case "choice":
@@ -265,7 +272,10 @@ function TimelineItem({
           inline={directBotId !== null}
           item={item}
           labelled={labelled}
-          showAvatar={labelled && nextAuthor !== item.botId}
+          // A mark sits beside a message, never beside a line of thoughts.
+          showAvatar={
+            labelled && nextAuthor !== item.botId && item.kind !== "thoughts"
+          }
           showName={labelled && previousAuthor !== item.botId}
         />
       );
@@ -288,10 +298,13 @@ export function ConversationView({
     (id) => bots.find((bot) => bot.id === id) ?? []
   );
   const rows = useMemo(() => toRows(items ?? []), [items]);
+  // Streaming text, or "Thinking…", already shows a bot is at work.
   const streamingBots = new Set(
-    (items ?? [])
-      .filter((item) => item.kind === "bot" && item.streaming)
-      .map((item) => (item as { botId: string }).botId)
+    (items ?? []).flatMap((item) =>
+      (item.kind === "bot" || item.kind === "thoughts") && item.streaming
+        ? [item.botId]
+        : []
+    )
   );
   const typing = (workingIds ?? []).filter((id) => !streamingBots.has(id));
   const byId = useMemo(

@@ -78,6 +78,9 @@ function describe(
             text: `[Asked the human to take over the computer: ${item.reason} → ${item.status}]`,
           }
         : null;
+    // Thoughts are for the human. The model reasons afresh each turn, and its
+    // replies already say what it concluded.
+    case "thoughts":
     case "error":
       return null;
   }

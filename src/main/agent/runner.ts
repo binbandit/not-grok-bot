@@ -3,6 +3,7 @@ import { buildHistory, withTrigger } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
 import { buildInstructions } from "@/agent/instructions";
 import { createProjectTools } from "@/agent/project-tools";
+import { createThoughts } from "@/agent/thoughts";
 import type { Delegated, Run } from "@/agent/tools";
 import { createTools } from "@/agent/tools";
 import type { Job, LoggedJob } from "@/agent/turns";
@@ -184,7 +185,7 @@ export function createRunner(services: Services) {
         : null;
 
     const history = buildHistory(
-      store.items.recent(conversationId, HISTORY_ITEMS),
+      store.items.history(conversationId, HISTORY_ITEMS),
       bot,
       byId,
       { userName: settings.userName, group: groupWith !== null }
@@ -262,6 +263,7 @@ export function createRunner(services: Services) {
     chain: string[]
   ) {
     const bubbles = createBubbles(chat, conversationId, bot.id);
+    const thoughts = createThoughts(chat, conversationId, bot.id);
     setWorking(conversationId, bot.id, 1);
     try {
       const { engine, request } = await prepare(
@@ -272,13 +274,30 @@ export function createRunner(services: Services) {
         chain
       );
       for await (const part of engine.stream(request)) {
-        if (part.type === "text-delta") {
-          bubbles.append(part.text);
-        } else {
-          bubbles.finish();
+        switch (part.type) {
+          case "text-delta":
+            // Thoughts sit above the reply they led to; any after it get their own line.
+            if (part.text.trim()) {
+              thoughts.finish();
+            }
+            bubbles.append(part.text);
+            break;
+          case "text-end":
+            bubbles.finish();
+            break;
+          case "reasoning-start":
+            thoughts.start();
+            break;
+          case "reasoning-delta":
+            thoughts.append(part.text);
+            break;
+          case "reasoning-end":
+            thoughts.end();
+            break;
         }
       }
     } catch (error) {
+      thoughts.finish();
       bubbles.finish();
       if (signal.aborted && quitting) {
         return bubbles.texts.join("\n\n");
@@ -308,6 +327,7 @@ export function createRunner(services: Services) {
             }
       );
     } finally {
+      thoughts.finish();
       bubbles.finish();
       setWorking(conversationId, bot.id, -1);
     }

@@ -132,6 +132,20 @@ export type BotItem = ItemBase & {
   text: string;
   streaming?: boolean;
 };
+/**
+ * What a bot reasoned on its way to the reply below it, as the model shares it
+ * (often a summary, in Markdown). It's for the human: bots never see thoughts
+ * in their history.
+ */
+export type ThoughtsItem = ItemBase & {
+  kind: "thoughts";
+  botId: string;
+  text: string;
+  /** Time spent thinking, without the tool calls in between. */
+  durationMs: number;
+  /** True while a stretch of reasoning streams in. */
+  streaming?: boolean;
+};
 /** A one-line activity note, e.g. `New routine "Weekly meal prep"`. */
 export type EventItem = ItemBase & {
   kind: "event";
@@ -184,6 +198,7 @@ export type ErrorItem = ItemBase & {
 export type Item =
   | UserItem
   | BotItem
+  | ThoughtsItem
   | EventItem
   | FileItem
   | ChoiceItem

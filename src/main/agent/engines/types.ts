@@ -19,10 +19,18 @@ export type TurnRequest = {
   signal: AbortSignal;
 };
 
-/** What a turn streams back: text as it's written, and where each bubble ends. */
+/**
+ * What a turn streams back: text as it's written and where each bubble ends,
+ * and the same for reasoning, for models that share theirs. A reasoning stretch
+ * may start well before its first words (summaries lag behind), so its start
+ * is a part of its own.
+ */
 export type TurnPart =
   | { type: "text-delta"; text: string }
-  | { type: "text-end" };
+  | { type: "text-end" }
+  | { type: "reasoning-start" }
+  | { type: "reasoning-delta"; text: string }
+  | { type: "reasoning-end" };
 
 export type Engine = {
   stream: (request: TurnRequest) => AsyncIterable<TurnPart>;

@@ -73,6 +73,8 @@ type Methods = {
       input: { type: "text"; text: string; text_elements: [] }[];
       /** Null keeps the model's default. */
       effort: string | null;
+      /** How much of its reasoning the model sums up; "auto" is the most the model offers. */
+      summary: "auto" | "concise" | "detailed" | "none";
     };
     result: { turn: { id: string } };
   };

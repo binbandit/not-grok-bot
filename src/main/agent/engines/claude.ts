@@ -7,6 +7,7 @@ import type {
   ModelInfo,
   SDKAssistantMessageError,
   SDKMessage,
+  SDKPartialAssistantMessage,
   SDKRateLimitInfo,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -30,7 +31,11 @@ import {
   claudeFailure,
   SIGNED_OUT_ERROR,
 } from "@/agent/engines/failures";
-import type { SubscriptionEngine, TurnRequest } from "@/agent/engines/types";
+import type {
+  SubscriptionEngine,
+  TurnPart,
+  TurnRequest,
+} from "@/agent/engines/types";
 import { findExecutable } from "@/env";
 import { describeError } from "@/errors";
 import type { ProviderModel } from "@/shared/api";
@@ -182,6 +187,42 @@ function failureWatch(onSignedOut: () => void) {
   };
 }
 
+/** The open content blocks that reach the chat, by index: replies and thinking. */
+type OpenBlocks = Map<number, "text" | "thinking">;
+
+/** What a streamed API event adds to the chat: reply text, thinking (as summed up), or nothing. */
+function turnPart(
+  event: SDKPartialAssistantMessage["event"],
+  blocks: OpenBlocks
+): TurnPart | null {
+  switch (event.type) {
+    case "content_block_start": {
+      const { type } = event.content_block;
+      if (type === "text" || type === "thinking") {
+        blocks.set(event.index, type);
+      }
+      return type === "thinking" ? { type: "reasoning-start" } : null;
+    }
+    case "content_block_delta":
+      if (event.delta.type === "text_delta") {
+        return { type: "text-delta", text: event.delta.text };
+      }
+      return event.delta.type === "thinking_delta"
+        ? { type: "reasoning-delta", text: event.delta.thinking }
+        : null;
+    case "content_block_stop": {
+      const ended = blocks.get(event.index);
+      blocks.delete(event.index);
+      if (!ended) {
+        return null;
+      }
+      return { type: ended === "text" ? "text-end" : "reasoning-end" };
+    }
+    default:
+      return null;
+  }
+}
+
 /** A prompt stream that never sends anything, for asking Claude Code about itself. */
 const silence = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({
   [Symbol.asyncIterator]: () => ({
@@ -285,12 +326,16 @@ export function createClaudeEngine() {
           ),
           // Anything not allowed above is refused rather than asked about.
           permissionMode: "dontAsk",
+          // Claude decides when to think (as Claude Code does by default), and
+          // shares a summary of it for the chat's thoughts. Without asking,
+          // recent models leave the thinking out.
+          thinking: { type: "adaptive", display: "summarized" },
           includePartialMessages: true,
           maxTurns: request.maxSteps,
           abortController: controller,
         },
       });
-      const textBlocks = new Set<number>();
+      const blocks: OpenBlocks = new Map();
       const failures = watchFailures();
       try {
         for await (const message of turn) {
@@ -299,22 +344,9 @@ export function createClaudeEngine() {
           }
           failures.see(message);
           if (message.type === "stream_event") {
-            const { event } = message;
-            if (
-              event.type === "content_block_start" &&
-              event.content_block.type === "text"
-            ) {
-              textBlocks.add(event.index);
-            } else if (
-              event.type === "content_block_delta" &&
-              event.delta.type === "text_delta"
-            ) {
-              yield { type: "text-delta", text: event.delta.text };
-            } else if (
-              event.type === "content_block_stop" &&
-              textBlocks.delete(event.index)
-            ) {
-              yield { type: "text-end" };
+            const part = turnPart(message.event, blocks);
+            if (part) {
+              yield part;
             }
           } else if (
             message.type === "result" &&

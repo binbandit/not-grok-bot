@@ -24,11 +24,16 @@ export function createGatewayEngine(store: Store): Engine {
           return compacted ? { messages: compacted } : undefined;
         },
       });
+      // Reasoning comes from models that return it (reasoning_content or reasoning in Chat Completions).
       for await (const part of result.stream) {
-        if (part.type === "text-delta") {
-          yield { type: "text-delta", text: part.text };
-        } else if (part.type === "text-end") {
-          yield { type: "text-end" };
+        if (part.type === "text-delta" || part.type === "reasoning-delta") {
+          yield { type: part.type, text: part.text };
+        } else if (
+          part.type === "text-end" ||
+          part.type === "reasoning-start" ||
+          part.type === "reasoning-end"
+        ) {
+          yield { type: part.type };
         } else if (part.type === "error") {
           throw part.error;
         }

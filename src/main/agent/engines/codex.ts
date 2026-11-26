@@ -109,6 +109,36 @@ const record = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
+/** What a notification adds to the chat: reply text, reasoning (as summed up), or nothing. */
+function turnPart(
+  method: string,
+  params: Record<string, unknown>
+): TurnPart | null {
+  const item = record(params.item);
+  const delta = typeof params.delta === "string" ? params.delta : null;
+  switch (method) {
+    case "item/agentMessage/delta":
+      return delta === null ? null : { type: "text-delta", text: delta };
+    case "item/reasoning/summaryTextDelta":
+      return delta === null ? null : { type: "reasoning-delta", text: delta };
+    // A summary comes in parts, each usually a bold title and a paragraph.
+    case "item/reasoning/summaryPartAdded":
+      return typeof params.summaryIndex === "number" && params.summaryIndex > 0
+        ? { type: "reasoning-delta", text: "\n\n" }
+        : null;
+    case "item/started":
+      return item.type === "reasoning" ? { type: "reasoning-start" } : null;
+    case "item/completed":
+      return item.type === "agentMessage"
+        ? { type: "text-end" }
+        : item.type === "reasoning"
+          ? { type: "reasoning-end" }
+          : null;
+    default:
+      return null;
+  }
+}
+
 /** A failed turn's error, as Codex reports it in notifications. */
 function turnError(value: unknown, fallback: string): CodexTurnError {
   const error = record(value);
@@ -250,6 +280,8 @@ export function createCodexEngine(home: string, version: string) {
           },
         ],
         effort: request.effort ?? null,
+        // Summaries of its reasoning become the chat's thoughts.
+        summary: "auto",
       });
       turnId = turn.id;
       // A stop while the turn was starting couldn't interrupt it yet.
@@ -261,17 +293,9 @@ export function createCodexEngine(home: string, version: string) {
           interrupt();
           break;
         }
-        const item = record(params.item);
-        if (
-          method === "item/agentMessage/delta" &&
-          typeof params.delta === "string"
-        ) {
-          yield { type: "text-delta", text: params.delta };
-        } else if (
-          method === "item/completed" &&
-          item.type === "agentMessage"
-        ) {
-          yield { type: "text-end" };
+        const part = turnPart(method, params);
+        if (part) {
+          yield part;
         } else if (method === "error" && params.willRetry === false) {
           throw await failure(
             codex,
@@ -312,7 +336,7 @@ export function createCodexEngine(home: string, version: string) {
       })) {
         if (part.type === "text-delta") {
           messages.push(`${messages.pop() ?? ""}${part.text}`);
-        } else {
+        } else if (part.type === "text-end") {
           messages.push("");
         }
       }

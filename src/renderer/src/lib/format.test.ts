@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { describeCron, listTime } from "./format";
+import { describeCron, listTime, thoughtFor } from "./format";
+
+test("thoughtFor rounds to seconds and minutes", () => {
+  expect(thoughtFor(300)).toBe("Thought for a moment");
+  expect(thoughtFor(12_400)).toBe("Thought for 12s");
+  expect(thoughtFor(59_600)).toBe("Thought for 1m");
+  expect(thoughtFor(65_000)).toBe("Thought for 1m 5s");
+});
 
 test("describeCron reads the schedules the routine editor writes", () => {
   expect(describeCron("41 8 * * 0")).toBe("Every Sunday at 8:41 AM");

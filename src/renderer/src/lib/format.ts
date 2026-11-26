@@ -45,6 +45,19 @@ export function separatorTime(time: number, now = Date.now()) {
   return `${new Date(time).toLocaleDateString([], { month: "short", day: "numeric" })}, ${clock(time)}`;
 }
 
+/** How long a bot thought: "Thought for 12s", "Thought for 1m 5s", or "Thought for a moment". */
+export function thoughtFor(ms: number) {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 1) {
+    return "Thought for a moment";
+  }
+  if (seconds < 60) {
+    return `Thought for ${seconds}s`;
+  }
+  const rest = seconds % 60;
+  return `Thought for ${Math.floor(seconds / 60)}m${rest ? ` ${rest}s` : ""}`;
+}
+
 export function bytes(size: number) {
   if (size < 1024) {
     return `${size} B`;

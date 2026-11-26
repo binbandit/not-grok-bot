@@ -89,6 +89,10 @@ export function openStore(file: string, emit: Emit) {
   const itemsRecent = db.prepare(
     "SELECT data FROM (SELECT data, created_at, rowid FROM items WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, rowid"
   );
+  // What bots read back: thoughts are only for the human, so they don't use up the window.
+  const itemsHistory = db.prepare(
+    "SELECT data FROM (SELECT data, created_at, rowid FROM items WHERE conversation_id = ? AND json_extract(data, '$.kind') != 'thoughts' ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, rowid"
+  );
   const itemGet = db.prepare("SELECT data FROM items WHERE id = ?");
   const itemPut = db.prepare(
     "INSERT INTO items (id, conversation_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data"
@@ -100,8 +104,9 @@ export function openStore(file: string, emit: Emit) {
   const itemsUnfinished = db.prepare(
     "SELECT data FROM items WHERE json_extract(data, '$.status') = 'pending' OR json_extract(data, '$.streaming') = 1"
   );
+  // Only messages: wordy thoughts (and events) would crowd them out of the limit.
   const itemsSearch = db.prepare(
-    "SELECT data FROM items WHERE json_extract(data, '$.text') LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 40"
+    "SELECT data FROM items WHERE json_extract(data, '$.kind') IN ('user', 'bot') AND json_extract(data, '$.text') LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 40"
   );
 
   const parse = <T>(row: unknown) =>
@@ -134,6 +139,9 @@ export function openStore(file: string, emit: Emit) {
       itemsList.all(conversationId).map((row) => parse<Item>(row)),
     recent: (conversationId: string, limit: number) =>
       itemsRecent.all(conversationId, limit).map((row) => parse<Item>(row)),
+    /** The latest items a bot's history is built from, oldest first: all but thoughts. */
+    history: (conversationId: string, limit: number) =>
+      itemsHistory.all(conversationId, limit).map((row) => parse<Item>(row)),
     get: (id: string) => {
       const row = itemGet.get(id);
       return row ? parse<Item>(row) : undefined;
