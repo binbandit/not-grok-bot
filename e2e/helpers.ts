@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -12,9 +12,29 @@ const MODEL_FIELD = /gpt-5.4-mini/u;
  * this Mac never start. NGB_KEEP_PATH keeps the login shell's PATH from
  * putting the real ones back in front.
  */
-const FAKE_APPS = ["fake-claude", "fake-codex", "fake-copilot"].map((dir) =>
-  join(import.meta.dirname, dir)
-);
+const FAKE_APPS = {
+  claude: "fake-claude",
+  codex: "fake-codex",
+  copilot: "fake-copilot",
+};
+
+/**
+ * Launchers for the fakes in `bin`. The app hands a plan's CLI only the
+ * environment it needs, so a fake's FAKE_* settings ride in its launcher.
+ */
+function installFakeApps(bin: string, settings: Record<string, string>) {
+  mkdirSync(bin);
+  const exports = Object.entries(settings)
+    .map(([name, value]) => `export ${name}='${value}'\n`)
+    .join("");
+  for (const [name, dir] of Object.entries(FAKE_APPS)) {
+    writeFileSync(
+      join(bin, name),
+      `#!/bin/sh\n${exports}exec '${join(import.meta.dirname, dir, name)}' "$@"\n`,
+      { mode: 0o755 }
+    );
+  }
+}
 const CONNECTED = /Connected · replied “ready”/u;
 
 /**
@@ -32,15 +52,21 @@ export async function launchApp({
   const { NGB_HOME: home = join(dataDir, "home") } = env;
   const fakeClaude = join(dataDir, "fake-claude");
   mkdirSync(fakeClaude);
+  const fakeBin = join(dataDir, "bin");
+  installFakeApps(fakeBin, {
+    FAKE_CLAUDE_DIR: fakeClaude,
+    ...Object.fromEntries(
+      Object.entries(env).filter(([name]) => name.startsWith("FAKE_"))
+    ),
+  });
   const start = async () => {
     const app = await electron.launch({
       args: ["."],
       // NGB_BACKGROUND keeps test windows from taking focus away from whoever is using the Mac.
       env: {
         ...process.env,
-        PATH: [...FAKE_APPS, process.env.PATH].join(delimiter),
+        PATH: [fakeBin, process.env.PATH].join(delimiter),
         NGB_KEEP_PATH: "1",
-        FAKE_CLAUDE_DIR: fakeClaude,
         NGB_BACKGROUND: "1",
         NGB_HOME: home,
         NGB_SAFE_MODE: "0",
