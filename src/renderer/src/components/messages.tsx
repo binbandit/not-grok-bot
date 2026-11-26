@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   CircleCheck,
+  CircleStop,
   Copy,
   FileText,
   GitPullRequest,
@@ -17,16 +18,19 @@ import {
   ShieldCheck,
   Sparkles,
   SquareTerminal,
+  Volume2,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { BotAvatar, MarkGlyph } from "@/components/mark";
 import { Markdown } from "@/components/markdown";
+import type { MenuEntry } from "@/components/menu";
 import { closeMenu, openMenu } from "@/components/menu";
 import { Button, cx } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { bytes } from "@/lib/format";
+import { isReading, readAloud, stopReading } from "@/lib/speech";
 import { actions, useAuthor, useBot, useStore } from "@/lib/store";
 import { splitMentions } from "@/shared/mentions";
 import type {
@@ -64,7 +68,26 @@ function copyText(item: Item) {
   }
 }
 
-/** Reactions, Reply, Copy and Mark as unread, like a long-press in Messages. */
+/** A finished bot message can be read out loud; the one being read offers to stop. */
+function speechEntries(item: Item): MenuEntry[] {
+  if (item.kind !== "bot" || item.streaming) {
+    return [];
+  }
+  const entry: MenuEntry = isReading(item.id)
+    ? {
+        label: "Stop reading",
+        icon: <CircleStop size={15} />,
+        onSelect: stopReading,
+      }
+    : {
+        label: "Read aloud",
+        icon: <Volume2 size={15} />,
+        onSelect: () => readAloud(item.id, item.text),
+      };
+  return [entry];
+}
+
+/** Reactions, Reply, Copy, Read aloud and Mark as unread, like a long-press in Messages. */
 export function messageMenu(event: React.MouseEvent, item: Item) {
   const text = copyText(item);
   openMenu(
@@ -80,6 +103,7 @@ export function messageMenu(event: React.MouseEvent, item: Item) {
         icon: <Copy size={15} />,
         onSelect: () => void navigator.clipboard.writeText(text),
       },
+      ...speechEntries(item),
       {
         label: "Mark as unread",
         icon: <span className="bg-link size-2 rounded-full" />,
@@ -158,11 +182,11 @@ export function UserBubble({
       ))}
       {item.text ? (
         <div
-          className="bubble-user selectable bg-bubble-user relative max-w-[72%] rounded-[19px] px-3.5 py-2 text-[14.5px] leading-[1.42] break-words whitespace-pre-wrap text-white"
+          className="bubble-user selectable bg-bubble-user chat-bubble text-chat relative max-w-[72%] break-words whitespace-pre-wrap text-white"
           data-item-id={item.id}
         >
           {quoted ? (
-            <div className="mb-1 truncate border-l-2 border-white/40 pl-2 text-[12.5px] text-white/75">
+            <div className="text-chat-xs mb-1 truncate border-l-2 border-white/40 pl-2 text-white/75">
               {quotedText(quoted)}
             </div>
           ) : null}
@@ -191,12 +215,12 @@ function quotedText(item: Item) {
 export function BotBubble({ item }: { item: BotItem }) {
   return (
     <div
-      className="bg-bubble relative max-w-[72%] rounded-[19px] px-3.5 py-2 text-[14.5px] leading-[1.42] break-words"
+      className="bg-bubble chat-bubble text-chat relative max-w-[72%] break-words"
       data-item-id={item.id}
     >
       <Markdown text={item.text} />
       {item.streaming ? (
-        <span className="bg-fg-2 ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-[blink_1s_steps(1)_infinite]" />
+        <span className="bg-fg-2 ml-0.5 inline-block h-[0.965em] w-[2px] translate-y-[0.14em] animate-[blink_1s_steps(1)_infinite]" />
       ) : null}
       <Reaction emoji={item.reaction} side="left" />
     </div>
@@ -250,20 +274,21 @@ export function FileMessage({ item }: { item: FileItem }) {
 export function ChoiceCard({ item }: { item: ChoiceItem }) {
   const answered = item.answer !== null;
   return (
+    // The card's chrome scales with its text, like a bubble's.
     <div
-      className="bg-bubble w-[min(420px,72%)] rounded-[19px] p-2"
+      className="bg-bubble w-[min(calc(420px*var(--chat-scale)),72%)] rounded-[calc(19px*var(--chat-scale))] p-[calc(8px*var(--chat-scale))]"
       data-item-id={item.id}
     >
-      <div className="selectable px-1.5 pt-0.5 pb-2 text-[14.5px] leading-[1.42]">
+      <div className="selectable text-chat px-1.5 pt-0.5 pb-2">
         {item.question}
       </div>
-      <div className="bg-raised overflow-hidden rounded-xl">
+      <div className="bg-raised overflow-hidden rounded-[calc(12px*var(--chat-scale))]">
         {item.options.map((option, i) => {
           const chosen = item.answer === i;
           return (
             <button
               className={cx(
-                "flex min-h-10 w-full items-center gap-2.5 px-3 py-2 text-left text-[13.5px] not-last:border-line not-last:border-b",
+                "flex min-h-10 w-full items-center gap-2.5 px-3 py-2 text-left text-chat-sm not-last:border-line not-last:border-b",
                 !answered && "hover:bg-surface",
                 answered && !chosen && "text-fg-3",
                 chosen && "font-medium"
@@ -275,11 +300,18 @@ export function ChoiceCard({ item }: { item: ChoiceItem }) {
             >
               <span
                 className={cx(
-                  "flex size-5 shrink-0 items-center justify-center rounded-md text-[11px]",
+                  "flex size-[calc(20px*var(--chat-scale))] shrink-0 items-center justify-center rounded-md text-[calc(11px*var(--chat-scale))]",
                   chosen ? "bg-accent text-accent-fg" : "bg-surface text-fg-2"
                 )}
               >
-                {chosen ? <Check size={12} strokeWidth={3} /> : LETTERS[i]}
+                {chosen ? (
+                  <Check
+                    className="size-[calc(12px*var(--chat-scale))]"
+                    strokeWidth={3}
+                  />
+                ) : (
+                  LETTERS[i]
+                )}
               </span>
               {option}
             </button>

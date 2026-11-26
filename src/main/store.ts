@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   userName: "",
   theme: "system",
+  textSize: 1,
   gateway: {
     preset: "openai",
     baseURL: "https://api.openai.com/v1",

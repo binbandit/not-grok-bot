@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
+import { BotBubble, UserBubble } from "@/components/messages";
 import { ModelsSetup } from "@/components/models";
 import {
   Button,
@@ -29,7 +30,7 @@ import { api } from "@/lib/bridge";
 import type { SettingsTab } from "@/lib/store";
 import { actions, useStore } from "@/lib/store";
 import type { ConnectorDraft } from "@/shared/api";
-import type { Connector } from "@/shared/types";
+import type { BotItem, Connector, UserItem } from "@/shared/types";
 
 const KEY_VALUE_SEPARATOR = /[:=]/u;
 const WHITESPACE = /\s+/u;
@@ -41,6 +42,87 @@ const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: "connectors", label: "Connectors", icon: <Cable size={15} /> },
   { id: "skills", label: "Skills", icon: <Sparkles size={15} /> },
 ];
+
+/** The notches on the Text size slider, as a share of the standard size (14.5px bubbles). */
+const TEXT_SIZES = [0.86, 0.93, 1, 1.07, 1.14, 1.24, 1.38];
+
+/** The notch for a saved size; anything in between snaps to the nearest. */
+function notchFor(size: number) {
+  const distances = TEXT_SIZES.map((step) => Math.abs(step - size));
+  return distances.indexOf(Math.min(...distances));
+}
+
+const SAMPLE_QUESTION: UserItem = {
+  kind: "user",
+  id: "text-size-question",
+  conversationId: "",
+  createdAt: 0,
+  text: "How did signups do this week?",
+  attachments: [],
+};
+const SAMPLE_REPLY: BotItem = {
+  kind: "bot",
+  id: "text-size-reply",
+  conversationId: "",
+  createdAt: 0,
+  botId: "",
+  text: "Up **18%** on last week. Most came from the new referral link.",
+};
+
+/** A slider over a sample exchange, which takes each size as the slider moves. */
+function TextSize({ id }: { id: string }) {
+  const saved = useStore((state) => state.settings.textSize);
+  const [notch, setNotch] = useState(() => notchFor(saved));
+  const last = TEXT_SIZES.length - 1;
+  return (
+    <div className="bg-surface overflow-hidden rounded-2xl">
+      <div
+        aria-hidden
+        className="bg-bg ring-line m-1.5 flex flex-col gap-2.5 rounded-[10px] px-4 py-4 ring-1"
+        data-testid="text-size-preview"
+      >
+        <UserBubble item={SAMPLE_QUESTION} />
+        <div className="flex">
+          <BotBubble item={SAMPLE_REPLY} />
+        </div>
+      </div>
+      <div className="flex h-12 items-center gap-3 px-4">
+        <span aria-hidden className="text-fg-2 w-3 text-center text-[12px]">
+          A
+        </span>
+        <div className="relative flex h-full flex-1 items-center">
+          {/* The track and its notches sit under the native input, which only draws the knob. */}
+          <span className="bg-fg-3/35 absolute inset-x-[11px] h-1 rounded-full" />
+          {TEXT_SIZES.map((step, index) => (
+            <span
+              className="bg-fg-3/60 absolute h-2.5 w-0.5 -translate-x-1/2 rounded-full"
+              key={step}
+              style={{ left: `calc(11px + (100% - 22px) * ${index / last})` }}
+            />
+          ))}
+          <input
+            aria-valuetext={`${Math.round((TEXT_SIZES[notch] ?? 1) * 100)}%`}
+            className="text-size-slider relative w-full"
+            id={id}
+            max={last}
+            min={0}
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              setNotch(next);
+              void api.saveSettings({ textSize: TEXT_SIZES[next] ?? 1 });
+            }}
+            step={1}
+            type="range"
+            value={notch}
+          />
+        </div>
+        <span aria-hidden className="text-fg-2 w-3 text-center text-[18px]">
+          A
+        </span>
+      </div>
+    </div>
+  );
+}
 
 function General() {
   const settings = useStore((state) => state.settings);
@@ -75,6 +157,7 @@ function General() {
           />
         )}
       </Field>
+      <Field label="Text size">{(id) => <TextSize id={id} />}</Field>
       <Field
         hint="Bots keep files here. Everything they download lands in downloads/."
         label="Workspace"

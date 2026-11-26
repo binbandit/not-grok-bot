@@ -12,15 +12,16 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar } from "@/components/mark";
 import { openMenu } from "@/components/menu";
 import { Chip, cx, IconButton } from "@/components/ui";
 import { api } from "@/lib/bridge";
+import type { ProjectChats } from "@/lib/chat-order";
+import { sidebarChats } from "@/lib/chat-order";
 import { listTime } from "@/lib/format";
 import { actions, useStore } from "@/lib/store";
-import type { Bot, Conversation, Project, SearchResult } from "@/shared/types";
+import type { Bot, Conversation, SearchResult } from "@/shared/types";
 
 const WHITESPACE = /\s+/u;
 
@@ -130,6 +131,7 @@ function ConversationRow({
 
   return (
     <button
+      aria-current={selected || undefined}
       className={cx(
         "mark-host relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition",
         nested && "py-2 pl-8",
@@ -299,20 +301,20 @@ function SearchPanel() {
 
 /** A repo: its chief, with the chief's task bots nested underneath. */
 function ProjectSection({
-  project,
+  chats: { project, chief, tasks },
   selectedId,
 }: {
-  project: Project;
+  chats: ProjectChats;
   selectedId: string | null;
 }) {
-  const [open, setOpen] = useState(true);
-  const conversations = useStore((state) => state.conversations);
-  const taskBotIds = useStore(
-    useShallow((state) =>
-      state.bots
-        .filter((bot) => bot.projectId === project.id && bot.task)
-        .map((bot) => bot.id)
-    )
+  // Folding lives in the store: ⌘1 to ⌘9 skip chats that are out of sight.
+  const open = useStore(
+    (state) => !state.collapsedProjects.includes(project.id)
+  );
+  const taskCount = useStore(
+    (state) =>
+      state.bots.filter((bot) => bot.projectId === project.id && bot.task)
+        .length
   );
   // "2 working · 1 ready": where the project's task bots stand.
   const ready = useStore(
@@ -322,18 +324,11 @@ function ProjectSection({
       ).length
   );
   const taskSummary = [
-    taskBotIds.length - ready > 0 ? `${taskBotIds.length - ready} working` : "",
+    taskCount - ready > 0 ? `${taskCount - ready} working` : "",
     ready > 0 ? `${ready} ready` : "",
   ]
     .filter(Boolean)
     .join(" · ");
-  const chief = conversations.find(
-    (conversation) => conversation.id === `dm:${project.chiefBotId}`
-  );
-  const tasks = taskBotIds.flatMap(
-    (id) =>
-      conversations.find((conversation) => conversation.id === `dm:${id}`) ?? []
-  );
 
   const menu = (event: React.MouseEvent) =>
     openMenu(event, [
@@ -366,7 +361,7 @@ function ProjectSection({
     <section className="mb-1">
       <button
         className="text-fg-2 hover:text-fg flex h-8 w-full items-center gap-1.5 px-3 text-[12px] font-medium"
-        onClick={() => setOpen(!open)}
+        onClick={() => actions.toggleProject(project.id)}
         onContextMenu={menu}
         title={project.repoPath}
         type="button"
@@ -405,27 +400,16 @@ function ProjectSection({
 
 export function Sidebar() {
   const conversations = useStore((state) => state.conversations);
+  const bots = useStore((state) => state.bots);
+  const projects = useStore((state) => state.projects);
   const selectedId = useStore((state) => state.selectedId);
   const searching = useStore((state) => state.searching);
   const userName = useStore((state) => state.settings.userName);
 
-  const projects = useStore((state) => state.projects);
-  const projectBots = useStore(
-    useShallow((state) =>
-      state.bots.filter((bot) => bot.projectId).map((bot) => bot.id)
-    )
+  const lists = useMemo(
+    () => sidebarChats({ conversations, bots, projects }),
+    [conversations, bots, projects]
   );
-
-  // Project bots live in their repo's section; everything else is a regular chat.
-  const ordered = useMemo(() => {
-    const inProjects = new Set(projectBots.map((id) => `dm:${id}`));
-    return conversations
-      .filter((conversation) => !inProjects.has(conversation.id))
-      .sort(
-        (a, b) =>
-          Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt
-      );
-  }, [conversations, projectBots]);
 
   return (
     <aside className="border-line bg-sidebar flex h-full w-[318px] shrink-0 flex-col border-r">
@@ -459,26 +443,26 @@ export function Sidebar() {
         <SearchPanel />
       ) : (
         <nav className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3">
-          {ordered.length === 0 && projects.length === 0 ? (
+          {lists.chats.length === 0 && projects.length === 0 ? (
             <div className="text-fg-3 px-6 py-16 text-center text-[13px]">
               No conversations yet.
               <br />
               Press + to add a bot.
             </div>
           ) : null}
-          {projects.map((project) => (
+          {lists.projects.map((chats) => (
             <ProjectSection
-              key={project.id}
-              project={project}
+              chats={chats}
+              key={chats.project.id}
               selectedId={selectedId}
             />
           ))}
-          {projects.length > 0 && ordered.length > 0 ? (
+          {projects.length > 0 && lists.chats.length > 0 ? (
             <div className="text-fg-2 flex h-8 items-center px-3 text-[12px] font-medium">
               Chats
             </div>
           ) : null}
-          {ordered.map((conversation) => (
+          {lists.chats.map((conversation) => (
             <ConversationRow
               conversation={conversation}
               key={conversation.id}

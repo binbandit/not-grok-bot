@@ -59,21 +59,36 @@ export function App() {
   const panel = useStore((state) => state.panel);
   const computerBotId = useStore((state) => state.computerBotId);
   const conversation = useSelectedConversation();
+  const textSize = useStore((state) => state.settings.textSize);
 
   useEffect(() => {
     void actions.init();
   }, []);
 
+  // Chat text and bubbles size themselves from this (see styles.css).
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--chat-scale",
+      String(textSize)
+    );
+  }, [textSize]);
+
   useEffect(
     () =>
-      on("menu", ({ command }) => {
+      on("menu", (event) => {
+        if (event.command === "open-chat") {
+          actions.openChatAt(event.index);
+          return;
+        }
         const commands: Record<MenuCommand, () => void> = {
           "new-chat": () => actions.openModal({ kind: "new-chat" }),
           "add-project": () => void addProject(),
           settings: () => actions.openModal({ kind: "settings" }),
           search: () => actions.setSearching(true),
+          "previous-chat": () => actions.openChatBeside(-1),
+          "next-chat": () => actions.openChatBeside(1),
         };
-        commands[command]();
+        commands[event.command]();
       }),
     []
   );

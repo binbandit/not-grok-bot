@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, on } from "@/lib/bridge";
+import { chatBeside, chatOrder, sidebarChats } from "@/lib/chat-order";
 import type { Item, ScreenInfo, Snapshot, TerminalEntry } from "@/shared/types";
 
 export type Modal =
@@ -26,6 +27,8 @@ type State = Snapshot & {
   modal: Modal | null;
   replyTo: Item | null;
   searching: boolean;
+  /** Projects folded shut in the sidebar. */
+  collapsedProjects: string[];
   screens: Record<string, ScreenInfo>;
   terminal: TerminalEntry[];
 };
@@ -39,6 +42,7 @@ export const useStore = create<State>()(() => ({
     onboarded: false,
     userName: "",
     theme: "system",
+    textSize: 1,
     gateway: {
       preset: "openai",
       baseURL: "",
@@ -69,6 +73,7 @@ export const useStore = create<State>()(() => ({
   modal: null,
   replyTo: null,
   searching: false,
+  collapsedProjects: [],
   screens: {},
   terminal: [],
 }));
@@ -207,6 +212,34 @@ export const actions = {
 
   setSearching(searching: boolean) {
     set({ searching });
+  },
+
+  toggleProject(projectId: string) {
+    const collapsed = get().collapsedProjects;
+    set({
+      collapsedProjects: collapsed.includes(projectId)
+        ? collapsed.filter((id) => id !== projectId)
+        : [...collapsed, projectId],
+    });
+  },
+
+  /** ⌘1 to ⌘9: the nth chat down the sidebar. */
+  openChatAt(index: number) {
+    const state = get();
+    const chat = chatOrder(sidebarChats(state), state.collapsedProjects)[index];
+    if (chat) {
+      void actions.select(chat.id);
+    }
+  },
+
+  /** ⌥⌘↑ and ⌥⌘↓: the chat above or below the open one. */
+  openChatBeside(step: 1 | -1) {
+    const state = get();
+    const order = chatOrder(sidebarChats(state), state.collapsedProjects);
+    const id = chatBeside(order, state.selectedId, step);
+    if (id) {
+      void actions.select(id);
+    }
   },
 };
 

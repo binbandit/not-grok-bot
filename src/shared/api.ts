@@ -85,6 +85,7 @@ export type Api = {
         Settings,
         | "userName"
         | "theme"
+        | "textSize"
         | "commandPolicy"
         | "onboarded"
         | "provider"
@@ -223,10 +224,21 @@ export type Events = {
   focusConversation: { conversationId: string };
   openComputer: { botId: string };
   /** A command picked from the app menu (or its shortcut). */
-  menu: { command: MenuCommand };
+  menu: MenuEvent;
 };
 
-export type MenuCommand = "new-chat" | "add-project" | "settings" | "search";
+export type MenuCommand =
+  | "new-chat"
+  | "add-project"
+  | "settings"
+  | "search"
+  | "previous-chat"
+  | "next-chat";
+
+/** ⌘1 to ⌘9 open the chat at that position down the sidebar, counting from 0. */
+export type MenuEvent =
+  | { command: MenuCommand }
+  | { command: "open-chat"; index: number };
 
 /**
  * What main implements: the same methods, except work that doesn't wait can

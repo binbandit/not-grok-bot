@@ -342,6 +342,8 @@ export type Settings = {
   onboarded: boolean;
   userName: string;
   theme: "system" | "light" | "dark";
+  /** Scales the text in chats; 1 is the standard size. */
+  textSize: number;
   /** Which provider bots think with unless they have a model of their own. */
   provider: ProviderId;
   gateway: GatewaySettings;

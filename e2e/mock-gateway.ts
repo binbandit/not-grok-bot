@@ -121,6 +121,11 @@ function reply(messages: Message[]): Reply {
   if (last.includes("Coffee")) {
     return { text: "Coffee it is." };
   }
+  if (last.toLowerCase().includes("plan the week")) {
+    return {
+      text: "## Plan\n- **Ship** the beta\n- Rest\n\n```sh\nbun test\n```",
+    };
+  }
   if (last.toLowerCase().includes("pick a drink")) {
     return {
       tool: "ask_user",

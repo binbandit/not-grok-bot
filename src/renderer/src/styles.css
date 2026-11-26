@@ -20,6 +20,8 @@
   --success: #34a853;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 28px rgb(0 0 0 / 0.08);
   --overlay: rgb(0 0 0 / 0.18);
+  /* Settings → General → Text size; the app sets it here at launch and on change. */
+  --chat-scale: 1;
   color-scheme: light;
 }
 
@@ -67,6 +69,18 @@
     system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --shadow-float: var(--shadow);
+  --text-chat: calc(14.5px * var(--chat-scale));
+  --text-chat--line-height: 1.42;
+  --text-chat-sm: calc(13.5px * var(--chat-scale));
+  --text-chat-sm--line-height: 1.5;
+  --text-chat-xs: calc(12.5px * var(--chat-scale));
+  --text-chat-xs--line-height: 1.42;
+}
+
+/* A message bubble's padding and corners grow with its text, so it keeps its shape at every size. */
+@utility chat-bubble {
+  padding: calc(8px * var(--chat-scale)) calc(14px * var(--chat-scale));
+  border-radius: calc(19px * var(--chat-scale));
 }
 
 @layer base {
@@ -283,12 +297,13 @@
   background: color-mix(in srgb, var(--text) 8%, transparent);
   border-radius: 5px;
 }
+/* In em, so code blocks keep their proportions at every text size. */
 .prose-chat pre {
-  padding: 10px 12px;
+  padding: 0.7em 0.85em;
   margin: 0.5em 0;
   overflow-x: auto;
   background: color-mix(in srgb, var(--text) 6%, transparent);
-  border-radius: 10px;
+  border-radius: 0.7em;
 }
 .prose-chat pre code {
   padding: 0;
@@ -347,4 +362,35 @@
 .bubble-user .prose-chat code,
 .bubble-user .prose-chat pre {
   background: rgb(255 255 255 / 0.16);
+}
+
+/* Settings → General → Text size: the track and notches are drawn underneath, so the input shows only its knob. */
+.text-size-slider {
+  height: 28px;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+}
+.text-size-slider::-webkit-slider-runnable-track {
+  height: 28px;
+  background: transparent;
+}
+.text-size-slider::-webkit-slider-thumb {
+  width: 22px;
+  height: 22px;
+  margin-top: 3px;
+  appearance: none;
+  background: #ffffff;
+  border-radius: 999px;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.08),
+    0 1px 3px rgb(0 0 0 / 0.22),
+    0 3px 8px rgb(0 0 0 / 0.1);
+}
+.text-size-slider:focus-visible {
+  outline: none;
+}
+.text-size-slider:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
 }

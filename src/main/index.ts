@@ -24,7 +24,7 @@ import { createProjects } from "@/projects";
 import { createScheduler } from "@/scheduler";
 import type { Emit, Services } from "@/services";
 import type { Handlers, MenuCommand } from "@/shared/api";
-import type { Bot } from "@/shared/types";
+import type { Bot, Conversation } from "@/shared/types";
 import type { Store } from "@/store";
 import { openStore } from "@/store";
 
@@ -118,10 +118,21 @@ function migrateBotModels(store: Store) {
   }
 }
 
+/** How many chats ⌘1 to ⌘9 reach. */
+const CHAT_SHORTCUTS = 9;
+
 /** The native menu. Its shortcuts are the app's shortcuts; the renderer acts on the commands. */
 function setMenu() {
   const command = (name: MenuCommand) => () => emit("menu", { command: name });
   const isMac = process.platform === "darwin";
+  // Like tab switching in Safari, ⌘1 to ⌘9 work without crowding the menu.
+  const chatShortcuts = Array.from({ length: CHAT_SHORTCUTS }, (_, index) => ({
+    label: `Chat ${index + 1}`,
+    accelerator: `CmdOrCtrl+${index + 1}`,
+    visible: false,
+    acceleratorWorksWhenHidden: true,
+    click: () => emit("menu", { command: "open-chat", index }),
+  }));
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(isMac
@@ -185,9 +196,37 @@ function setMenu() {
               ]),
         ],
       },
-      { role: "windowMenu" },
+      {
+        label: "Window",
+        role: "window",
+        submenu: [
+          { role: "minimize" },
+          ...(isMac ? [{ role: "zoom" as const }] : []),
+          { type: "separator" },
+          // ⌥⌘ keeps ↑ and ↓ free for moving through text in the composer.
+          {
+            label: "Previous Chat",
+            accelerator: "CmdOrCtrl+Alt+Up",
+            click: command("previous-chat"),
+          },
+          {
+            label: "Next Chat",
+            accelerator: "CmdOrCtrl+Alt+Down",
+            click: command("next-chat"),
+          },
+          ...chatShortcuts,
+          ...(isMac
+            ? [{ type: "separator" as const }, { role: "front" as const }]
+            : []),
+        ],
+      },
     ])
   );
+}
+
+/** The Dock counts chats with unread messages, like Messages; zero clears it. */
+function showUnreadCount(conversations: Conversation[]) {
+  app.setBadgeCount(conversations.filter(({ unread }) => unread).length);
 }
 
 function notify(conversationId: string, title: string, body: string) {
@@ -214,8 +253,15 @@ app.whenReady().then(async () => {
   }
   const store = openStore(
     join(app.getPath("userData"), "not-grok-bot.db"),
-    emit
+    (event, payload) => {
+      emit(event, payload);
+      // Every change to a chat goes out as a snapshot of all chats.
+      if (event === "snapshot" && "conversations" in payload) {
+        showUnreadCount(store.conversations.all());
+      }
+    }
   );
+  showUnreadCount(store.conversations.all());
   const workspace = createWorkspace(join(app.getPath("userData"), "Computer"));
   await workspace.ensure();
 
