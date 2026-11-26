@@ -13,13 +13,16 @@ import type { KeyboardEvent, MouseEvent, WheelEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog } from "@/components/dialog";
 import { MarkGlyph } from "@/components/mark";
+import { SlotEntryView } from "@/components/mod-ui";
 import { ModPanels } from "@/components/mods";
 import { Button, cx, IconButton, inputClass, Segmented } from "@/components/ui";
 import { api, on } from "@/lib/bridge";
 import { bytes } from "@/lib/format";
+import { useSlot } from "@/lib/mod-ui";
 import { useMods } from "@/lib/mods";
 import { actions, useBot, useStore } from "@/lib/store";
 import type { ScreenInput } from "@/shared/api";
+import { modBot } from "@/shared/mod-views";
 import type { Changes, ScreenInfo, WorkspaceEntry } from "@/shared/types";
 
 const SPECIAL_KEYS: Record<string, string> = {
@@ -668,12 +671,21 @@ function ChangesView({ botId }: { botId: string }) {
   );
 }
 
-type Tab = "screen" | "terminal" | "files" | "changes" | "mods";
+/** A built-in tab, or "mod:<key>" for a tab in the inspector.tabs slot. */
+type Tab =
+  | "screen"
+  | "terminal"
+  | "files"
+  | "changes"
+  | "mods"
+  | `mod:${string}`;
 
 export function ComputerPanel({ botId }: { botId: string }) {
   const bot = useBot(botId);
+  const projects = useStore((state) => state.projects);
   const [picked, setPicked] = useState<Tab>("screen");
   const hasModPanels = useMods((state) => state.panels.length > 0);
+  const modTabs = useSlot("inspector.tabs");
   if (!bot) {
     return null;
   }
@@ -683,7 +695,12 @@ export function ComputerPanel({ botId }: { botId: string }) {
     { value: "files", label: "Files" },
     ...(bot.projectId ? [{ value: "changes" as const, label: "Changes" }] : []),
     ...(hasModPanels ? [{ value: "mods" as const, label: "Mods" }] : []),
+    ...modTabs.map((entry) => ({
+      value: `mod:${entry.key}` as const,
+      label: entry.title ?? "Mod",
+    })),
   ];
+  const modTab = modTabs.find((entry) => `mod:${entry.key}` === picked);
   // A tab that went away (its mod was turned off) falls back to the screen.
   const tab = tabs.some(({ value }) => value === picked) ? picked : "screen";
   return (
@@ -713,6 +730,16 @@ export function ComputerPanel({ botId }: { botId: string }) {
       {tab === "files" && <Files botId={botId} />}
       {tab === "changes" && <ChangesView botId={botId} />}
       {tab === "mods" && <ModPanels botId={botId} />}
+      {modTab && tab === picked ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+          <SlotEntryView
+            entry={modTab}
+            key={modTab.key}
+            props={{ bot: modBot(bot, projects) }}
+            where="slot inspector.tabs"
+          />
+        </div>
+      ) : null}
     </aside>
   );
 }

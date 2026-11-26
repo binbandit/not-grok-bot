@@ -17,12 +17,14 @@ import { useEffect, useMemo, useState } from "react";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar } from "@/components/mark";
 import { openMenu } from "@/components/menu";
+import { replaceable, Slot } from "@/components/mod-ui";
 import { Chip, cx, IconButton } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import type { ProjectChats } from "@/lib/chat-order";
 import { sidebarChats } from "@/lib/chat-order";
 import { listTime } from "@/lib/format";
 import { actions, useStore } from "@/lib/store";
+import { modConversation } from "@/shared/mod-views";
 import type { Bot, Conversation, SearchResult } from "@/shared/types";
 
 const WHITESPACE = /\s+/u;
@@ -77,7 +79,7 @@ const chipFor = (bot: Bot) => {
     : "Working";
 };
 
-function ConversationRow({
+function BuiltInConversationRow({
   conversation,
   selected,
   nested = false,
@@ -215,6 +217,15 @@ function ConversationRow({
     </button>
   );
 }
+
+const ConversationRow = replaceable(
+  "sidebar.row",
+  BuiltInConversationRow,
+  ({ conversation, selected }, { bots }) => ({
+    conversation: modConversation(conversation, bots),
+    selected,
+  })
+);
 
 const KIND_LABEL: Record<SearchResult["kind"], string> = {
   group: "Group",
@@ -455,6 +466,7 @@ export function Sidebar() {
           <Plus size={19} />
         </IconButton>
       </header>
+      <Slot name="sidebar.top" props={() => ({})} wrap="shrink-0 px-2 pb-2" />
       {searching ? (
         <SearchPanel />
       ) : (
@@ -487,6 +499,11 @@ export function Sidebar() {
           ))}
         </nav>
       )}
+      <Slot
+        name="sidebar.bottom"
+        props={() => ({})}
+        wrap="shrink-0 px-2 pb-2"
+      />
       <footer className="border-line shrink-0 border-t px-2 py-2">
         <button
           aria-label="Settings"

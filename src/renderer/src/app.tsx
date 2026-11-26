@@ -6,6 +6,7 @@ import { DialogHost } from "@/components/dialog";
 import { FileViewer } from "@/components/file-viewer";
 import { MarkGlyph } from "@/components/mark";
 import { MenuHost } from "@/components/menu";
+import { Slot } from "@/components/mod-ui";
 import {
   addProject,
   CreateBotModal,
@@ -123,6 +124,7 @@ export function App() {
       {panel === "computer" && computerBotId && (
         <ComputerPanel botId={computerBotId} key={computerBotId} />
       )}
+      <Slot name="app.overlay" props={() => ({})} />
       <Modals />
       <MenuHost />
       <DialogHost />

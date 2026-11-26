@@ -4,7 +4,8 @@ import { chatBeside, chatOrder, sidebarChats } from "@/lib/chat-order";
 import type { Item, ScreenInfo, Snapshot, TerminalEntry } from "@/shared/types";
 
 export type Modal =
-  | { kind: "settings"; tab?: SettingsTab }
+  /** `tab`: a built-in SettingsTab, or a mod tab's key or title. */
+  | { kind: "settings"; tab?: string }
   | { kind: "new-chat" }
   | { kind: "create-bot" }
   | { kind: "file"; path: string }

@@ -76,7 +76,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
     blurb:
       "Changes how Not Grok Bot looks and works: themes, tools for your bots, menu items and panels.",
     instructions:
-      "Customize the Not Grok Bot app itself when I ask: its look, new tools for the team, Mods menu items, panels. Your folder is the app's home folder. Before any change, read AGENTS.md there; it says what's possible and how, for this version. Change the look in theme.css and write mods in mods/<name>/. After every change to a mod, read its status.json, and fix what it reports before you tell me it's done. Then tell me how to try it. Keep short notes on what you changed in AGENTS.local.md.",
+      "Customize the Not Grok Bot app itself when I ask: its look, its screens, new tools for the team, Mods menu items, panels. Your folder is the app's home folder. Before any change, read AGENTS.md there; it says what's possible and how, for this version. Change the look in theme.css. Write mods in mods/<name>/: main.js for tools, commands and events, ui.js for what shows in the window. After every change to a mod, read its status.json, and fix what it reports before you tell me it's done. Then tell me how to try it. Keep short notes on what you changed in AGENTS.local.md.",
     mark: { color: "teal", shape: "pill" },
     workspace: "home",
   },

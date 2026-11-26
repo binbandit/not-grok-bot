@@ -3,9 +3,11 @@ import type { KeyboardEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MarkGlyph } from "@/components/mark";
 import { FileChip } from "@/components/messages";
+import { replaceable, Slot } from "@/components/mod-ui";
 import { cx } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { actions, useStore } from "@/lib/store";
+import { modConversation } from "@/shared/mod-views";
 import type { Conversation, FileRef, Mark } from "@/shared/types";
 
 type Suggestion = {
@@ -33,7 +35,7 @@ function activeToken(text: string, caret: number) {
   };
 }
 
-export function Composer({ conversation }: { conversation: Conversation }) {
+function BuiltInComposer({ conversation }: { conversation: Conversation }) {
   const bots = useStore((state) => state.bots);
   const skills = useStore((state) => state.skills);
   const replyTo = useStore((state) => state.replyTo);
@@ -249,6 +251,10 @@ export function Composer({ conversation }: { conversation: Conversation }) {
         >
           <Plus size={19} />
         </button>
+        <Slot
+          name="composer.actions"
+          props={() => ({ conversation: modConversation(conversation, bots) })}
+        />
         <div className="bg-surface flex min-h-10 flex-1 items-end rounded-[20px] pr-1 pl-4">
           {/* The composer is remounted per chat (keyed by the conversation), so drafts never leak between chats. */}
           <textarea
@@ -294,3 +300,11 @@ export function Composer({ conversation }: { conversation: Conversation }) {
     </div>
   );
 }
+
+export const Composer = replaceable(
+  "composer",
+  BuiltInComposer,
+  ({ conversation }, { bots }) => ({
+    conversation: modConversation(conversation, bots),
+  })
+);

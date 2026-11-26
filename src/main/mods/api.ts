@@ -13,6 +13,8 @@ type ModHandlers = Pick<
   | "themeCss"
   | "renderModPanel"
   | "runModCommand"
+  | "reportModUi"
+  | "callMod"
 >;
 
 export const createModControls = (mods: Mods): ModHandlers => ({
@@ -25,4 +27,6 @@ export const createModControls = (mods: Mods): ModHandlers => ({
   themeCss: () => mods.themeCss(),
   renderModPanel: (mod, id, botId) => mods.renderPanel(mod, id, botId),
   runModCommand: (mod, id, botId) => mods.runCommand(mod, id, botId),
+  reportModUi: (mod, report) => mods.reportUi(mod, report),
+  callMod: (mod, name, input) => mods.call(mod, name, input),
 });

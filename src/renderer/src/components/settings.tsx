@@ -15,10 +15,11 @@ import {
   User,
   X,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { confirmWithOption } from "@/components/dialog";
 import { BotBubble, UserBubble } from "@/components/messages";
+import { addBuiltIn, SlotEntryView } from "@/components/mod-ui";
 import { ModelsSetup } from "@/components/models";
 import { ModsSettings } from "@/components/mods";
 import {
@@ -34,6 +35,7 @@ import {
   useEscape,
 } from "@/components/ui";
 import { api } from "@/lib/bridge";
+import { useSlot } from "@/lib/mod-ui";
 import type { SettingsTab } from "@/lib/store";
 import { actions, useStore } from "@/lib/store";
 import type { ConnectorDraft, DataInfo } from "@/shared/api";
@@ -41,16 +43,6 @@ import type { BotItem, Connector, UserItem } from "@/shared/types";
 
 const KEY_VALUE_SEPARATOR = /[:=]/u;
 const WHITESPACE = /\s+/u;
-
-const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
-  { id: "general", label: "General", icon: <User size={15} /> },
-  { id: "models", label: "Models", icon: <BotIcon size={15} /> },
-  { id: "permissions", label: "Permissions", icon: <ShieldCheck size={15} /> },
-  { id: "connectors", label: "Connectors", icon: <Cable size={15} /> },
-  { id: "skills", label: "Skills", icon: <Sparkles size={15} /> },
-  { id: "mods", label: "Mods", icon: <Puzzle size={15} /> },
-  { id: "data", label: "Data", icon: <Database size={15} /> },
-];
 
 /** The notches on the Text size slider, as a share of the standard size (14.5px bubbles). */
 const TEXT_SIZES = [0.86, 0.93, 1, 1.07, 1.14, 1.24, 1.38];
@@ -587,12 +579,77 @@ const closeModals = () => actions.openModal(null);
 const backToSkills = () =>
   actions.openModal({ kind: "settings", tab: "skills" });
 
-export function SettingsModal({
-  tab: initial = "general",
-}: {
-  tab?: SettingsTab;
-}) {
-  const [tab, setTab] = useState<SettingsTab>(initial);
+function ModelsTab() {
+  return <ModelsSetup submitLabel="Save" />;
+}
+
+/**
+ * The app's own tabs sit in the settings.tabs slot just as mods' tabs do,
+ * ordered 10 to 70; mods' come after unless they pick an order.
+ */
+const BUILT_IN_TABS: {
+  key: SettingsTab;
+  title: string;
+  icon: ReactNode;
+  value: ComponentType;
+}[] = [
+  {
+    key: "general",
+    title: "General",
+    icon: <User size={15} />,
+    value: General,
+  },
+  {
+    key: "models",
+    title: "Models",
+    icon: <BotIcon size={15} />,
+    value: ModelsTab,
+  },
+  {
+    key: "permissions",
+    title: "Permissions",
+    icon: <ShieldCheck size={15} />,
+    value: Permissions,
+  },
+  {
+    key: "connectors",
+    title: "Connectors",
+    icon: <Cable size={15} />,
+    value: Connectors,
+  },
+  {
+    key: "skills",
+    title: "Skills",
+    icon: <Sparkles size={15} />,
+    value: Skills,
+  },
+  {
+    key: "mods",
+    title: "Mods",
+    icon: <Puzzle size={15} />,
+    value: ModsSettings,
+  },
+  { key: "data", title: "Data", icon: <Database size={15} />, value: Data },
+];
+const removeBuiltInTabs = BUILT_IN_TABS.map((tab, index) =>
+  addBuiltIn("settings.tabs", { ...tab, order: (index + 1) * 10 })
+);
+import.meta.hot?.dispose(() => {
+  for (const remove of removeBuiltInTabs) {
+    remove();
+  }
+});
+
+/** `tab` is a built-in tab's key, or a mod tab's key or title. */
+export function SettingsModal({ tab: initial = "general" }: { tab?: string }) {
+  const tabs = useSlot("settings.tabs");
+  const [picked, setPicked] = useState(initial);
+  const current =
+    tabs.find(
+      (entry) =>
+        entry.key === picked ||
+        entry.title?.toLowerCase() === picked.toLowerCase()
+    ) ?? tabs[0];
   const close = closeModals;
   useEscape(close);
   return (
@@ -607,7 +664,7 @@ export function SettingsModal({
         className="animate-rise bg-raised shadow-float ring-line relative flex h-[min(640px,100%)] w-[min(860px,100%)] overflow-hidden rounded-[22px] ring-1"
         role="dialog"
       >
-        <nav className="border-line bg-sidebar flex w-[210px] shrink-0 flex-col gap-0.5 border-r p-3">
+        <nav className="border-line bg-sidebar flex w-[210px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r p-3">
           <div className="mb-3 flex items-center gap-2 px-1">
             <IconButton
               className="bg-surface"
@@ -618,34 +675,33 @@ export function SettingsModal({
             </IconButton>
             <span className="text-[15px] font-semibold">Settings</span>
           </div>
-          {TABS.map((entry) => (
+          {tabs.map((entry) => (
             <button
               className={cx(
-                "flex h-9 items-center gap-2.5 rounded-xl px-3 text-left text-[13.5px] transition",
-                tab === entry.id
+                "flex h-9 shrink-0 items-center gap-2.5 rounded-xl px-3 text-left text-[13.5px] transition",
+                entry === current
                   ? "bg-surface font-medium"
                   : "text-fg-2 hover:bg-surface/60 hover:text-fg"
               )}
-              key={entry.id}
-              onClick={() => setTab(entry.id)}
+              key={entry.key}
+              onClick={() => setPicked(entry.key)}
               type="button"
             >
-              {entry.icon}
-              {entry.label}
+              {entry.icon ?? <Puzzle size={15} />}
+              <span className="truncate">{entry.title}</span>
             </button>
           ))}
         </nav>
         <div className="min-w-0 flex-1 overflow-y-auto p-6">
-          <h2 className="mb-5 text-[20px] font-semibold">
-            {TABS.find((entry) => entry.id === tab)?.label}
-          </h2>
-          {tab === "general" && <General />}
-          {tab === "models" && <ModelsSetup submitLabel="Save" />}
-          {tab === "permissions" && <Permissions />}
-          {tab === "connectors" && <Connectors />}
-          {tab === "skills" && <Skills />}
-          {tab === "mods" && <ModsSettings />}
-          {tab === "data" && <Data />}
+          <h2 className="mb-5 text-[20px] font-semibold">{current?.title}</h2>
+          {current ? (
+            <SlotEntryView
+              entry={current}
+              key={current.key}
+              props={{}}
+              where="slot settings.tabs"
+            />
+          ) : null}
         </div>
       </div>
     </div>

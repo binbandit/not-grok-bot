@@ -75,14 +75,27 @@ export type ModInfo = {
   enabled: boolean;
   /** When the version that's running started, if one is. Its panels render again when this changes. */
   loadedAt: number | null;
-  /** Why its latest version didn't load (an older one may still run: see loadedAt). */
+  /** Why its latest main.js didn't load (an older one may still run: see loadedAt). */
   error: string | null;
+  /** The version of its ui.js the window should run; null when it has none (or it's off). */
+  ui: number | null;
+  /** Why the window couldn't load that ui.js. */
+  uiError: string | null;
   /** The latest error a handler, command or panel threw while running. */
   runtimeError: string | null;
   tools: number;
   commands: number;
   panels: number;
+  /** Slots its ui.js adds to plus pieces it replaces, as of its last load in the window. */
+  windowPlaces: number;
 };
+
+/** What the window tells main about a mod's ui.js, for status.json. */
+export type ModUiReport =
+  | { version: number; ok: true; slots: string[]; replaces: string[] }
+  | { version: number; ok: false; error: string }
+  /** A component or handler of a running ui.js threw. */
+  | { in: string; runtimeError: string };
 
 /** A mod's Markdown panel, shown in the Mods tab of a bot's computer. */
 export type ModPanelInfo = {
@@ -293,12 +306,19 @@ export type Api = {
     id: string,
     botId: string | null
   ) => Promise<{ markdown: string } | { error: string }>;
-  /** Runs a mod's command from a mod: link in its panel. */
+  /** Runs a mod's command, from a mod: link in its panel or its ui.js. */
   runModCommand: (
     mod: string,
     id: string,
     botId: string | null
   ) => Promise<{ ok: true } | { error: string }>;
+  reportModUi: (mod: string, report: ModUiReport) => Promise<void>;
+  /** ui.js's ngb.call: runs a handler its main.js registered. */
+  callMod: (
+    mod: string,
+    name: string,
+    input: unknown
+  ) => Promise<{ ok: true; value: unknown } | { error: string }>;
 };
 
 /** Push events from main to the renderer. */

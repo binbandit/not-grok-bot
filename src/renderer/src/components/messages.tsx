@@ -29,12 +29,14 @@ import { BotAvatar, MarkGlyph } from "@/components/mark";
 import { Markdown } from "@/components/markdown";
 import type { MenuEntry } from "@/components/menu";
 import { closeMenu, openMenu } from "@/components/menu";
+import { modMenuEntries, replaceable } from "@/components/mod-ui";
 import { Button, cx } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { bytes, thoughtFor } from "@/lib/format";
 import { isReading, readAloud, stopReading } from "@/lib/speech";
 import { actions, useAuthor, useBot, useStore } from "@/lib/store";
 import { splitMentions } from "@/shared/mentions";
+import { modMessage } from "@/shared/mod-views";
 import type {
   ApprovalItem,
   BotItem,
@@ -94,6 +96,7 @@ function speechEntries(item: Item): MenuEntry[] {
 /** Reactions, Reply, Copy, Read aloud and Mark as unread, like a long-press in Messages. */
 export function messageMenu(event: React.MouseEvent, item: Item) {
   const text = copyText(item);
+  const fromMods = modMenuEntries(item);
   openMenu(
     event,
     [
@@ -116,6 +119,9 @@ export function messageMenu(event: React.MouseEvent, item: Item) {
           void actions.select(null);
         },
       },
+      ...(fromMods.length > 0
+        ? [{ separator: true } as const, ...fromMods]
+        : []),
     ],
     <div className="border-line mb-1 flex gap-0.5 border-b px-1 pb-1.5">
       {REACTIONS.map((emoji) => (
@@ -216,7 +222,7 @@ function quotedText(item: Item) {
   }
 }
 
-export function BotBubble({ item }: { item: BotItem }) {
+function BuiltInBotBubble({ item }: { item: BotItem }) {
   return (
     <div
       className="bg-bubble chat-bubble text-chat relative max-w-[72%] break-words"
@@ -265,6 +271,12 @@ export function ThoughtsLine({ item }: { item: ThoughtsItem }) {
     </div>
   );
 }
+
+export const BotBubble = replaceable(
+  "message.bot",
+  BuiltInBotBubble,
+  ({ item }) => ({ message: modMessage(item) })
+);
 
 export function FileChip({
   file,

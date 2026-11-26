@@ -14,6 +14,17 @@ Not Grok Bot is a macOS desktop app in the spirit of xAI's Grok Bot, but it isn'
 - **Connectors.** Add MCP servers (remote URL or local command) and switch them on per bot.
 - **Your data.** Export any chat as Markdown (right-click it in the sidebar, or **Export chat…** in its details). **Settings → Data** opens the data folder and the logs, and can delete everything: it stops every bot, discards task bots' worktrees and branches, and starts the app over on onboarding (the Computer folder's files stay unless you tick the box).
 
+### Mods: change the app by editing files
+
+The home folder (`~/.config/not-grok-bot`, or `NGB_HOME`) is the app's interface as files, and saves apply while it runs. Each start writes `AGENTS.md` there (what's possible, the color tokens, examples) and `ngb.d.ts` (the mod API's types for this version); your own notes go in `AGENTS.local.md`, which the app never touches.
+
+- **`theme.css`** restyles the app on top of its own styles.
+- **`mods/<name>/main.js`** runs in the main process: tools every bot gets (optionally approved per call), **Mods** menu commands, Markdown panels in a bot's computer, and events (a new message, a finished turn, a task bot ready to merge).
+- **`mods/<name>/ui.js`** runs in the window with the app's React and UI kit: components in named slots (the sidebar, chat header, composer, message menus, details, Settings and more), and replacements for built-in pieces such as the bot bubble or the composer, wrapping the original or not.
+- A broken save keeps the last good version running, and `mods/<name>/status.json` says what failed and where. A mod component that throws shows a small error in its place instead of breaking the app.
+- **Settings → Mods** lists mods with their status and turns them on and off. Hold Option while opening the app (or set `NGB_SAFE_MODE=1`) to start without any mods or `theme.css`.
+- Mods run with full access to your Mac, so only add ones you trust. The **Modder** bot works in the home folder: ask it for a change and it writes the mod and checks its status.
+
 ### Projects: a chief per repo, with temporary task bots
 
 Add a git repo from **New chat → Add a project** (or "Or start with a git repo" during onboarding). Each project gets a **Chief** that works in the repo's main checkout. Ask the chief for work and it splits it into focused tasks, then spawns a **task bot** for each one:

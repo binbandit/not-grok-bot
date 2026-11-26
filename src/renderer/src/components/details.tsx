@@ -22,6 +22,7 @@ import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
+import { Slot } from "@/components/mod-ui";
 import { BotModelRows } from "@/components/models";
 import { conversationTitle, exportChat } from "@/components/sidebar";
 import {
@@ -39,6 +40,7 @@ import {
 import { api } from "@/lib/bridge";
 import { describeCron } from "@/lib/format";
 import { actions, useStore } from "@/lib/store";
+import { modBot } from "@/shared/mod-views";
 import type {
   Bot,
   BotTask,
@@ -818,6 +820,11 @@ function BotDetails({ bot }: { bot: Bot }) {
             {connectors.length === 0 ? "Add a connector" : "Manage connectors"}
           </Row>
         </Group>
+
+        <Slot
+          name="details.sections"
+          props={() => ({ bot: modBot(bot, useStore.getState().projects) })}
+        />
 
         <ExportChatRow conversationId={`dm:${bot.id}`} />
 

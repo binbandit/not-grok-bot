@@ -16,11 +16,13 @@ import {
   TypingBubble,
   UserBubble,
 } from "@/components/messages";
+import { replaceable, Slot } from "@/components/mod-ui";
 import { QuietRunLine } from "@/components/quiet-run";
 import { conversationTitle } from "@/components/sidebar";
 import { cx, IconButton } from "@/components/ui";
 import { separatorTime } from "@/lib/format";
 import { actions, useAuthor, useStore } from "@/lib/store";
+import { modConversation, modMessage } from "@/shared/mod-views";
 import type { Bot, Conversation, EventItem, Item } from "@/shared/types";
 
 const SEPARATOR_GAP_MS = 15 * 60_000;
@@ -75,7 +77,7 @@ const authorOf = (row: Row | undefined) =>
       ? "user"
       : null;
 
-function Header({
+function BuiltInHeader({
   conversation,
   members,
 }: {
@@ -114,6 +116,10 @@ function Header({
           {conversationTitle(conversation, bots)}
         </span>
       </button>
+      <Slot
+        name="chat.header"
+        props={() => ({ conversation: modConversation(conversation, bots) })}
+      />
       {first ? (
         <IconButton
           className={cx(panel === "computer" && "bg-surface")}
@@ -139,7 +145,15 @@ function Header({
   );
 }
 
-function EmptyState({
+const Header = replaceable(
+  "chat.header",
+  BuiltInHeader,
+  ({ conversation }, { bots }) => ({
+    conversation: modConversation(conversation, bots),
+  })
+);
+
+function BuiltInEmptyState({
   conversation,
   members,
 }: {
@@ -156,6 +170,12 @@ function EmptyState({
           <br />
           {first?.name} answers when nobody is mentioned.
         </p>
+        <Slot
+          name="chat.empty"
+          props={() => ({
+            conversation: modConversation(conversation, members),
+          })}
+        />
       </div>
     );
   }
@@ -164,9 +184,22 @@ function EmptyState({
       {first ? <BotAvatar mark={first.mark} size={76} /> : null}
       <div className="mt-2 text-[17px] font-semibold">{first?.name}</div>
       <div className="text-fg-2 text-[13px]">{first?.role}</div>
+      <Slot
+        name="chat.empty"
+        props={() => ({ conversation: modConversation(conversation, members) })}
+        wrap="mt-3"
+      />
     </div>
   );
 }
+
+const EmptyState = replaceable(
+  "chat.empty",
+  BuiltInEmptyState,
+  ({ conversation, members }) => ({
+    conversation: modConversation(conversation, members),
+  })
+);
 
 type BotAuthored = Extract<
   Item,
@@ -384,6 +417,17 @@ export function ConversationView({
                           ? byId.get(row.item.replyTo)
                           : undefined
                       }
+                    />
+                    <Slot
+                      name="message.footer"
+                      props={() => ({
+                        message: modMessage(row.item),
+                        conversation: modConversation(conversation, bots),
+                      })}
+                      wrap={cx(
+                        "mt-1 flex",
+                        row.item.kind === "user" && "justify-end"
+                      )}
                     />
                   </div>
                 )}

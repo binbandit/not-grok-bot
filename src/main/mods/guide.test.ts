@@ -33,4 +33,6 @@ test("every color token the app defines is explained in the guide", () => {
   expect(guide).toContain("Edits here are overwritten.");
   expect(guide).toContain("| `--bubble-user` | your message bubbles |");
   expect(guide).toContain("mod_dice__roll");
+  expect(guide).toContain("- `sidebar.bottom`: under the chat list");
+  expect(guide).toContain("- `message.bot`: a bot's message bubble");
 });

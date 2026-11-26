@@ -24,6 +24,7 @@ import { useLoginShellPath } from "@/env";
 import { log, openLog } from "@/logs";
 import { homeFolder, safeModeRequested } from "@/mods/home";
 import { modsMenu } from "@/mods/menu";
+import { registerModScheme } from "@/mods/protocol";
 import { createMods } from "@/mods/runtime";
 import { createProjects } from "@/projects";
 import { createScheduler } from "@/scheduler";
@@ -35,6 +36,7 @@ import { openStore } from "@/store";
 
 // Holding Option as the app opens means safe mode, so look at the keys first thing.
 const safeModeCheck = safeModeRequested();
+registerModScheme();
 app.setName("Not Grok Bot");
 // Tests (and anyone who wants a separate profile) can point the app at another data folder.
 if (process.env.NGB_DATA_DIR) {

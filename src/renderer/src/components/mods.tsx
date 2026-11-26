@@ -14,16 +14,28 @@ const COMMAND_LINK = "mod:";
 const plural = (count: number, word: string) =>
   `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** What a mod adds, as a phrase: "1 tool and 2 commands". */
-function adds(mod: ModInfo) {
+/** What a mod does, as a phrase: "Adds 1 tool and changes 2 places in the window". */
+function summary(mod: ModInfo) {
   const parts = [
     mod.tools > 0 && plural(mod.tools, "tool"),
     mod.commands > 0 && plural(mod.commands, "command"),
     mod.panels > 0 && plural(mod.panels, "panel"),
   ].filter((part): part is string => Boolean(part));
-  return parts.length > 1
-    ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`
-    : parts[0];
+  const adds =
+    parts.length > 1
+      ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`
+      : parts[0];
+  const window =
+    mod.windowPlaces > 0
+      ? `changes ${plural(mod.windowPlaces, "place")} in the window`
+      : null;
+  if (adds && window) {
+    return `Adds ${adds} and ${window}`;
+  }
+  if (adds) {
+    return `Adds ${adds}`;
+  }
+  return window ? `C${window.slice(1)}` : "Running";
 }
 
 function ModStatusLine({ mod, safeMode }: { mod: ModInfo; safeMode: boolean }) {
@@ -43,6 +55,13 @@ function ModStatusLine({ mod, safeMode }: { mod: ModInfo; safeMode: boolean }) {
       </span>
     );
   }
+  if (mod.uiError) {
+    return (
+      <span className="selectable text-danger break-words">
+        Couldn't load ui.js: {mod.uiError}
+      </span>
+    );
+  }
   if (mod.runtimeError) {
     return (
       <span className="selectable text-danger break-words">
@@ -50,8 +69,7 @@ function ModStatusLine({ mod, safeMode }: { mod: ModInfo; safeMode: boolean }) {
       </span>
     );
   }
-  const added = adds(mod);
-  return <>{added ? `Adds ${added}` : "Running"}</>;
+  return <>{summary(mod)}</>;
 }
 
 function ModRow({ mod, safeMode }: { mod: ModInfo; safeMode: boolean }) {

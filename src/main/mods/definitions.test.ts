@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import {
-  describeModError,
   entryError,
   folderError,
+  modFileOf,
   modStatus,
   parseManifest,
   toolError,
   toolName,
 } from "@/mods/definitions";
+import { describeModError } from "@/shared/mod-errors";
 
 const run = () => "ok";
 
@@ -96,25 +97,24 @@ test("status.json says what runs, and leaves out what didn't happen", () => {
     tools: ["mod_dice__roll"],
     commands: ["lucky"],
     panels: [],
+    handles: ["roll"],
   };
-  expect(
-    modStatus({ error: null, enabled: true, running, runtimeError: null, now })
-  ).toEqual({
+  const base = { enabled: true, running, ui: null, runtimeError: null, now };
+  expect(modStatus({ ...base, error: null })).toEqual({
     ok: true,
     enabled: true,
     tools: ["mod_dice__roll"],
     commands: ["lucky"],
     panels: [],
+    handles: ["roll"],
     loadedAt: "2026-01-01T09:00:00.000Z",
   });
   // A broken save: the error, and what the last good version still provides.
   expect(
     modStatus({
+      ...base,
       error: "SyntaxError: Unexpected token (main.js:3)",
-      enabled: true,
-      running,
       runtimeError: { in: "command lucky", error: "Boom", at: "then" },
-      now,
     })
   ).toMatchObject({
     ok: false,
@@ -123,20 +123,57 @@ test("status.json says what runs, and leaves out what didn't happen", () => {
     runtimeError: { in: "command lucky", error: "Boom", at: "then" },
   });
   expect(
+    modStatus({ ...base, error: null, enabled: false, running: null })
+  ).toMatchObject({ ok: true, enabled: false, tools: [], handles: [] });
+});
+
+test("a ui.js that fails makes the mod fail, and one not loaded yet doesn't", () => {
+  const now = new Date("2026-01-01T09:00:00.000Z");
+  const base = {
+    error: null,
+    enabled: true,
+    running: null,
+    runtimeError: null,
+    now,
+  };
+  const ui = { slots: ["sidebar.bottom"], replaces: ["message.bot"] };
+  expect(
     modStatus({
-      error: null,
-      enabled: false,
-      running: null,
-      runtimeError: null,
-      now,
+      ...base,
+      ui: { ...ui, ok: false, error: "TypeError: x (ui.js:2:5)" },
     })
   ).toMatchObject({
-    ok: true,
-    enabled: false,
-    tools: [],
-    commands: [],
-    panels: [],
+    ok: false,
+    error: "ui.js: TypeError: x (ui.js:2:5)",
+    ui: { ok: false, error: "TypeError: x (ui.js:2:5)", ...ui },
   });
+  expect(
+    modStatus({ ...base, ui: { ...ui, ok: null, error: null } })
+  ).toMatchObject({
+    ok: true,
+    ui: { ok: null, ...ui },
+  });
+});
+
+test("mod files are read from the mod's own folder only", () => {
+  expect(modFileOf("ngb-mod://dice/3/ui.js")).toEqual({
+    folder: "dice",
+    path: ["ui.js"],
+  });
+  expect(modFileOf("ngb-mod://dice/3/lib/util%20one.js")).toEqual({
+    folder: "dice",
+    path: ["lib", "util one.js"],
+  });
+  for (const url of [
+    "ngb-mod://dice/3/../secrets.txt",
+    "ngb-mod://dice/3/..%2F..%2Fsecrets.txt",
+    "ngb-mod://dice/3/",
+    "ngb-mod://Dice!/3/ui.js",
+    "https://dice/3/ui.js",
+    "not a url",
+  ]) {
+    expect(modFileOf(url)).toBeNull();
+  }
 });
 
 test("errors name the mod file and line, without the reload query", () => {
@@ -152,6 +189,14 @@ test("errors name the mod file and line, without the reload query", () => {
   syntax.stack = `${folder}/lib/util.js?ngb-v=2:9\n}\n^\n\nSyntaxError: Unexpected token '}'`;
   expect(describeModError(syntax, folder)).toBe(
     "SyntaxError: Unexpected token '}' (lib/util.js:9)"
+  );
+
+  // In the window, the reload version leads the path.
+  const inWindow = new TypeError("boom");
+  inWindow.stack =
+    "TypeError: boom\n    at Widget (ngb-mod://dice/12/ui.js:7:3)";
+  expect(describeModError(inWindow, "ngb-mod://dice")).toBe(
+    "TypeError: boom (ui.js:7:3)"
   );
 
   expect(describeModError(new Error("plain"), folder)).toBe("plain");

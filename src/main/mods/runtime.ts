@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync, watch } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
@@ -11,7 +11,6 @@ import type { Run } from "@/agent/tools";
 import { log } from "@/logs";
 import type { Manifest } from "@/mods/definitions";
 import {
-  describeModError,
   entryError,
   folderError,
   inputSchemaOf,
@@ -24,8 +23,10 @@ import type { Deliver } from "@/mods/events";
 import { createEventFeed } from "@/mods/events";
 import { MOD_EVENTS } from "@/mods/guide";
 import { prepareHome } from "@/mods/home";
+import { serveModFiles } from "@/mods/protocol";
 import type { Services } from "@/services";
-import type { Events, ModsInfo } from "@/shared/api";
+import type { Events, ModsInfo, ModUiReport } from "@/shared/api";
+import { describeModError } from "@/shared/mod-errors";
 import { findBot, modBot, modConversation } from "@/shared/mod-views";
 import type {
   CommandContext,
@@ -64,12 +65,15 @@ type KeptTool = Omit<ModTool, "run"> & {
   run: (input: Record<string, unknown>, ctx: ToolContext) => unknown;
 };
 
+type Handle = (input: unknown, ctx: CommandContext) => unknown;
+
 /** One loaded version of a mod: what its setup added, and how to undo it. */
 type Version = {
   setup: Setup;
   tools: Map<string, KeptTool>;
   commands: Map<string, ModCommand>;
   panels: Map<string, ModPanel>;
+  handles: Map<string, Handle>;
   handlers: Handlers;
   cleanup: (() => unknown) | null;
   startedAt: number;
@@ -81,8 +85,16 @@ type Mod = {
   folder: string;
   manifest: Manifest | null;
   running: Version | null;
-  /** Why the latest version didn't load. */
+  /** Why the latest version of main.js (or mod.json) didn't load. */
   error: string | null;
+  /** The ui.js the window should run (`version` changes with each save), and what it said of it. */
+  ui: {
+    version: number;
+    ok: boolean | null;
+    error: string | null;
+    slots: string[];
+    replaces: string[];
+  } | null;
   runtimeError: { in: string; error: string; at: string } | null;
 };
 
@@ -142,15 +154,18 @@ const CHECK_TIMEOUT_MS = 5000;
 const CHECKED_LOCATION = /^(?<path>.+):(?<line>\d+)$/mu;
 
 /**
- * Node's module loader leaves a syntax error's file and line off the error, so
- * ask Node itself (`--check`) which of the mod's top-level files is broken and
- * where: "main.js:4".
+ * Module loaders (Node's and the window's) leave a syntax error's file and
+ * line off the error, so ask Node itself (`--check`) which of the mod's
+ * top-level files is broken and where, `first` first: "main.js:4".
  */
-async function syntaxErrorAt(dir: string): Promise<string | null> {
+async function syntaxErrorAt(
+  dir: string,
+  first: "main.js" | "ui.js"
+): Promise<string | null> {
   const entries = await readdir(dir).catch(() => []);
   const files = [
-    "main.js",
-    ...entries.filter((name) => name.endsWith(".js") && name !== "main.js"),
+    first,
+    ...entries.filter((name) => name.endsWith(".js") && name !== first),
   ];
   for (const file of files) {
     // biome-ignore lint/performance/noAwaitInLoops: the first broken file is the answer.
@@ -187,6 +202,7 @@ export function createMods(deps: Deps, hooks: Hooks) {
   let modsUrl = pathToFileURL(`${modsDir}${sep}`).href;
   const mods = new Map<string, Mod>();
   let loads = 0;
+  let statusWrites = 0;
   let themeCss = "";
   let feed: ReturnType<typeof createEventFeed> | null = null;
 
@@ -210,12 +226,15 @@ export function createMods(deps: Deps, hooks: Hooks) {
         enabled: isEnabled(mod.folder),
         loadedAt: mod.running?.startedAt ?? null,
         error: mod.error,
+        ui: mod.ui?.version ?? null,
+        uiError: mod.ui?.error ?? null,
         runtimeError: mod.runtimeError
           ? `${mod.runtimeError.in}: ${mod.runtimeError.error}`
           : null,
         tools: mod.running?.tools.size ?? 0,
         commands: mod.running?.commands.size ?? 0,
         panels: mod.running?.panels.size ?? 0,
+        windowPlaces: mod.ui ? mod.ui.slots.length + mod.ui.replaces.length : 0,
       })),
       panels: sorted.flatMap((mod) =>
         [...(mod.running?.panels.values() ?? [])].map((panel) => ({
@@ -241,16 +260,23 @@ export function createMods(deps: Deps, hooks: Hooks) {
         tools: [...mod.running.tools.keys()],
         commands: [...mod.running.commands.keys()],
         panels: [...mod.running.panels.keys()],
+        handles: [...mod.running.handles.keys()],
       },
+      ui: mod.ui,
       runtimeError: mod.runtimeError,
       now: new Date(),
     });
-    await writeFile(
-      join(modsDir, mod.folder, "status.json"),
-      `${JSON.stringify(status, null, 2)}\n`
-    ).catch((error: unknown) =>
-      log.error("mods", `Couldn't write ${mod.folder}/status.json`, error)
-    );
+    // Written whole and swapped in, so an agent reading it never sees half a
+    // file. The temporary name is hidden, which the watcher skips.
+    const dir = join(modsDir, mod.folder);
+    statusWrites += 1;
+    const draft = join(dir, `.status.json.${statusWrites}`);
+    try {
+      await writeFile(draft, `${JSON.stringify(status, null, 2)}\n`);
+      await rename(draft, join(dir, "status.json"));
+    } catch (error) {
+      log.error("mods", `Couldn't write ${mod.folder}/status.json`, error);
+    }
   }
 
   /** A handler, command or panel threw while running: say so where the person and agents look. */
@@ -337,6 +363,19 @@ export function createMods(deps: Deps, hooks: Hooks) {
         }
         version.panels.set(definition.id, definition);
       },
+      handle(name, handler) {
+        duringSetup("ngb.handle");
+        const error = entryError(
+          "handle",
+          { id: name },
+          { name: "handler", value: handler },
+          [...version.handles.keys()]
+        );
+        if (error) {
+          throw new Error(error);
+        }
+        version.handles.set(name, handler);
+      },
       on(event, handler) {
         duringSetup("ngb.on");
         if (!(MOD_EVENTS as readonly string[]).includes(event)) {
@@ -386,6 +425,7 @@ export function createMods(deps: Deps, hooks: Hooks) {
       tools: new Map(),
       commands: new Map(),
       panels: new Map(),
+      handles: new Map(),
       handlers: { message: [], "task-ready": [], "turn-end": [] },
       cleanup: null,
       startedAt: Date.now(),
@@ -436,16 +476,6 @@ export function createMods(deps: Deps, hooks: Hooks) {
     folder: string
   ): Promise<{ setup: Setup } | { error: string }> {
     const dir = join(modsDir, folder);
-    const named = folderError(folder);
-    if (named) {
-      return { error: named };
-    }
-    if (!existsSync(join(dir, "main.js"))) {
-      return {
-        error:
-          "There's no main.js. Add one whose default export is setup(ngb).",
-      };
-    }
     try {
       loads += 1;
       const module: { default?: unknown } = await import(
@@ -459,7 +489,10 @@ export function createMods(deps: Deps, hooks: Hooks) {
           };
     } catch (error) {
       const described = describeModError(error, folderUrl(folder));
-      const at = error instanceof SyntaxError ? await syntaxErrorAt(dir) : null;
+      const at =
+        error instanceof SyntaxError
+          ? await syntaxErrorAt(dir, "main.js")
+          : null;
       return { error: at ? `${described} (${at})` : described };
     }
   }
@@ -480,51 +513,28 @@ export function createMods(deps: Deps, hooks: Hooks) {
     return parsed.ok ? { manifest: parsed.manifest } : { error: parsed.error };
   }
 
-  /** Brings one mod in line with its folder: loaded, reloaded, stopped or gone. */
-  async function sync(folder: string) {
-    const exists =
-      existsSync(join(modsDir, folder, "mod.json")) ||
-      existsSync(join(modsDir, folder, "main.js"));
-    const mod: Mod = mods.get(folder) ?? {
-      folder,
-      manifest: null,
-      running: null,
-      error: null,
-      runtimeError: null,
-    };
-    if (!exists) {
-      if (mod.running) {
-        await stopVersion(mod, mod.running);
-      }
-      if (mods.delete(folder)) {
-        changed();
-      }
+  async function stopMain(mod: Mod) {
+    if (mod.running) {
+      await stopVersion(mod, mod.running);
+      mod.running = null;
+    }
+  }
+
+  /** Loads main.js afresh. A version that fails to import or set up leaves the last good one running. */
+  async function loadMain(mod: Mod) {
+    const { folder } = mod;
+    if (!existsSync(join(modsDir, folder, "main.js"))) {
+      // A mod can be all window (ui.js only).
+      await stopMain(mod);
+      mod.error = mod.ui
+        ? null
+        : "There's no main.js or ui.js. Add one whose default export is setup(ngb).";
       return;
     }
-    mods.set(folder, mod);
-    const manifest = await readManifest(folder);
-    if ("manifest" in manifest) {
-      mod.manifest = manifest.manifest;
-    }
-    if (safeMode) {
-      return;
-    }
-    if (!isEnabled(folder)) {
-      if (mod.running) {
-        await stopVersion(mod, mod.running);
-        mod.running = null;
-      }
-      mod.error = null;
-      mod.runtimeError = null;
-      await writeStatus(mod);
-      return;
-    }
-    // A version that can't even be imported never touches the running one.
-    const next = "error" in manifest ? manifest : await importSetup(folder);
+    const next = await importSetup(folder);
     if ("error" in next) {
       mod.error = next.error;
       log.warn("mods", `${folder} didn't load: ${next.error}`);
-      await writeStatus(mod);
       return;
     }
     const previous = mod.running;
@@ -545,6 +555,63 @@ export function createMods(deps: Deps, hooks: Hooks) {
             return null;
           })
         : null;
+    }
+  }
+
+  /** The window loads each new version of ui.js and reports back (reportUi). */
+  const nextUi = (mod: Mod): Mod["ui"] =>
+    existsSync(join(modsDir, mod.folder, "ui.js"))
+      ? {
+          version: ++loads,
+          ok: null,
+          error: null,
+          slots: mod.ui?.slots ?? [],
+          replaces: mod.ui?.replaces ?? [],
+        }
+      : null;
+
+  /** Brings one mod in line with its folder: loaded, reloaded, stopped or gone. */
+  async function sync(folder: string) {
+    const dir = join(modsDir, folder);
+    const mod: Mod = mods.get(folder) ?? {
+      folder,
+      manifest: null,
+      running: null,
+      error: null,
+      ui: null,
+      runtimeError: null,
+    };
+    if (
+      !["mod.json", "main.js", "ui.js"].some((file) =>
+        existsSync(join(dir, file))
+      )
+    ) {
+      await stopMain(mod);
+      if (mods.delete(folder)) {
+        changed();
+      }
+      return;
+    }
+    mods.set(folder, mod);
+    const manifest = await readManifest(folder);
+    if ("manifest" in manifest) {
+      mod.manifest = manifest.manifest;
+    }
+    if (safeMode) {
+      return;
+    }
+    const named = folderError(folder);
+    if (!isEnabled(folder)) {
+      await stopMain(mod);
+      mod.error = null;
+      mod.ui = null;
+      mod.runtimeError = null;
+    } else if (named || "error" in manifest) {
+      // What's running keeps running until the files make sense again.
+      mod.error = named ?? ("error" in manifest ? manifest.error : null);
+    } else {
+      mod.ui = nextUi(mod);
+      await loadMain(mod);
     }
     await writeStatus(mod);
   }
@@ -711,14 +778,20 @@ export function createMods(deps: Deps, hooks: Hooks) {
     const conversation = store.conversations.get(run.conversationId);
     const output = await definition.run(input, {
       bot: modBot(run.bot, store.projects.all()),
-      conversation: conversation
-        ? modConversation(conversation, bots)
-        : {
-            id: run.conversationId,
-            kind: "direct",
-            name: run.bot.name,
-            botIds: [run.bot.id],
-          },
+      // A turn's chat outlives it only if the human deleted it mid-turn.
+      conversation: modConversation(
+        conversation ?? {
+          id: run.conversationId,
+          kind: "direct",
+          name: null,
+          botIds: [run.bot.id],
+          pinned: false,
+          unread: false,
+          preview: "",
+          updatedAt: Date.now(),
+        },
+        bots
+      ),
       signal: run.signal,
     });
     return output ?? "Done.";
@@ -733,6 +806,8 @@ export function createMods(deps: Deps, hooks: Hooks) {
       if (existsSync(modsDir)) {
         modsUrl = pathToFileURL(`${realpathSync(modsDir)}${sep}`).href;
       }
+      // In safe mode it serves nothing, since no mod is loaded.
+      serveModFiles(modsDir, (folder) => Boolean(mods.get(folder)?.ui));
       if (!safeMode) {
         themeCss = await readTheme();
         carryVersion(modsUrl);
@@ -828,6 +903,75 @@ export function createMods(deps: Deps, hooks: Hooks) {
         return { markdown: String(markdown ?? "") };
       } catch (error) {
         return { error: recordFailure(mod, `panel ${id}`, error) };
+      }
+    },
+
+    /** What the window said about a mod's ui.js: loaded, failed, or a component threw. */
+    async reportUi(folder: string, report: ModUiReport) {
+      const mod = mods.get(folder);
+      if (!mod) {
+        return;
+      }
+      if ("runtimeError" in report) {
+        recordFailure(mod, report.in, report.runtimeError);
+        return;
+      }
+      // A report on an older version than the folder holds now is stale.
+      if (mod.ui?.version !== report.version) {
+        return;
+      }
+      if (report.ok) {
+        mod.ui = {
+          ...mod.ui,
+          ok: true,
+          error: null,
+          slots: report.slots,
+          replaces: report.replaces,
+        };
+      } else {
+        const at =
+          report.error.startsWith("SyntaxError") && !report.error.endsWith(")")
+            ? await syntaxErrorAt(join(modsDir, folder), "ui.js")
+            : null;
+        // A newer save may have loaded (and reported) while Node checked this one.
+        if (mod.ui?.version !== report.version) {
+          return;
+        }
+        mod.ui = {
+          ...mod.ui,
+          ok: false,
+          error: at ? `${report.error} (${at})` : report.error,
+        };
+        log.warn("mods", `${folder}'s ui.js didn't load: ${mod.ui.error}`);
+      }
+      await writeStatus(mod);
+      changed();
+    },
+
+    /** Runs a main.js handler for ui.js's ngb.call. */
+    async call(
+      folder: string,
+      name: string,
+      input: unknown
+    ): Promise<{ ok: true; value: unknown } | { error: string }> {
+      const mod = mods.get(folder);
+      const handler = mod?.running?.handles.get(name);
+      if (!(mod && handler)) {
+        return {
+          error: `The ${folder} mod's main.js has no ngb.handle("${name}").`,
+        };
+      }
+      try {
+        const value = await timeout(
+          Promise.resolve(
+            handler(input, commandContext(hooks.viewing(), null))
+          ),
+          CALL_TIMEOUT_MS,
+          `ngb.call("${name}")`
+        );
+        return { ok: true, value };
+      } catch (error) {
+        return { error: recordFailure(mod, `handle ${name}`, error) };
       }
     },
 

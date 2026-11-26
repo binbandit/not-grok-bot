@@ -6,38 +6,69 @@ import type { JsonSchema } from "@/shared/ngb";
 /** mods/<name>/mod.json */
 export type Manifest = { name: string; description: string };
 
+/** What the window says of a mod's ui.js. `ok` is null until a window has loaded this version. */
+export type UiStatus = {
+  ok: boolean | null;
+  error?: string;
+  /** The slots it adds to and the pieces it replaces. */
+  slots: string[];
+  replaces: string[];
+};
+
 /** mods/<name>/status.json, written on every load so agents can check a mod without the UI. */
 export type ModStatus = {
-  /** Whether the latest version loaded. When false, the previous good version (if any) keeps running. */
+  /** Whether the latest version loaded, main.js and ui.js both. When false, the last good version keeps running. */
   ok: boolean;
   error?: string;
   /** False when it's turned off in Settings → Mods (it isn't loaded then). */
   enabled: boolean;
-  /** What is running now, by the names bots and links use. */
+  /** What main.js runs now, by the names bots, links and ngb.call use. */
   tools: string[];
   commands: string[];
   panels: string[];
+  handles: string[];
+  /** Present when the mod has a ui.js. */
+  ui?: UiStatus;
   /** When this status was written (ISO 8601). */
   loadedAt: string;
-  /** The latest error a handler, command or panel threw since the mod loaded. */
+  /** The latest error a handler, command, panel or component threw since the mod loaded. */
   runtimeError?: { in: string; error: string; at: string };
 };
 
-/** The status.json for a mod: `running` is what its live version added, if one runs. */
+/** The status.json for a mod: `running` is what main.js's live version added, if one runs. */
 export function modStatus(state: {
   error: string | null;
   enabled: boolean;
-  running: { tools: string[]; commands: string[]; panels: string[] } | null;
+  running: {
+    tools: string[];
+    commands: string[];
+    panels: string[];
+    handles: string[];
+  } | null;
+  ui: (Omit<UiStatus, "error"> & { error: string | null }) | null;
   runtimeError: ModStatus["runtimeError"] | null;
   now: Date;
 }): ModStatus {
+  const uiError = state.ui?.error ?? null;
+  const error = state.error ?? (uiError === null ? null : `ui.js: ${uiError}`);
   return {
-    ok: state.error === null,
-    ...(state.error === null ? {} : { error: state.error }),
+    ok: error === null,
+    ...(error === null ? {} : { error }),
     enabled: state.enabled,
     tools: state.running?.tools ?? [],
     commands: state.running?.commands ?? [],
     panels: state.running?.panels ?? [],
+    handles: state.running?.handles ?? [],
+    ...(state.ui
+      ? {
+          ui: {
+            ok: state.ui.ok,
+            ...(uiError === null ? {} : { error: uiError }),
+            slots: state.ui.slots,
+            replaces: state.ui.replaces,
+          },
+        }
+      : {}),
     loadedAt: state.now.toISOString(),
     ...(state.runtimeError ? { runtimeError: state.runtimeError } : {}),
   };
@@ -149,11 +180,11 @@ function inputError(name: string, input: unknown): string | null {
 export const inputSchemaOf = (input: JsonSchema | undefined): JsonSchema =>
   input ?? { type: "object", properties: {} };
 
-/** Why a command or panel can't be added, or null. `taken` holds this mod's ids of that kind. */
+/** Why a command, panel or handler can't be added, or null. `taken` holds this mod's ids of that kind. */
 export function entryError(
-  kind: "command" | "panel",
+  kind: "command" | "panel" | "handle",
   entry: { id?: unknown; title?: unknown },
-  callback: { name: "run" | "render"; value: unknown },
+  callback: { name: "run" | "render" | "handler"; value: unknown },
   taken: readonly string[]
 ): string | null {
   const { id, title } = entry;
@@ -163,7 +194,7 @@ export function entryError(
   if (taken.includes(id)) {
     return `ngb.${kind}: this mod already has a ${kind} "${id}"`;
   }
-  if (typeof title !== "string" || !title.trim()) {
+  if (kind !== "handle" && (typeof title !== "string" || !title.trim())) {
     return `ngb.${kind} "${id}": needs a title`;
   }
   return typeof callback.value === "function"
@@ -171,30 +202,44 @@ export function entryError(
     : `ngb.${kind} "${id}": ${callback.name} must be a function`;
 }
 
-const TRAILING_SLASH = /\/$/u;
-/** Where in a stack frame: main.js?ngb-v=3:4:7, with the reload query on the file. */
-const LOCATION =
-  /^(?<file>[^?:\s)]+)(?:\?[^:\s)]*)?:(?<line>\d+)(?::(?<column>\d+))?/u;
+const SLASH = /[/\\]/u;
+
+/** ui.js and its files reach the window as ngb-mod://<folder>/<version>/<path>. */
+export const MOD_SCHEME = "ngb-mod";
 
 /**
- * A one-line reason a mod failed, with where in its files: "SyntaxError:
- * Unexpected token '}' (main.js:4)". `folderUrl` is the mod folder's file URL.
+ * The mod file a ngb-mod: URL asks for, or null when it names no file inside
+ * a mod's folder. The version is there only so each reload imports afresh.
  */
-export function describeModError(error: unknown, folderUrl: string): string {
-  const message =
-    error instanceof Error
-      ? `${error.name === "Error" ? "" : `${error.name}: `}${error.message}`
-      : String(error);
-  const stack = error instanceof Error ? (error.stack ?? "") : "";
-  const prefix = `${folderUrl.replace(TRAILING_SLASH, "")}/`;
-  const at = stack.indexOf(prefix);
-  if (at === -1) {
-    return message;
+export function modFileOf(
+  url: string
+): { folder: string; path: string[] } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
   }
-  const location = LOCATION.exec(stack.slice(at + prefix.length))?.groups;
-  if (!location) {
-    return message;
+  const [, version, ...path] = parsed.pathname.split("/").map((part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return "..";
+    }
+  });
+  const folder = parsed.hostname;
+  // Decoding can turn %2F into a slash, so a segment must still be one plain name.
+  const unsafe = path.some(
+    (part) => !part || part === "." || part === ".." || SLASH.test(part)
+  );
+  if (
+    parsed.protocol !== `${MOD_SCHEME}:` ||
+    folderError(folder) ||
+    !version ||
+    path.length === 0 ||
+    unsafe
+  ) {
+    return null;
   }
-  const file = decodeURIComponent(location.file ?? "");
-  return `${message} (${file}:${location.line}${location.column ? `:${location.column}` : ""})`;
+  return { folder, path };
 }
