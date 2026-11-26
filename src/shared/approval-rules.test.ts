@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   commandRuleFor,
   plainWords,
+  readsOnly,
   ruleAllows,
 } from "@/shared/approval-rules";
 
@@ -29,6 +30,15 @@ describe("plainWords", () => {
     ]);
   });
 
+  test("keeps git revisions like HEAD~1 and HEAD^", () => {
+    expect(plainWords("git diff HEAD~1 HEAD^")).toEqual([
+      "git",
+      "diff",
+      "HEAD~1",
+      "HEAD^",
+    ]);
+  });
+
   test("rejects anything zsh would expand or chain", () => {
     for (const command of [
       "git status && rm -rf ~",
@@ -45,6 +55,7 @@ describe("plainWords", () => {
       "git log ${(e):-x}",
       'git log "$HOME"',
       "ls ~",
+      "git log --format=~/x",
       "ls *.ts",
       "ls {a,b}",
       "cat 'unterminated",
@@ -76,6 +87,43 @@ describe("commandRuleFor", () => {
       "git",
     ]) {
       expect(commandRuleFor(command)).toBeUndefined();
+    }
+  });
+});
+
+describe("readsOnly", () => {
+  test("looking at the repo runs without asking", () => {
+    for (const command of [
+      "git status --short",
+      "git branch --show-current",
+      "git branch",
+      "git rev-parse --short HEAD",
+      "git log --oneline -5",
+      "git diff HEAD~1..HEAD -- src/math.js",
+      "git show HEAD:src/math.js",
+      "pwd",
+    ]) {
+      expect(readsOnly(command)).toBe(true);
+    }
+  });
+
+  test("anything that writes, runs, or reads outside the repo still asks", () => {
+    for (const command of [
+      "git branch new-feature",
+      "git branch -D main",
+      "git diff --output=notes.txt",
+      "git diff --outp=notes.txt",
+      "git diff --no-index a b",
+      "git diff --ext HEAD",
+      "git diff /etc/hosts /dev/null",
+      "git diff ../secrets.txt x",
+      "git -C /tmp log",
+      "git log | sh",
+      "git status && rm -rf src",
+      "git commit -m x",
+      "pwd -P x",
+    ]) {
+      expect(readsOnly(command)).toBe(false);
     }
   });
 });

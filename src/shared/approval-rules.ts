@@ -1,11 +1,13 @@
 // "Always allow" saves a rule for run_command, such as `npm test`, `git commit` or
 // `ls`. A rule only ever covers plain commands: words of ordinary characters,
 // plus quoted text with nothing the shell would expand. Anything zsh could turn
-// into code (globs and their qualifiers, $…, (…), ~, ;, |, &, redirects,
-// backticks, a leading =) always asks again.
+// into code or another path (globs and their qualifiers, $…, (…), a leading ~
+// or =, ;, |, &, redirects, backticks) always asks again. A few read-only git
+// commands never ask at all.
 
 /** Characters allowed outside quotes. */
 const PLAIN_CHAR = /^[\w./:@%+=,-]$/u;
+const WORD_CHAR = /^\w$/u;
 /** Inside double quotes these still expand. */
 const DOUBLE_QUOTED_UNSAFE = /[$`\\!]/u;
 
@@ -135,8 +137,14 @@ export function plainWords(command: string): string[] | null {
       i = end;
       continue;
     }
+    // Git revisions (HEAD~1, HEAD^): zsh leaves ~ and ^ alone right after a word character.
+    const revisionSuffix =
+      (char === "~" || char === "^") && WORD_CHAR.test(command[i - 1] ?? "");
     // zsh expands a word that starts with = (=cmd, =(…)).
-    if (!PLAIN_CHAR.test(char) || (char === "=" && !inWord)) {
+    if (
+      !(PLAIN_CHAR.test(char) || revisionSuffix) ||
+      (char === "=" && !inWord)
+    ) {
       return null;
     }
     word += char;
@@ -146,6 +154,54 @@ export function plainWords(command: string): string[] | null {
     words.push(word);
   }
   return words;
+}
+
+/**
+ * Flags that make git's history commands write a file (--output), read outside
+ * the repo (--no-index) or run a program (--ext-diff). Matched by prefix in
+ * case a git version accepts them abbreviated.
+ */
+const UNSAFE_HISTORY_FLAG = /^--(?:out|no-ind|ext)/u;
+/**
+ * git diff given a path outside the repo (or run outside one) quietly becomes
+ * --no-index and prints any file, so history commands keep to relative paths.
+ */
+const viewsHistory = (args: string[]) =>
+  args.every(
+    (arg) =>
+      !(
+        UNSAFE_HISTORY_FLAG.test(arg) ||
+        arg.startsWith("/") ||
+        arg.split("/").includes("..")
+      )
+  );
+const BRANCH_LISTING_FLAGS = new Set([
+  "--show-current",
+  "--list",
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+]);
+const READ_ONLY_GIT: Record<string, (args: string[]) => boolean> = {
+  status: () => true,
+  "rev-parse": () => true,
+  branch: (args) => args.every((arg) => BRANCH_LISTING_FLAGS.has(arg)),
+  log: viewsHistory,
+  diff: viewsHistory,
+  show: viewsHistory,
+};
+
+/** Whether a command only looks at the repo (git status, log, diff…), so it runs without asking. */
+export function readsOnly(command: string): boolean {
+  const [program, subcommand = "", ...args] = plainWords(command.trim()) ?? [];
+  if (program === "pwd") {
+    return subcommand === "";
+  }
+  return program === "git" && READ_ONLY_GIT[subcommand]?.(args) === true;
 }
 
 /** What "Always allow" would save for a command, or undefined when it can't be generalized safely. */

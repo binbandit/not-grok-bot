@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { waitFor } from "@/agent/waiters";
 import type { Chat } from "@/chat";
-import { ruleAllows } from "@/shared/approval-rules";
+import { readsOnly, ruleAllows } from "@/shared/approval-rules";
 import type { ApprovalItem } from "@/shared/types";
 import type { Store } from "@/store";
 
@@ -36,7 +36,10 @@ export function createApprovals(store: Store, chat: Chat) {
   return {
     /** Resolves true when the action may go ahead. Unanswered requests expire after 10 minutes. */
     async request(request: ApprovalRequest): Promise<boolean> {
-      if (request.tool === "run_command" && commandsAllowed(request.botId)) {
+      if (
+        request.tool === "run_command" &&
+        (readsOnly(request.detail) || commandsAllowed(request.botId))
+      ) {
         return true;
       }
       const scope = scopeOf(request.botId);
