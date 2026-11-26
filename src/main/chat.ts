@@ -11,6 +11,8 @@ export type NewItem = DistributiveOmit<Item, "id" | "createdAt">;
 type Hooks = {
   /** True when the human has this conversation open in a focused window. */
   isViewing: (conversationId: string) => boolean;
+  /** True for a reply someone outside the app is waiting to read (an `ngb ask`), so it needn't flag the chat. */
+  isAwaited?: (item: Item) => boolean;
   notify: (conversationId: string, title: string, body: string) => void;
 };
 
@@ -83,7 +85,8 @@ export function createChat(store: Store, hooks: Hooks) {
     const attention =
       item.kind !== "user" &&
       wantsAttention(item) &&
-      !hooks.isViewing(item.conversationId);
+      !hooks.isViewing(item.conversationId) &&
+      !hooks.isAwaited?.(item);
     store.conversations.put({
       ...conversation,
       preview: preview.slice(0, 200),

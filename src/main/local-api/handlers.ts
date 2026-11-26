@@ -29,6 +29,33 @@ function needsYou(item: Item) {
   return null;
 }
 
+/**
+ * Chats with an `ngb ask` waiting on the reply. Whoever asked is reading it,
+ * so the reply doesn't mark the chat unread or notify (a busy agent asking
+ * over MCP would otherwise ring all day). Approvals and questions still do.
+ */
+export function createAsked() {
+  const waiting = new Map<string, number>();
+  return {
+    isAwaited: (item: Item) =>
+      (item.kind === "bot" || item.kind === "file") &&
+      (waiting.get(item.conversationId) ?? 0) > 0,
+    /** Marks a chat as awaited until the returned function is called. */
+    hold(conversationId: string) {
+      waiting.set(conversationId, (waiting.get(conversationId) ?? 0) + 1);
+      return () => {
+        const left = (waiting.get(conversationId) ?? 1) - 1;
+        if (left > 0) {
+          waiting.set(conversationId, left);
+        } else {
+          waiting.delete(conversationId);
+        }
+      };
+    },
+  };
+}
+export type Asked = ReturnType<typeof createAsked>;
+
 type Waited = { end: TurnEnd | undefined } | "timeout" | "hung-up";
 
 /** Settles with the turn's end, unless the wait runs out or the caller leaves first. */
@@ -52,7 +79,8 @@ function within(
 
 export function createLocalHandlers(
   services: Services,
-  runner: Runner
+  runner: Runner,
+  asked: Asked
 ): LocalHandlers {
   const { store, chat } = services;
 
@@ -188,6 +216,7 @@ export function createLocalHandlers(
       }
       const conversationId = post(bot, text, source);
       const watching = watch(bot, conversationId, Date.now(), call.progress);
+      const release = asked.hold(conversationId);
       try {
         const waited = await within(
           runner.awaitReplies(conversationId, text),
@@ -218,6 +247,7 @@ export function createLocalHandlers(
         return replyFrom(bot.name, end.reply, posted);
       } finally {
         clearInterval(watching);
+        release();
       }
     },
 
