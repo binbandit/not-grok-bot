@@ -9,6 +9,7 @@ import {
   PinOff,
   Plus,
   Search,
+  Settings,
   Trash2,
   X,
 } from "lucide-react";
@@ -431,18 +432,8 @@ export function Sidebar() {
 
   return (
     <aside className="border-line bg-sidebar flex h-full w-[318px] shrink-0 flex-col border-r">
+      {/* The traffic lights sit at the left; the header's own buttons stay right, like Messages. */}
       <header className="drag flex h-[54px] shrink-0 items-center gap-1 pr-3 pl-[86px]">
-        <button
-          aria-label="Settings"
-          className="rounded-full"
-          onClick={() =>
-            actions.openModal({ kind: "settings", tab: "general" })
-          }
-          title="Settings"
-          type="button"
-        >
-          <Initials name={userName} />
-        </button>
         <div className="flex-1" />
         <IconButton
           label="Search (⌘F)"
@@ -489,6 +480,23 @@ export function Sidebar() {
           ))}
         </nav>
       )}
+      <footer className="border-line shrink-0 border-t px-2 py-2">
+        <button
+          aria-label="Settings"
+          className="hover:bg-surface/60 flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition"
+          onClick={() =>
+            actions.openModal({ kind: "settings", tab: "general" })
+          }
+          title="Settings (⌘,)"
+          type="button"
+        >
+          <Initials name={userName} />
+          <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">
+            {userName || "You"}
+          </span>
+          <Settings className="text-fg-3" size={16} />
+        </button>
+      </footer>
     </aside>
   );
 }
