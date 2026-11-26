@@ -23,6 +23,8 @@ const APP_DATA = [
   // Copilot's home, which holds a sign-in made with `copilot login`.
   "Copilot",
   "Worktrees",
+  // What the Modder drafted for mods and theme.css, waiting for an OK.
+  "Mod drafts",
   "logs",
   // The bots' browser profile: whatever clearing it left behind, like visited sites' state.
   "Partitions",

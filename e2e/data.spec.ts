@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { launchApp, onboard } from "./helpers";
 
@@ -65,6 +65,9 @@ test("delete all data stops the bots, wipes the profile and lands on onboarding"
     await onboard(page, gateway.url);
     const kept = join(dataDir, "Computer", "keep.txt");
     writeFileSync(kept, "mine");
+    const draft = join(dataDir, "Mod drafts", "theme.css");
+    mkdirSync(dirname(draft), { recursive: true });
+    writeFileSync(draft, "body {}\n");
     // A bot in the middle of a long turn gets stopped, not waited on.
     await page.getByTestId("composer").fill("Take your time with this");
     await page.getByTestId("composer").press("Enter");
@@ -92,6 +95,7 @@ test("delete all data stops the bots, wipes the profile and lands on onboarding"
     expect(existsSync(join(dataDir, "not-grok-bot.db"))).toBe(false);
     expect(existsSync(join(dataDir, "logs"))).toBe(false);
     expect(existsSync(join(dataDir, "Partitions"))).toBe(false);
+    expect(existsSync(dirname(draft))).toBe(false);
     expect(readFileSync(kept, "utf8")).toBe("mine");
 
     const fresh = await restart();
