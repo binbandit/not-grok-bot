@@ -192,6 +192,8 @@ export function CharacterPicker({
             aria-label={color}
             className={cx(
               "size-6 rounded-full transition hover:scale-110",
+              // Black would vanish on a dark sheet without the marks' outline.
+              color === "black" && "mark-black",
               mark.color === color && "ring-2 ring-offset-2 ring-offset-surface"
             )}
             key={color}

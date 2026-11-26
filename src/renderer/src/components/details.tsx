@@ -128,6 +128,8 @@ function Identity({ bot }: { bot: Bot }) {
               aria-label={color}
               className={cx(
                 "size-7 rounded-full transition hover:scale-110",
+                // Black would vanish on a dark sheet without the marks' outline.
+                color === "black" && "mark-black",
                 bot.mark.color === color &&
                   "ring-2 ring-offset-2 ring-offset-surface"
               )}
