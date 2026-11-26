@@ -34,6 +34,12 @@ app.setName("Not Grok Bot");
 if (process.env.NGB_DATA_DIR) {
   app.setPath("userData", process.env.NGB_DATA_DIR);
 }
+/**
+ * Runs without taking over the Mac, for tests: no Dock icon or menu bar, a
+ * window that opens without focus, and no notifications. The open chat counts
+ * as seen, as if someone were looking at it.
+ */
+const background = process.env.NGB_BACKGROUND === "1";
 openLog(join(app.getPath("userData"), "logs"));
 log.info(
   "app",
@@ -92,7 +98,9 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  mainWindow.once("ready-to-show", () => mainWindow?.show());
+  mainWindow.once("ready-to-show", () =>
+    background ? mainWindow?.showInactive() : mainWindow?.show()
+  );
   mainWindow.on("closed", () => {
     mainWindow = null;
     viewing = null;
@@ -257,7 +265,7 @@ function showUnreadCount(conversations: Conversation[]) {
 }
 
 function notify(conversationId: string, title: string, body: string) {
-  if (!Notification.isSupported()) {
+  if (background || !Notification.isSupported()) {
     return;
   }
   const notification = new Notification({ title, body: body.slice(0, 180) });
@@ -273,6 +281,9 @@ function notify(conversationId: string, title: string, body: string) {
 }
 
 app.whenReady().then(async () => {
+  if (background && process.platform === "darwin") {
+    app.setActivationPolicy("accessory");
+  }
   useLoginShellPath();
   setMenu();
   if (process.platform === "darwin") {
@@ -299,7 +310,8 @@ app.whenReady().then(async () => {
 
   const chat = createChat(store, {
     isViewing: (conversationId) =>
-      conversationId === viewing && mainWindow?.isFocused() === true,
+      conversationId === viewing &&
+      (background || mainWindow?.isFocused() === true),
     notify,
   });
   const scheduler = createScheduler(store, (routine) =>

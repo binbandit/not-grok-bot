@@ -19,7 +19,13 @@ export async function launchApp({
   const start = async () => {
     const app = await electron.launch({
       args: ["."],
-      env: { ...process.env, ...env, NGB_DATA_DIR: dataDir },
+      // NGB_BACKGROUND keeps test windows from taking focus away from whoever is using the Mac.
+      env: {
+        ...process.env,
+        NGB_BACKGROUND: "1",
+        ...env,
+        NGB_DATA_DIR: dataDir,
+      },
     });
     return { app, page: await app.firstWindow() };
   };
