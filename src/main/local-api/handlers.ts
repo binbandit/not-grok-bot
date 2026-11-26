@@ -29,38 +29,11 @@ function needsYou(item: Item) {
   return null;
 }
 
-/**
- * Chats with an `ngb ask` waiting on the reply. Whoever asked is reading it,
- * so the reply doesn't mark the chat unread or notify (a busy agent asking
- * over MCP would otherwise ring all day). Approvals and questions still do.
- */
-export function createAsked() {
-  const waiting = new Map<string, number>();
-  return {
-    isAwaited: (item: Item) =>
-      (item.kind === "bot" || item.kind === "file") &&
-      (waiting.get(item.conversationId) ?? 0) > 0,
-    /** Marks a chat as awaited until the returned function is called. */
-    hold(conversationId: string) {
-      waiting.set(conversationId, (waiting.get(conversationId) ?? 0) + 1);
-      return () => {
-        const left = (waiting.get(conversationId) ?? 1) - 1;
-        if (left > 0) {
-          waiting.set(conversationId, left);
-        } else {
-          waiting.delete(conversationId);
-        }
-      };
-    },
-  };
-}
-export type Asked = ReturnType<typeof createAsked>;
-
 type Waited = { end: TurnEnd | undefined } | "timeout" | "hung-up";
 
 /** Settles with the turn's end, unless the wait runs out or the caller leaves first. */
 function within(
-  turn: Promise<TurnEnd[]>,
+  turn: Promise<TurnEnd>,
   timeoutMs: number | undefined,
   signal: AbortSignal
 ): Promise<Waited> {
@@ -70,7 +43,7 @@ function within(
     : undefined;
   const onHangUp = () => resolve("hung-up");
   signal.addEventListener("abort", onHangUp, { once: true });
-  void turn.then(([end]) => resolve({ end }));
+  void turn.then((end) => resolve({ end }));
   return promise.finally(() => {
     clearTimeout(timer);
     signal.removeEventListener("abort", onHangUp);
@@ -79,8 +52,7 @@ function within(
 
 export function createLocalHandlers(
   services: Services,
-  runner: Runner,
-  asked: Asked
+  runner: Runner
 ): LocalHandlers {
   const { store, chat } = services;
 
@@ -121,11 +93,14 @@ export function createLocalHandlers(
     );
 
   /** Posts the message in the bot's own chat, as the human. */
-  const post = (bot: Bot, text: string, source: string) => {
-    const conversationId = directConversationId(bot.id);
-    chat.post({ kind: "user", conversationId, text, attachments: [], source });
-    return conversationId;
-  };
+  const post = (bot: Bot, text: string, source: string) =>
+    chat.post({
+      kind: "user",
+      conversationId: directConversationId(bot.id),
+      text,
+      attachments: [],
+      source,
+    });
 
   /** Tells the caller, once each, about approvals and takeovers the bot is waiting on. */
   const watch = (
@@ -205,7 +180,7 @@ export function createLocalHandlers(
 
     tell: ({ bot: query, text, source }) => {
       const bot = find(query);
-      runner.onUserMessage(post(bot, text, source), text);
+      runner.onUserMessage(post(bot, text, source).conversationId, text);
       return { bot: bot.name };
     },
 
@@ -214,15 +189,12 @@ export function createLocalHandlers(
       if (workingBots().has(bot.id)) {
         call.progress(`${bot.name} is busy and will get to this next.`);
       }
-      const conversationId = post(bot, text, source);
+      const { id, conversationId } = post(bot, text, source);
       const watching = watch(bot, conversationId, Date.now(), call.progress);
-      const release = asked.hold(conversationId);
+      // A turn of its own, so the answer (and the quiet it gets) is this caller's alone.
+      const reply = runner.awaitReply(bot.id, conversationId, id);
       try {
-        const waited = await within(
-          runner.awaitReplies(conversationId, text),
-          timeoutMs,
-          call.signal
-        );
+        const waited = await within(reply.ended, timeoutMs, call.signal);
         const unanswered: Reply = {
           bot: bot.name,
           status: "timeout",
@@ -241,13 +213,14 @@ export function createLocalHandlers(
           .filter(
             (item) =>
               item.createdAt >= end.startedAt &&
+              item.createdAt <= end.endedAt &&
               "botId" in item &&
               item.botId === bot.id
           );
         return replyFrom(bot.name, end.reply, posted);
       } finally {
         clearInterval(watching);
-        release();
+        reply.release();
       }
     },
 

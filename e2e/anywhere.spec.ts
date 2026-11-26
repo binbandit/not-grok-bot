@@ -7,6 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { launchApp, onboard } from "./helpers";
+import { row, send } from "./project-helpers";
 
 // Drives the real `ngb` command (the built launcher, on Electron as Node)
 // against the real app, as a terminal, a script or another agent would.
@@ -132,6 +133,57 @@ test("ngb asks, tells and reads a bot's chat from the terminal", async () => {
     code: 1,
     stderr: "ngb: Not Grok Bot isn't running. Open it, then try again.\n",
   });
+});
+
+test("each ngb ask gets its own answer, and only that answer stays quiet", async () => {
+  const { page, gateway, dataDir, close } = await launchApp();
+  const env = { NGB_DATA_DIR: dataDir };
+  const chat = async () => (await sh(`"$NGB" chat "${BOT}" -n 6`, env)).stdout;
+  try {
+    await onboard(page, gateway.url);
+    await page.getByRole("button", { name: "New chat (⌘N)" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Researcher" })
+      .click();
+    await expect(row(page, "Researcher")).toContainText("What should I start");
+
+    // The human asks for something in the app, then looks at another chat while it's worked on.
+    const release = gateway.pause("Mull it over");
+    await row(page, BOT).click();
+    await send(page, "Mull it over");
+    await row(page, "Researcher").click();
+
+    // Two callers ask while the bot is busy, one after the other.
+    const plan = sh(`"$NGB" ask "${BOT}" Plan the week`, env);
+    await expect.poll(chat).toContain("Plan the week");
+    const coffee = sh(`"$NGB" ask "${BOT}" "Coffee?"`, env);
+    await expect.poll(chat).toContain("Coffee?");
+    release();
+
+    // Each gets the answer to what it asked, not one turn's answer to both.
+    const [planned, poured] = await Promise.all([plan, coffee]);
+    expect(planned.code).toBe(0);
+    expect(planned.stdout).toContain("## Plan");
+    expect(planned.stdout).not.toContain("Coffee");
+    expect(poured).toMatchObject({ code: 0, stdout: "Coffee it is.\n" });
+    // The reply the human asked for in the app still flags the chat.
+    await expect(row(page, BOT).locator(".bg-link")).toHaveCount(1);
+    await shot(page, "ngb-ask-unread");
+
+    // A reply a caller is reading doesn't.
+    await row(page, BOT).click();
+    await row(page, "Researcher").click();
+    await expect(row(page, BOT).locator(".bg-link")).toHaveCount(0);
+    expect(await sh(`"$NGB" ask "${BOT}" "Coffee?"`, env)).toMatchObject({
+      code: 0,
+      stdout: "Coffee it is.\n",
+    });
+    await expect(row(page, BOT)).toContainText("Coffee it is.");
+    await expect(row(page, BOT).locator(".bg-link")).toHaveCount(0);
+  } finally {
+    await close();
+  }
 });
 
 test("agents reach the team over MCP with ngb mcp", async () => {

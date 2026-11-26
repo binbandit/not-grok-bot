@@ -123,6 +123,7 @@ ngb status                                         # who's working, and what's w
 
 - Bots match by name in any case, and a project's name reaches its chief. `--json` prints JSON for scripts. `ask --timeout 10m` stops waiting (the bot keeps working, and `ngb` exits 124 like `timeout`). `--from <name>` or `NGB_FROM` says where a message came from; in GitHub Actions it says so by itself.
 - Everything sent this way shows in the bot's chat like your own message, with a note such as "from the terminal". Approvals still wait for you in the app, and `ngb ask` tells you when the bot is waiting on one.
+- Each `ask` gets a turn of its own, so callers asking at once each get the answer to their own question. While someone waits on that answer, it doesn't mark the chat unread or notify you; the bot's other replies there still do.
 - `ngb mcp` serves the team to Claude Code, Codex and other agents over MCP, with `list_bots`, `ask_bot`, `tell_bot` and `read_chat`. Settings → Developer has the setup lines for Claude Code and Codex. Their messages say which agent sent them.
 
 ## Where bots think

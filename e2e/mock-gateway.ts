@@ -301,10 +301,13 @@ export async function startMockGateway(): Promise<{
   headers: IncomingHttpHeaders[];
   /** The messages each chat request sent, in order. */
   requests: Message[][];
+  /** Holds back replies to prompts that mention `phrase` until the returned function is called. */
+  pause: (phrase: string) => () => void;
 }> {
   const models: string[] = [];
   const headers: IncomingHttpHeaders[] = [];
   const requests: Message[][] = [];
+  const paused = new Map<string, Promise<void>>();
   const server = createServer(async (request, response) => {
     headers.push(request.headers);
     if (request.url?.endsWith("/models")) {
@@ -325,6 +328,7 @@ export async function startMockGateway(): Promise<{
     const asked = textOf(
       messages.findLast((message) => message.role === "user")
     );
+    await [...paused].find(([phrase]) => asked.includes(phrase))?.[1];
     if (asked.toLowerCase().includes("rate limit me")) {
       // Like OpenRouter's free tier. The short retry-after-ms keeps the AI SDK's retries quick.
       response.writeHead(429, {
@@ -407,5 +411,13 @@ export async function startMockGateway(): Promise<{
     models,
     headers,
     requests,
+    pause(phrase) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      paused.set(phrase, promise);
+      return () => {
+        paused.delete(phrase);
+        resolve();
+      };
+    },
   };
 }

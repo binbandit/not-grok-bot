@@ -23,7 +23,7 @@ import type { Workspace } from "@/computer/workspace";
 import { createWorkspace } from "@/computer/workspace";
 import { createConnectors } from "@/connectors";
 import { useLoginShellPath } from "@/env";
-import { createAsked, createLocalHandlers } from "@/local-api/handlers";
+import { createLocalHandlers } from "@/local-api/handlers";
 import { serveLocalApi } from "@/local-api/server";
 import { log, openLog } from "@/logs";
 import { homeFolder, safeModeRequested } from "@/mods/home";
@@ -347,12 +347,12 @@ app.whenReady().then(async () => {
   };
   applyTheme();
 
-  const asked = createAsked();
   const chat = createChat(store, {
     isViewing: (conversationId) =>
       conversationId === viewing &&
       (background || mainWindow?.isFocused() === true),
-    isAwaited: asked.isAwaited,
+    // The runner below exists before any bot can post.
+    isAwaited: (item) => runner.isAwaited(item),
     notify,
   });
   const scheduler = createScheduler(store, (routine) =>
@@ -488,7 +488,7 @@ app.whenReady().then(async () => {
   // `ngb` in a terminal, scripts and other agents reach the bots through this socket.
   const localApi = serveLocalApi(
     join(app.getPath("userData"), SOCKET_NAME),
-    createLocalHandlers(services, runner, asked)
+    createLocalHandlers(services, runner)
   );
 
   app.on("before-quit", () => {

@@ -10,7 +10,12 @@ import { createThoughts } from "@/agent/thoughts";
 import type { Delegated, Run } from "@/agent/tools";
 import { createTools } from "@/agent/tools";
 import type { Job, LoggedJob } from "@/agent/turns";
-import { coveredBy, createTurnLog } from "@/agent/turns";
+import {
+  answerTrigger,
+  coveredBy,
+  createTurnLog,
+  scopeHistory,
+} from "@/agent/turns";
 import type { Chat } from "@/chat";
 import { describeError } from "@/errors";
 import { log as appLog } from "@/logs";
@@ -18,7 +23,7 @@ import { isTaskBot } from "@/projects";
 import type { Services } from "@/services";
 import { findMentions } from "@/shared/mentions";
 import { modelFor } from "@/shared/models";
-import type { Bot, BotItem, Routine } from "@/shared/types";
+import type { Bot, BotItem, Item, Routine } from "@/shared/types";
 import { directConversationId } from "@/store";
 
 const HISTORY_ITEMS = 80;
@@ -39,7 +44,13 @@ const RESUME_NOTE =
 
 /** How a queued turn ended, for whoever waits on it (such as `ngb ask`). */
 export type TurnEnd =
-  | { status: "done"; botId: string; startedAt: number; reply: string }
+  | {
+      status: "done";
+      botId: string;
+      startedAt: number;
+      endedAt: number;
+      reply: string;
+    }
   | { status: "stopped"; botId: string };
 
 /** Splits items into those that match and those that don't. */
@@ -118,8 +129,15 @@ export function createRunner(services: Services) {
   const busy = new Set<string>();
   const running = new Map<
     string,
-    { conversationId: string; controller: AbortController }
+    {
+      conversationId: string;
+      controller: AbortController;
+      /** The outside caller's message this turn answers, if any. */
+      messageId?: string;
+    }
   >();
+  /** Messages an outside caller (an `ngb ask`) is still waiting on the answer to. */
+  const awaited = new Set<string>();
   const working = new Map<string, Map<string, number>>();
   /** When each task bot last reported to its chief, so its turn's end isn't relayed twice. */
   const reportedAt = new Map<string, number>();
@@ -218,7 +236,8 @@ export function createRunner(services: Services) {
     signal: AbortSignal,
     chain: string[],
     routineRun?: RoutineRun,
-    pausable?: AbortController
+    pausable?: AbortController,
+    job?: LoggedJob
   ): Promise<{ engine: Engine; request: TurnRequest }> {
     const settings = store.settings();
     const { provider, model, effort } = modelFor(settings, bot);
@@ -235,7 +254,11 @@ export function createRunner(services: Services) {
         : null;
 
     const history = buildHistory(
-      store.items.history(conversationId, HISTORY_ITEMS),
+      scopeHistory(
+        store.items.history(conversationId, HISTORY_ITEMS),
+        job?.messageId,
+        answeredByOthers(bot.id)
+      ),
       bot,
       byId,
       { userName: settings.userName, group: groupWith !== null }
@@ -327,7 +350,8 @@ export function createRunner(services: Services) {
     chain: string[],
     routineRun?: RoutineRun,
     silent = false,
-    pausable?: AbortController
+    pausable?: AbortController,
+    job?: LoggedJob
   ) {
     const bubbles = createBubbles(chat, conversationId, bot.id, silent);
     const thoughts = createThoughts(chat, conversationId, bot.id);
@@ -340,7 +364,8 @@ export function createRunner(services: Services) {
         signal,
         chain,
         routineRun,
-        pausable
+        pausable,
+        job
       );
       for await (const part of engine.stream(request)) {
         switch (part.type) {
@@ -501,7 +526,11 @@ export function createRunner(services: Services) {
       return;
     }
     const controller = new AbortController();
-    running.set(botId, { conversationId: job.conversationId, controller });
+    running.set(botId, {
+      conversationId: job.conversationId,
+      controller,
+      messageId: job.messageId,
+    });
     log.start(job.id);
     const startedAt = Date.now();
     const check = routine
@@ -517,7 +546,8 @@ export function createRunner(services: Services) {
       check?.run,
       bot.projectId !== undefined &&
         (job.kind === "wake" || job.kind === "message"),
-      controller
+      controller,
+      job
     );
     running.delete(botId);
     if (controller.signal.reason === PAUSED) {
@@ -536,7 +566,7 @@ export function createRunner(services: Services) {
       job,
       controller.signal.aborted
         ? { status: "stopped", botId }
-        : { status: "done", botId, startedAt, reply }
+        : { status: "done", botId, startedAt, endedAt: Date.now(), reply }
     );
     if (!controller.signal.aborted) {
       followMentions(job, bot, reply);
@@ -580,6 +610,10 @@ export function createRunner(services: Services) {
   function enqueue(job: Job): LoggedJob {
     return coveredBy(queues.get(job.botId) ?? [], job) ?? queueUp(log.add(job));
   }
+
+  /** Messages that other queued turns of a bot will answer, so its current turn leaves them be. */
+  const answeredByOthers = (botId: string) =>
+    new Set(queues.get(botId)?.flatMap((queued) => queued.messageId ?? []));
 
   /** The trigger for a turn picked back up after the app closed partway through it. */
   function resumeTrigger(job: Job) {
@@ -693,9 +727,41 @@ export function createRunner(services: Services) {
       route(conversationId, text);
     },
 
-    /** Like onUserMessage, then settles once each bot it reached has finished the turn that reads it. */
-    awaitReplies(conversationId: string, text: string) {
-      return Promise.all(route(conversationId, text).map(ended));
+    /**
+     * Queues a turn of its own for a bot to answer a message an outside caller
+     * sent, and settles once it ends. Until `release`, what that turn says
+     * doesn't mark the chat unread or notify: whoever asked is reading it.
+     */
+    awaitReply(botId: string, conversationId: string, messageId: string) {
+      const message = store.items.get(messageId);
+      awaited.add(messageId);
+      const job = enqueue({
+        botId,
+        conversationId,
+        kind: "user",
+        trigger: message?.kind === "user" ? answerTrigger(message) : null,
+        hops: 0,
+        messageId,
+      });
+      return {
+        ended: ended(job),
+        release: () => {
+          awaited.delete(messageId);
+        },
+      };
+    },
+
+    /** Whether an item is part of a reply an outside caller is waiting to read. */
+    isAwaited(item: Item) {
+      if (item.kind !== "bot" && item.kind !== "file") {
+        return false;
+      }
+      const turn = running.get(item.botId);
+      return (
+        turn?.conversationId === item.conversationId &&
+        turn.messageId !== undefined &&
+        awaited.has(turn.messageId)
+      );
     },
 
     wake,
