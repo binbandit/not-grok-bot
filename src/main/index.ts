@@ -20,6 +20,7 @@ import type { Workspace } from "@/computer/workspace";
 import { createWorkspace } from "@/computer/workspace";
 import { createConnectors } from "@/connectors";
 import { useLoginShellPath } from "@/env";
+import { log, openLog } from "@/logs";
 import { createProjects } from "@/projects";
 import { createScheduler } from "@/scheduler";
 import type { Emit, Services } from "@/services";
@@ -33,6 +34,32 @@ app.setName("Not Grok Bot");
 if (process.env.NGB_DATA_DIR) {
   app.setPath("userData", process.env.NGB_DATA_DIR);
 }
+openLog(join(app.getPath("userData"), "logs"));
+log.info(
+  "app",
+  `${app.name} ${app.getVersion()} starting (Electron ${process.versions.electron}, ${process.platform} ${process.getSystemVersion()} ${process.arch}). Data folder: ${app.getPath("userData")}`
+);
+// The monitor only listens, so Electron still shows its own error dialog.
+process.on("uncaughtExceptionMonitor", (error) =>
+  log.error("main", "Uncaught exception", error)
+);
+process.on("unhandledRejection", (reason) => {
+  log.error("main", "Unhandled rejection", reason);
+  console.error(reason);
+});
+app.on("render-process-gone", (_event, _contents, { reason, exitCode }) => {
+  if (reason !== "clean-exit") {
+    log.error("main", `A renderer went away (${reason}, exit ${exitCode})`);
+  }
+});
+app.on("child-process-gone", (_event, { type, reason, exitCode }) => {
+  if (reason !== "clean-exit") {
+    log.error(
+      "main",
+      `A ${type} process went away (${reason}, exit ${exitCode})`
+    );
+  }
+});
 
 const ICON = join(import.meta.dirname, "../../resources/icon.png");
 /** How often task bots are checked for merged work. */

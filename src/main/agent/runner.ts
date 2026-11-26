@@ -9,6 +9,7 @@ import type { Job, LoggedJob } from "@/agent/turns";
 import { createTurnLog } from "@/agent/turns";
 import type { Chat } from "@/chat";
 import { describeError } from "@/errors";
+import { log as appLog } from "@/logs";
 import { isTaskBot } from "@/projects";
 import type { Services } from "@/services";
 import { findMentions } from "@/shared/mentions";
@@ -280,6 +281,14 @@ export function createRunner(services: Services) {
       bubbles.finish();
       if (signal.aborted && quitting) {
         return bubbles.texts.join("\n\n");
+      }
+      if (!signal.aborted) {
+        const { provider, model } = modelFor(store.settings(), bot);
+        appLog.error(
+          "turn",
+          `${bot.name}'s turn failed on ${provider} (${model || "default model"}): ${describeError(error)}`,
+          error
+        );
       }
       chat.post(
         signal.aborted

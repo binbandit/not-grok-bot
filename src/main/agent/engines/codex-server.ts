@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { log } from "@/logs";
 
 // `codex app-server` speaks JSON-RPC over stdio, one message per line. Only the
 // methods the app uses are typed here (from `codex app-server generate-ts`).
@@ -142,6 +143,7 @@ export function startCodexServer(command: string, home: string) {
 
   child.stderr.on("data", (chunk: Buffer) => {
     stderr = (stderr + chunk.toString()).slice(-2000);
+    log.warn("codex", chunk.toString().trimEnd());
   });
   child.on("error", (error) => shutDown(error));
   child.on("exit", (code) =>
@@ -156,6 +158,7 @@ export function startCodexServer(command: string, home: string) {
     if (exited) {
       return;
     }
+    log.warn("codex", error.message);
     exited = error;
     for (const request of pending.values()) {
       request.reject(error);
