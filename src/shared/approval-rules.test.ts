@@ -89,6 +89,28 @@ describe("commandRuleFor", () => {
       expect(commandRuleFor(command)).toBeUndefined();
     }
   });
+
+  test("a gh rule covers one action, so allowing a review never allows a merge", () => {
+    expect(commandRuleFor("gh pr review 12 --comment -b 'Looks good'")).toBe(
+      "gh pr review"
+    );
+    expect(commandRuleFor("gh issue edit 7 --add-label bug")).toBe(
+      "gh issue edit"
+    );
+    expect(commandRuleFor("gh status")).toBe("gh status");
+    expect(allows("gh pr review", "gh pr merge 12 --squash")).toBe(false);
+    for (const command of [
+      "gh pr",
+      "gh pr --help",
+      "gh api -X DELETE repos/o/r",
+      "gh alias set co 'pr checkout'",
+      "gh extension install x/y",
+      "gh config set pager less",
+      "gh auth token",
+    ]) {
+      expect(commandRuleFor(command)).toBeUndefined();
+    }
+  });
 });
 
 describe("readsOnly", () => {
@@ -122,6 +144,44 @@ describe("readsOnly", () => {
       "git status && rm -rf src",
       "git commit -m x",
       "pwd -P x",
+    ]) {
+      expect(readsOnly(command)).toBe(false);
+    }
+  });
+
+  test("reading pull requests, checks, runs and issues with gh runs without asking", () => {
+    for (const command of [
+      "gh pr list --state open --json number,title,headRefOid",
+      "gh pr view 12 --comments",
+      "gh pr diff 12 --name-only",
+      "gh pr checks 12",
+      "gh run list --branch main --limit 5",
+      "gh run view 9912 --log-failed",
+      "gh issue list --label bug -R octo/app",
+      "gh issue view 7 --json title,body --jq '.title'",
+      "gh label list",
+    ]) {
+      expect(readsOnly(command)).toBe(true);
+    }
+  });
+
+  test("gh that writes, opens the browser or runs anything else still asks", () => {
+    for (const command of [
+      "gh pr review 12 --approve",
+      "gh pr comment 12 -b hi",
+      "gh pr merge 12",
+      "gh pr checkout 12",
+      "gh run rerun 9912",
+      "gh run download 9912",
+      "gh issue edit 7 --add-label bug",
+      "gh issue close 7",
+      "gh api repos/o/r/pulls",
+      "gh pr view 12 --web",
+      "gh pr list -w",
+      "gh run view 9912 -wv",
+      "gh pr list | sh",
+      "gh pr view $(rm x)",
+      "gh pr",
     ]) {
       expect(readsOnly(command)).toBe(false);
     }

@@ -3,7 +3,7 @@
 // plus quoted text with nothing the shell would expand. Anything zsh could turn
 // into code or another path (globs and their qualifiers, $…, (…), a leading ~
 // or =, ;, |, &, redirects, backticks) always asks again. A few read-only git
-// commands never ask at all.
+// and gh commands never ask at all.
 
 /** Characters allowed outside quotes. */
 const PLAIN_CHAR = /^[\w./:@%+=,-]$/u;
@@ -54,7 +54,37 @@ const UNSAFE_SUBCOMMANDS: Record<string, readonly string[]> = {
   bun: ["x", "exec"],
   uv: ["run", "tool"],
   docker: ["run", "exec"],
+  // api does whatever its arguments say; the rest change what other gh commands
+  // do or reveal the login's token.
+  gh: ["api", "alias", "extension", "ext", "config", "auth"],
 };
+
+/**
+ * gh commands that are a group and an action (gh pr merge, gh issue edit). A
+ * rule for one covers that action only, so allowing gh pr review never allows
+ * gh pr merge.
+ */
+const GH_GROUPS = new Set([
+  "attestation",
+  "cache",
+  "codespace",
+  "gist",
+  "gpg-key",
+  "issue",
+  "label",
+  "org",
+  "pr",
+  "project",
+  "release",
+  "repo",
+  "ruleset",
+  "run",
+  "search",
+  "secret",
+  "ssh-key",
+  "variable",
+  "workflow",
+]);
 
 /** Programs that run code from their arguments; approving one run never generalizes. */
 const NEVER_GENERALIZE = new Set([
@@ -195,18 +225,39 @@ const READ_ONLY_GIT: Record<string, (args: string[]) => boolean> = {
   show: viewsHistory,
 };
 
-/** Whether a command only looks at the repo (git status, log, diff…), so it runs without asking. */
+/**
+ * --web (or -w, alone or in a cluster like -wR) opens the human's browser.
+ * Everything else these commands take only changes what they print.
+ */
+const OPENS_BROWSER = /^(?:--web(?:=|$)|-[a-zA-Z]*w)/u;
+const viewsGitHub = (args: string[]) =>
+  args.every((arg) => !OPENS_BROWSER.test(arg));
+/** gh commands that only read pull requests, checks, runs and issues. */
+const READ_ONLY_GH: Record<string, readonly string[]> = {
+  pr: ["list", "view", "diff", "checks", "status"],
+  run: ["list", "view"],
+  issue: ["list", "view", "status"],
+  label: ["list"],
+};
+
+/** Whether a command only looks at the repo (git status, log, diff, gh pr view…), so it runs without asking. */
 export function readsOnly(command: string): boolean {
   const [program, subcommand = "", ...args] = plainWords(command.trim()) ?? [];
   if (program === "pwd") {
     return subcommand === "";
+  }
+  if (program === "gh") {
+    const [action = "", ...rest] = args;
+    return (
+      READ_ONLY_GH[subcommand]?.includes(action) === true && viewsGitHub(rest)
+    );
   }
   return program === "git" && READ_ONLY_GIT[subcommand]?.(args) === true;
 }
 
 /** What "Always allow" would save for a command, or undefined when it can't be generalized safely. */
 export function commandRuleFor(command: string): string | undefined {
-  const [program, subcommand] = plainWords(command.trim()) ?? [];
+  const [program, subcommand, action] = plainWords(command.trim()) ?? [];
   // A path program (./build.sh) is something a bot can rewrite after it's allowed.
   if (!program || program.includes("/") || NEVER_GENERALIZE.has(program)) {
     return;
@@ -220,6 +271,11 @@ export function commandRuleFor(command: string): string | undefined {
     UNSAFE_SUBCOMMANDS[program]?.includes(subcommand)
   ) {
     return;
+  }
+  if (program === "gh" && GH_GROUPS.has(subcommand)) {
+    return action && !action.startsWith("-")
+      ? `gh ${subcommand} ${action}`
+      : undefined;
   }
   return `${program} ${subcommand}`;
 }
