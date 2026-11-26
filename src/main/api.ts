@@ -11,7 +11,7 @@ import {
   saveApiKey,
   testGateway,
 } from "@/gateway";
-import { changesSince, isClean, mergeIntoBase } from "@/git";
+import { changesSince } from "@/git";
 import { isTaskBot } from "@/projects";
 import { nextRun } from "@/scheduler";
 import { search } from "@/search";
@@ -181,39 +181,11 @@ export function createApi(
 
     checkMerges: () => services.projects.checkMerges(),
 
-    mergeTask: async (botId) => {
+    mergeTask: (botId) => {
       const bot = store.bots.get(botId);
-      const project = bot?.projectId
-        ? store.projects.get(bot.projectId)
-        : undefined;
-      if (!(bot && project && isTaskBot(bot))) {
-        return { error: "That isn't a task bot." };
-      }
-      // Merging and retiring removes the worktree, so anything not committed would be lost.
-      if (!(await isClean(bot.task.worktreePath))) {
-        return {
-          error: `${bot.name} has changes that aren't committed yet. Ask it to commit them first.`,
-        };
-      }
-      if (!(await services.projects.noteWork(bot))) {
-        return {
-          error: `${bot.name} hasn't committed any work yet, so there's nothing to merge.`,
-        };
-      }
-      try {
-        await mergeIntoBase(
-          project.repoPath,
-          bot.task.branch,
-          project.baseBranch,
-          `Merge ${bot.task.branch}: ${bot.name}`
-        );
-      } catch (error) {
-        return {
-          error: error instanceof Error ? error.message : String(error),
-        };
-      }
-      await services.projects.retire(bot, "merged");
-      return { ok: true };
+      return bot && isTaskBot(bot)
+        ? services.projects.merge(bot)
+        : { error: "That isn't a task bot." };
     },
 
     retry: (conversationId) => runner.onUserMessage(conversationId, ""),

@@ -48,6 +48,11 @@ function reply(messages: Message[]): Reply {
   if (last.includes("reported")) {
     return { text: "add-greeting is ready to merge." };
   }
+  if (last.toLowerCase().includes("merge add-greeting")) {
+    return step === 0
+      ? { tool: "merge_task_bot", args: { name: "add-greeting" } }
+      : { text: "Merged add-greeting." };
+  }
   if (last.toLowerCase().includes("spawn a task bot")) {
     return step === 0
       ? {

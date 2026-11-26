@@ -99,7 +99,7 @@ function projectSection(role: ProjectRole, human: string): string {
 - Read code and plan in the main checkout, but leave code changes to task bots (trivial fixes aside). Never switch branches or commit in the main checkout.
 - Task bots report back to you. Answer their questions and check their work with review_task_bot (does the diff do what was asked, with tests?). Only message a task bot when you need something from it, such as a fix; don't message it just to say it's done.
 - With several task bots in flight, wait until they've all reported, then give ${human} one summary: what's ready to merge, and anything that needs their decision. Don't repeat a summary you already gave.
-- A task bot retires on its own once its work is merged. Use discard_task_bot only for work that should be thrown away.
+- A task bot retires on its own once its work is merged.${project.remote ? "" : ` This repo has no remote, so when ${human} asks you to merge, use merge_task_bot.`} Use discard_task_bot only for work that should be thrown away.
 ${inFlight}`;
   }
   return `You are a temporary task bot for the ${project.name} repo, reporting to ${role.chiefName}.

@@ -72,6 +72,37 @@ export const useStore = create<State>()(() => ({
 const set = useStore.setState;
 const get = useStore.getState;
 
+/**
+ * Where to go when the open chat disappears (a task bot retired, a bot or group
+ * deleted): a task bot's chat hands over to its chief, anything else to the
+ * most recent chat. Undefined while the open chat still exists.
+ */
+function replacementFor(state: State, patch: Partial<Snapshot>) {
+  const open = state.conversations.find(({ id }) => id === state.selectedId);
+  if (!open) {
+    return;
+  }
+  // A bot is removed before its chat, so react to whichever goes first.
+  const chatGone = patch.conversations?.every(({ id }) => id !== open.id);
+  const botsGone = patch.bots
+    ? !open.botIds.some((botId) => patch.bots?.some(({ id }) => id === botId))
+    : false;
+  if (!(chatGone || botsGone)) {
+    return;
+  }
+  const chiefId = state.bots.find(({ id }) => id === open.botIds[0])?.task
+    ?.chiefId;
+  const others = (patch.conversations ?? state.conversations).filter(
+    ({ id }) => id !== open.id
+  );
+  const chiefChat = others.find(
+    (conversation) =>
+      conversation.kind === "direct" && conversation.botIds[0] === chiefId
+  );
+  const [latest] = others.sort((a, b) => b.updatedAt - a.updatedAt);
+  return (chiefChat ?? latest)?.id ?? null;
+}
+
 let initialized = false;
 
 export const actions = {
@@ -83,7 +114,13 @@ export const actions = {
     initialized = true;
     const snapshot = await api.bootstrap();
     set({ ...snapshot, ready: true });
-    on("snapshot", (patch) => set(patch));
+    on("snapshot", (patch) => {
+      const replacement = replacementFor(get(), patch);
+      set(patch);
+      if (replacement !== undefined) {
+        void actions.select(replacement);
+      }
+    });
     on("items", ({ conversationId, upserts }) => {
       const current = get().items[conversationId];
       if (!current) {

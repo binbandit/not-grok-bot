@@ -9,6 +9,7 @@ import {
   inspectRepo,
   isClean,
   isMergedLocally,
+  mergeIntoBase,
   pullRequestState,
   remoteUrl,
   removeWorktree,
@@ -268,6 +269,39 @@ export function createProjects(
     },
 
     setTask: (bot: TaskBot, patch: Partial<BotTask>) => setTask(bot.id, patch),
+
+    /** Merges a task bot's committed branch into the base branch in the user's checkout, then retires it. */
+    async merge(bot: TaskBot): Promise<{ ok: true } | { error: string }> {
+      const project = projectOf(bot);
+      if (!project) {
+        return { error: "That task bot's project is gone." };
+      }
+      // Retiring removes the worktree, so anything not committed would be lost.
+      if (!(await isClean(bot.task.worktreePath))) {
+        return {
+          error: `${bot.name} has changes that aren't committed yet. Ask it to commit them first.`,
+        };
+      }
+      if (!(await noteWork(bot))) {
+        return {
+          error: `${bot.name} hasn't committed any work yet, so there's nothing to merge.`,
+        };
+      }
+      try {
+        await mergeIntoBase(
+          project.repoPath,
+          bot.task.branch,
+          project.baseBranch,
+          `Merge ${bot.task.branch}: ${bot.name}`
+        );
+      } catch (error) {
+        return {
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+      await retire(bot, "merged");
+      return { ok: true };
+    },
 
     /** Removes a project: its task bots are discarded and its chief removed. The repo itself is untouched. */
     async remove(project: Project) {

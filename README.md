@@ -8,7 +8,7 @@ Not Grok Bot is a macOS desktop app in the spirit of xAI's Grok Bot, but it isn'
 
 - **Bots you can text.** iMessage-style chats. Each bot has its own mark (a colored shape with eyes), a job and instructions you can edit. Seven ready-made bots ship with the app, or you can make your own.
 - **A computer per bot.** Every bot gets a Chromium screen it drives with snapshot refs, so any tool-calling model can use it. All screens share one browser profile, so a login done once works for every bot. Open the computer view to watch it live, take control for logins and CAPTCHAs, or **Teach a task**: do it once while recording, and the bot drafts a reusable skill from your demonstration.
-- **Approvals.** Shell commands ask first (Allow once / Always allow `git` / Deny). An "Always allow" rule never covers chained commands like `git status && rm -rf ~`. Opening pull requests and discarding work also need your OK.
+- **Approvals.** Shell commands ask first (Allow once / Always allow / Deny). "Always allow" saves a narrow rule, such as `npm test` or `git commit`, for that project only. A rule never covers chained or expanded commands like `git status && rm -rf ~`, and interpreters (`python3 -c`, `node -e`, `sh`) always ask. Commands that only look at the repo (`git status`, `git log`, `git diff`, `git show`) run without asking. Opening pull requests, merging and discarding work also need your OK.
 - **Teamwork.** Bots message each other (`message_bot`), and group chats route by `@mention`. A bot can't bounce work back to someone who is waiting on it.
 - **Memory, routines and skills.** Bots save facts they learn, run cron routines while the app is open, and load skills you cite with `/` in the composer.
 - **Connectors.** Add MCP servers (remote URL or local command) and switch them on per bot.
@@ -21,7 +21,7 @@ Add a git repo from **New chat → Add a project** (or "Or start with a git repo
 - A task bot reads the code, makes the change, runs your tests and lint, commits, and reports back to the chief. If it forgets to report, its last message goes to the chief anyway. In a repo with a remote it also opens a pull request with `gh` (after you approve).
 - The chief reviews each task bot's diff (`review_task_bot`), sends back fixes if needed, and gives you one summary once everything has reported.
 - Open a task bot's computer and pick **Changes** to read its commits and full diff yourself.
-- **When the work is merged, the task bot retires.** For GitHub repos the app watches the pull request. For local repos, press **Merge into main** in the task bot's details. It only merges into a clean checkout of the base branch, and backs out cleanly if there's a conflict. Either way the worktree, branch and chat go away, and a note stays in the chief's chat.
+- **When the work is merged, the task bot retires.** For GitHub repos the app watches the pull request. For local repos, press **Merge into main** in the task bot's details, or ask the chief to merge it. It only merges into a clean checkout of the base branch, and backs out cleanly if there's a conflict. Either way the worktree, branch and chat go away, and a note stays in the chief's chat.
 - Commands ask first by default. Turn on **Run commands without asking** in the chief's details (or "Allow all commands in <repo>" on any approval) to let a project's bots work uninterrupted. Commands still run on your Mac.
 - Each bot can use its own model on your gateway (Details → Model), for example a stronger one for a chief. Task bots inherit their chief's.
 

@@ -30,7 +30,40 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
             candidate.name.toLowerCase() === name.trim().toLowerCase()
         );
 
+    // Without a remote there's no pull request to merge, so the chief can merge locally.
+    const merging: ToolSet = project.remote
+      ? {}
+      : {
+          merge_task_bot: tool({
+            description: `Merge a task bot's committed branch into ${project.baseBranch} in the main checkout, then retire it. Review it first. The human approves this.`,
+            inputSchema: z.object({ name: z.string() }),
+            execute: async ({ name }) => {
+              const target = findTaskBot(name);
+              if (!target) {
+                return `No task bot named "${name}".`;
+              }
+              const allowed = await approvals.request({
+                botId: bot.id,
+                conversationId,
+                signal,
+                tool: "merge_task_bot",
+                title: `merge ${target.name}`,
+                detail: `${target.task.branch} → ${project.baseBranch}`,
+              });
+              if (!allowed) {
+                return "The human didn't approve the merge.";
+              }
+              const result = await projects.merge(target);
+              return "error" in result
+                ? `Couldn't merge: ${result.error}`
+                : `Merged ${target.task.branch} into ${project.baseBranch}; ${target.name} retired.`;
+            },
+          }),
+        };
+
     return {
+      ...merging,
+
       spawn_task_bot: tool({
         description:
           "Start a temporary task bot for one focused change. It gets its own branch and git worktree, does the work, opens a pull request, and reports back. It retires on its own once its work is merged.",
