@@ -1,3 +1,4 @@
+import { checksRunUnasked } from "@/agent/approvals";
 import type { Terminal } from "@/computer/terminal";
 import {
   isClean,
@@ -62,7 +63,7 @@ export function createAutoMerge(context: Context) {
       icon: "git",
       text: `Sent ${bot.name} back: ${why}`,
     });
-    const push = project.remote ? ", git push" : "";
+    const push = project.remote ? `, git push origin ${bot.task.branch}` : "";
     context.wake(
       bot.id,
       `[Your work was approved, but ${why}. ${ask} Then run the tests again, commit${push}, and report_to_chief with status done.]`
@@ -145,13 +146,20 @@ export function createAutoMerge(context: Context) {
       return;
     }
     inFlight.add(bot.id);
+    const commands = LOCAL_CHECKS.flatMap(
+      (check) => project.commands?.[check] ?? []
+    );
     let failed: { command: string; output: string } | null = null;
     try {
-      for (const check of LOCAL_CHECKS) {
-        const command = project.commands?.[check];
-        if (!command) {
-          continue;
-        }
+      if (!(await checksRunUnasked(store, bot, project, commands))) {
+        leaveForHuman(
+          bot,
+          project,
+          "Its changes touch the build setup (scripts, build files or toolchain pins), so the app didn't run its checks."
+        );
+        return;
+      }
+      for (const command of commands) {
         // biome-ignore lint/performance/noAwaitInLoops: checks run one after another, like CI steps.
         const result = await context.terminal.run(bot.id, command, {
           cwd: bot.task.worktreePath,
