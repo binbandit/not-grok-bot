@@ -25,7 +25,11 @@ import {
   runTool,
   transcript,
 } from "@/agent/engines/bridge";
-import { claudeFailure, SIGNED_OUT_ERROR } from "@/agent/engines/failures";
+import {
+  CLAUDE_SIGNED_OUT,
+  claudeFailure,
+  SIGNED_OUT_ERROR,
+} from "@/agent/engines/failures";
 import type { SubscriptionEngine, TurnRequest } from "@/agent/engines/types";
 import { findExecutable } from "@/env";
 import { describeError } from "@/errors";
@@ -44,6 +48,8 @@ const SERVER = "ngb";
 const TOOL_TIMEOUT_MS = 30 * 60_000;
 const STATUS_TIMEOUT_MS = 15_000;
 const SIGN_IN_HINT = "Sign in to Claude Code with your Claude plan.";
+const EXPIRED_HINT =
+  "Claude Code's sign-in has run out. Sign in again with your Claude plan.";
 const NOT_INSTALLED =
   "Claude Code isn't installed. Install it from claude.com/code, then come back here to sign in.";
 
@@ -148,9 +154,10 @@ function baseOptions(model: string, instructions: string, cwd?: string) {
 
 /**
  * Keeps what a turn's stream says about its API calls and the plan's limits,
- * since a failed result alone doesn't say when the plan resets.
+ * since a failed result alone doesn't say when the plan resets. `onSignedOut`
+ * hears when the failure was the login.
  */
-function failureWatch() {
+function failureWatch(onSignedOut: () => void) {
   let error: SDKAssistantMessageError | undefined;
   let limit: SDKRateLimitInfo | undefined;
   return {
@@ -166,7 +173,11 @@ function failureWatch() {
         message.subtype === "success"
           ? message.result
           : message.errors.join("\n") || message.subtype;
-      return claudeFailure({ detail, error, limit });
+      const explained = claudeFailure({ detail, error, limit });
+      if (explained === CLAUDE_SIGNED_OUT) {
+        onSignedOut();
+      }
+      return explained;
     },
   };
 }
@@ -245,6 +256,14 @@ function authStatus(path: string) {
 const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 export function createClaudeEngine() {
+  // `claude auth status` still says signed in after a login expires; only a
+  // turn finds out. So a refused login is remembered until the human signs in again.
+  let loginRefused = false;
+  const watchFailures = () =>
+    failureWatch(() => {
+      loginRefused = true;
+    });
+
   const engine: SubscriptionEngine = {
     async *stream(request: TurnRequest) {
       // After ask_user the bot waits for the human, so whatever it starts next is cut off.
@@ -272,7 +291,7 @@ export function createClaudeEngine() {
         },
       });
       const textBlocks = new Set<number>();
-      const failures = failureWatch();
+      const failures = watchFailures();
       try {
         for await (const message of turn) {
           if (waitingOnHuman) {
@@ -313,7 +332,7 @@ export function createClaudeEngine() {
 
     async complete({ model, instructions, prompt }) {
       let answer = "";
-      const failures = failureWatch();
+      const failures = watchFailures();
       for await (const message of query({
         prompt,
         options: { ...baseOptions(model, instructions), maxTurns: 1 },
@@ -336,6 +355,9 @@ export function createClaudeEngine() {
       }
       try {
         const status = await authStatus(path);
+        if (status.loggedIn && loginRefused) {
+          return { state: "signed-out", hint: EXPIRED_HINT };
+        }
         return status.loggedIn
           ? {
               state: "ready",
@@ -364,6 +386,8 @@ export function createClaudeEngine() {
       if (!path) {
         return { error: NOT_INSTALLED };
       }
+      // Whether the new login works is up to the next turn.
+      loginRefused = false;
       const script = join(
         tmpdir(),
         `sign-in-to-claude-${randomUUID()}.command`

@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ElectronApplication } from "@playwright/test";
@@ -119,6 +125,45 @@ test("Claude: sign in through Terminal, think at a chosen effort, and hear plain
     await composer.press("Enter");
     await expect(timeline.getByText(PLAN_LIMIT)).toBeVisible();
     expect(lastEffort(state)).toBeUndefined();
+  } finally {
+    await close();
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("Claude: a login that ran out sends the human to sign in again", async () => {
+  const { app, page, gateway, close } = await launchApp();
+  const state = mkdtempSync(join(tmpdir(), "ngb-fake-claude-"));
+  try {
+    // Claude Code still says it's signed in; only a turn finds out otherwise.
+    writeFileSync(join(state, "signed-in"), "");
+    writeFileSync(join(state, "expired"), "");
+    await onboard(page, gateway.url);
+    await installFakeClaude(app, state);
+    await page.getByRole("button", { name: "Details" }).click();
+    await page
+      .getByRole("combobox", { name: "Thinks with" })
+      .selectOption("claude");
+
+    await page.getByTestId("composer").fill("Hello");
+    await page.getByTestId("composer").press("Enter");
+    await expect(
+      page
+        .getByTestId("timeline")
+        .getByText(
+          "Claude Code isn't signed in. Sign in from Settings → Models."
+        )
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Models" }).click();
+    await page.getByRole("button", { name: "Claude", exact: true }).click();
+    await expect(
+      page.getByText("Claude Code's sign-in has run out.", { exact: false })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Sign in", exact: true })
+    ).toBeVisible();
   } finally {
     await close();
     rmSync(state, { recursive: true, force: true });

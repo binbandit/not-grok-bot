@@ -28,10 +28,10 @@ Add a git repo from **New chat → Add a project** (or "Or start with a git repo
 
 ## Where bots think
 
-Settings → Models picks the team's default; any bot can override it.
+Settings → Models picks the team's default; any bot can override it. Claude and ChatGPT models also take an **effort** (Low to Max, only the levels the model offers), for the team and per bot. When a plan's usage limit is reached, the chat says so and when it resets.
 
-- **Claude.** Uses Claude Code on this Mac and the Claude plan it's signed in with (`claude auth login`), the way t3code does: no API key. Claude Code runs the loop through the Agent SDK, and the bot's own tools reach it through an in-process MCP server. Its built-in tools, your settings, `CLAUDE.md` and MCP servers are left out, so bots act only through the app's tools, with the app's approvals and workspace limits.
-- **ChatGPT.** Uses Codex on this Mac with your ChatGPT plan. Codex gets its own home inside the app's data (its shell, plugins and web search off, and none of your `~/.codex` config, MCP servers or `AGENTS.md`), so you sign in once with **Sign in with ChatGPT**. The bot's tools are handed to Codex as dynamic tools over `codex app-server`.
+- **Claude.** Uses Claude Code on this Mac and the Claude plan it's signed in with, the way t3code does: no API key. **Sign in** opens Terminal on `claude auth login`, and the app checks again when you come back. API keys and base URLs in the environment (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`) are ignored, so bots always use the plan. Claude Code runs the loop through the Agent SDK, and the bot's own tools reach it through an in-process MCP server. Its built-in tools, your settings, `CLAUDE.md` and MCP servers are left out, so bots act only through the app's tools, with the app's approvals and workspace limits.
+- **ChatGPT.** Uses Codex on this Mac with your ChatGPT plan. Codex gets its own home inside the app's data (its shell, plugins and web search off, and none of your `~/.codex` config, MCP servers or `AGENTS.md`), so you sign in once with **Sign in with ChatGPT** (**Sign out** lets another account sign in). The bot's tools are handed to Codex as dynamic tools over `codex app-server`.
 - **AI gateway.** A base URL, a key and a model:
 
 | Gateway               | Base URL                                                          |

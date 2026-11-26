@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -6,10 +6,12 @@ import { createInterface } from "node:readline";
 // without a real plan. It speaks just enough of the Agent SDK's stream-json
 // protocol (the initialize handshake, a streamed reply, a plan limit) and the
 // `auth` commands. State lives in $FAKE_CLAUDE_DIR: `signed-in` marks the
-// login, and `calls.jsonl` gets each run's arguments.
+// login, `expired` makes turns fail on it (while `auth status` still says
+// signed in, as Claude Code does), and `calls.jsonl` gets each run's arguments.
 
 const dir = process.env.FAKE_CLAUDE_DIR ?? "";
 const signedIn = join(dir, "signed-in");
+const expired = join(dir, "expired");
 const args = process.argv.slice(2);
 appendFileSync(join(dir, "calls.jsonl"), `${JSON.stringify({ args })}\n`);
 
@@ -103,6 +105,28 @@ function reply(text: string) {
   result(text, false);
 }
 
+/** The API turning the login away: an error message, then the failed result. */
+function loginRefused() {
+  const text =
+    "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again.";
+  send({
+    ...base,
+    type: "assistant",
+    error: "authentication_failed",
+    parent_tool_use_id: null,
+    message: {
+      id: "msg_fake",
+      type: "message",
+      role: "assistant",
+      model: "<synthetic>",
+      content: [{ type: "text", text }],
+      stop_reason: "stop_sequence",
+      usage: { input_tokens: 0, output_tokens: 0 },
+    },
+  });
+  result(text, true);
+}
+
 /** A used-up session limit: the rate limit news, the API error, then the failed result. */
 function planLimit() {
   // Two hours from now, on the minute, so the reset reads like a clock time.
@@ -161,7 +185,9 @@ function answer(message: Incoming) {
       },
     });
   } else if (message.type === "user") {
-    if (textOf(message).toLowerCase().includes("use up my plan")) {
+    if (existsSync(expired)) {
+      loginRefused();
+    } else if (textOf(message).toLowerCase().includes("use up my plan")) {
       planLimit();
     } else {
       reply("Hello from Claude.");
@@ -181,6 +207,7 @@ if (args[0] === "auth" && args[1] === "status") {
   process.exitCode = loggedIn ? 0 : 1;
 } else if (args[0] === "auth" && args[1] === "login") {
   writeFileSync(signedIn, "");
+  rmSync(expired, { force: true });
   process.stdout.write("Login successful.\n");
 } else {
   createInterface({ input: process.stdin }).on("line", (line) => {
