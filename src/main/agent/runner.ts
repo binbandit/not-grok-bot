@@ -8,7 +8,6 @@ import { createTools } from "@/agent/tools";
 import type { Chat } from "@/chat";
 import { describeError } from "@/errors";
 import { configuredModel } from "@/gateway";
-import { hasNewCommits } from "@/git";
 import { isTaskBot } from "@/projects";
 import type { Services } from "@/services";
 import { findMentions } from "@/shared/mentions";
@@ -82,6 +81,8 @@ export function createRunner(services: Services) {
     { conversationId: string; controller: AbortController }
   >();
   const working = new Map<string, Map<string, number>>();
+  /** When each task bot last reported to its chief, so its turn's end isn't relayed twice. */
+  const reportedAt = new Map<string, number>();
   const workingSnapshot = () =>
     Object.fromEntries(
       [...working]
@@ -189,6 +190,7 @@ export function createRunner(services: Services) {
       signal,
       vision: settings.gateway.vision,
       waitingOnMe: chain,
+      markReported: () => reportedAt.set(bot.id, Date.now()),
       delegate: (to, message) =>
         delegate(bot, to, message, signal, [...chain, bot.id]),
       wake: (botId, wakeTrigger) =>
@@ -398,12 +400,13 @@ export function createRunner(services: Services) {
 
   function enqueue(job: Job) {
     const queue = queues.get(job.botId) ?? [];
-    // A pending user turn already sees every newer message in its chat, so don't stack another.
+    // A pending turn in a chat already sees every newer message there, so a second
+    // one for the same reason adds nothing (and @mention chains would multiply).
     if (
-      job.kind === "user" &&
+      (job.kind === "user" || job.kind === "mention") &&
       queue.some(
         (pending) =>
-          pending.kind === "user" &&
+          (pending.kind === "user" || pending.kind === "mention") &&
           pending.conversationId === job.conversationId
       )
     ) {
@@ -423,22 +426,15 @@ export function createRunner(services: Services) {
     if (!isTaskBot(bot)) {
       return;
     }
-    // Finishing an assignment with commits on the branch means it's waiting to be merged.
+    // Finishing an assignment with work of its own on the branch means it's waiting to be merged.
     if (
       bot.task.status === "working" &&
-      (await hasNewCommits(bot.task.worktreePath, bot.task.startCommit))
+      (await services.projects.noteWork(bot))
     ) {
       services.projects.setTask(bot, { status: "review" });
     }
     const chiefConversation = directConversationId(bot.task.chiefId);
-    const reported = store.items
-      .recent(chiefConversation, 30)
-      .some(
-        (item) =>
-          item.kind === "bot" &&
-          item.botId === bot.id &&
-          item.createdAt >= startedAt
-      );
+    const reported = (reportedAt.get(bot.id) ?? 0) >= startedAt;
     if (reported || !store.bots.get(bot.task.chiefId)) {
       return;
     }
@@ -555,6 +551,17 @@ export function createRunner(services: Services) {
           turn.controller.abort();
         }
       }
+    },
+
+    /** Stops everything a bot is doing or has queued, in every chat (it's being removed). */
+    stopBot(botId: string) {
+      queues.delete(botId);
+      running.get(botId)?.controller.abort();
+    },
+
+    /** Resumes the bot that asked a question once the human answers it. */
+    answer(botId: string, conversationId: string) {
+      enqueue({ botId, conversationId, kind: "user", trigger: null, hops: 0 });
     },
 
     stopAll() {

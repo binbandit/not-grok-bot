@@ -14,8 +14,28 @@ const shell = (): [string, string[]] =>
     : // A login shell picks up the user's PATH even when the app was opened from Finder.
       [existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh", ["-lc"]];
 
+/** After the shell exits, how long to wait for its last output before answering. */
+const OUTPUT_DRAIN_MS = 150;
+const KILL_GRACE_MS = 2000;
+
 export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
   const log: TerminalEntry[] = [];
+  // Every command runs in its own process group, so a timeout, a Stop or quitting
+  // the app takes down whatever it started, background servers included.
+  const groups = new Set<number>();
+
+  const killGroup = (pid: number) => {
+    const signal = (name: NodeJS.Signals) => {
+      try {
+        process.kill(-pid, name);
+      } catch {
+        // Already gone.
+      }
+    };
+    signal("SIGTERM");
+    setTimeout(() => signal("SIGKILL"), KILL_GRACE_MS).unref();
+    groups.delete(pid);
+  };
 
   function run(
     botId: string,
@@ -43,10 +63,16 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
       const child = spawn(program, [...args, command], {
         cwd: options.cwd,
         env: process.env,
+        detached: true,
       });
+      if (child.pid) {
+        groups.add(child.pid);
+      }
       let timedOut = false;
       let lastFlush = 0;
+      let finished = false;
 
+      // Output keeps streaming into the log after the command returns (a dev server started with &).
       const append = (chunk: Buffer) => {
         entry.output = (entry.output + chunk.toString("utf8")).slice(
           -OUTPUT_LIMIT
@@ -60,7 +86,11 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
       child.stdout.on("data", append);
       child.stderr.on("data", append);
 
-      const kill = () => child.kill("SIGTERM");
+      const kill = () => {
+        if (child.pid) {
+          killGroup(child.pid);
+        }
+      };
       const timer = setTimeout(() => {
         timedOut = true;
         kill();
@@ -68,6 +98,10 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
       options.signal?.addEventListener("abort", kill, { once: true });
 
       const finish = (exitCode: number | null) => {
+        if (finished) {
+          return;
+        }
+        finished = true;
         clearTimeout(timer);
         options.signal?.removeEventListener("abort", kill);
         entry.exitCode = exitCode;
@@ -78,11 +112,29 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
         entry.output += `\n${error.message}`;
         finish(127);
       });
-      child.on("close", (code) => finish(code));
+      // Answer when the shell itself exits: waiting for every pipe to close would hang
+      // forever on anything it left running in the background.
+      child.on("exit", (code) => {
+        setTimeout(() => finish(code), OUTPUT_DRAIN_MS);
+      });
+      child.on("close", () => {
+        if (child.pid) {
+          groups.delete(child.pid);
+        }
+      });
     });
   }
 
-  return { run, log: () => [...log] };
+  return {
+    run,
+    log: () => [...log],
+    /** Stops everything any command started; for when the app quits. */
+    killAll() {
+      for (const pid of [...groups]) {
+        killGroup(pid);
+      }
+    },
+  };
 }
 
 export type Terminal = ReturnType<typeof createTerminal>;

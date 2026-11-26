@@ -253,7 +253,7 @@ app.whenReady().then(async () => {
     projects: createProjects(
       { store, chat, screens, syncRoutines },
       join(app.getPath("userData"), "Worktrees"),
-      (conversationId) => runner.stop(conversationId)
+      (botId) => runner.stopBot(botId)
     ),
   };
   const runner = createRunner(services);
@@ -284,6 +284,7 @@ app.whenReady().then(async () => {
     runner.stopAll();
     scheduler.stop();
     services.screens.closeAll();
+    services.terminal.killAll();
     void services.connectors.closeAll();
   });
   // Bots keep working with the window closed; clicking the dock icon brings it back.

@@ -11,7 +11,7 @@ import {
   saveApiKey,
   testGateway,
 } from "@/gateway";
-import { changesSince, mergeIntoBase } from "@/git";
+import { changesSince, isClean, mergeIntoBase } from "@/git";
 import { isTaskBot } from "@/projects";
 import { nextRun } from "@/scheduler";
 import { search } from "@/search";
@@ -123,7 +123,8 @@ export function createApi(
       } else if (isTaskBot(bot)) {
         await services.projects.retire(bot, "discarded");
       } else {
-        runner.stop(directConversationId(id));
+        runner.stopBot(id);
+        screens.close(id);
         removeBot(store, id);
         services.syncRoutines();
       }
@@ -187,6 +188,17 @@ export function createApi(
         : undefined;
       if (!(bot && project && isTaskBot(bot))) {
         return { error: "That isn't a task bot." };
+      }
+      // Merging and retiring removes the worktree, so anything not committed would be lost.
+      if (!(await isClean(bot.task.worktreePath))) {
+        return {
+          error: `${bot.name} has changes that aren't committed yet. Ask it to commit them first.`,
+        };
+      }
+      if (!(await services.projects.noteWork(bot))) {
+        return {
+          error: `${bot.name} hasn't committed any work yet, so there's nothing to merge.`,
+        };
       }
       try {
         await mergeIntoBase(
@@ -287,7 +299,8 @@ export function createApi(
         text,
         attachments: [],
       });
-      runner.onUserMessage(item.conversationId, text);
+      // The bot that asked gets the answer, even in a group.
+      runner.answer(item.botId, item.conversationId);
     },
 
     resolveApproval: (itemId, decision) => {

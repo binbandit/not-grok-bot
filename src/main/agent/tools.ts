@@ -19,6 +19,8 @@ export type Run = {
   waitingOnMe: string[];
   /** Hands a message to a teammate and resolves with their reply. */
   delegate: (to: Bot, message: string) => Promise<string>;
+  /** Notes that this task bot reported to its chief during the turn. */
+  markReported: () => void;
   /** Starts another bot's turn in its own chat without waiting for it. */
   wake: (botId: string, trigger: string) => void;
 };
@@ -196,7 +198,10 @@ export function createTools(services: Services, run: Run): ToolSet {
       execute: async ({ path }) => {
         const file = await readable(path).read(path);
         if (file.kind === "text") {
-          return clip(file.text, FILE_READ_LIMIT);
+          const text = clip(file.text, FILE_READ_LIMIT);
+          return file.truncated
+            ? `${text}\n…(the file is larger; only its start was read)`
+            : text;
         }
         return file.kind === "image"
           ? `${path} is an image (${file.mediaType}).`
@@ -222,22 +227,12 @@ export function createTools(services: Services, run: Run): ToolSet {
         new_text: z.string(),
       }),
       execute: async ({ path, old_text, new_text }) => {
-        const file = await workspace.read(path);
-        if (file.kind !== "text") {
-          return `${path} isn't a text file.`;
+        const result = await workspace.edit(path, old_text, new_text);
+        if (!result.ok) {
+          return result.reason;
         }
-        const count = file.text.split(old_text).length - 1;
-        if (count !== 1) {
-          return count === 0
-            ? "old_text wasn't found. Read the file again and copy the snippet exactly."
-            : `old_text appears ${count} times. Include more surrounding lines so it's unique.`;
-        }
-        const saved = await workspace.write(
-          path,
-          file.text.replace(old_text, () => new_text)
-        );
-        event("file", `Edited ${shown(saved.path)}`);
-        return `Edited ${shown(saved.path)}.`;
+        event("file", `Edited ${shown(result.file.path)}`);
+        return `Edited ${shown(result.file.path)}.`;
       },
     }),
     send_file: tool({
@@ -332,6 +327,13 @@ export function createTools(services: Services, run: Run): ToolSet {
           signal,
         });
         if (outcome.status === "aborted") {
+          // Don't leave a live card, or the human holding the screen, after a Stop.
+          chat.update({ ...item, status: "expired" });
+          try {
+            screens.setControl(bot.id, "bot");
+          } catch {
+            // The computer is shutting down.
+          }
           return "Stopped.";
         }
         const done = outcome.status === "resolved";

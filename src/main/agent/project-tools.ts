@@ -175,12 +175,18 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
             "Plain-language summary: what changed, how you verified it, what's left"
           ),
       }),
-      execute: ({ status, summary }) => {
+      execute: async ({ status, summary }) => {
         const chief = store.bots.get(bot.task.chiefId);
         if (!chief) {
           return "Your chief is gone; tell the human instead.";
         }
-        if (status === "done" && bot.task.status === "working") {
+        run.markReported();
+        // "Done" means ready to merge only when there's committed work to merge.
+        if (
+          status === "done" &&
+          bot.task.status === "working" &&
+          (await projects.noteWork(bot))
+        ) {
           projects.setTask(bot, { status: "review" });
         }
         chat.post({

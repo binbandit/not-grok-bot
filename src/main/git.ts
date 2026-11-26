@@ -8,14 +8,18 @@ import type { Changes } from "@/shared/types";
 const run = promisify(execFile);
 const ORIGIN_PREFIX = /^origin\//u;
 
-async function git(cwd: string, args: string[], timeout = 60_000) {
-  const { stdout } = await run("git", args, {
-    cwd,
-    timeout,
-    maxBuffer: 10 * 1024 * 1024,
-  });
+async function git(
+  cwd: string,
+  args: string[],
+  timeout = 60_000,
+  maxBuffer = 10 * 1024 * 1024
+) {
+  const { stdout } = await run("git", args, { cwd, timeout, maxBuffer });
   return stdout.trim();
 }
+
+const refExists = (cwd: string, ref: string) =>
+  succeeds(git(cwd, ["rev-parse", "--verify", "--quiet", ref]));
 
 const succeeds = (promise: Promise<unknown>) =>
   promise.then(
@@ -33,8 +37,15 @@ export async function inspectRepo(path: string) {
     "--short",
     "refs/remotes/origin/HEAD",
   ]).catch(() => "");
+  // Without origin/HEAD, prefer the usual default branches over whatever happens to be checked out.
+  const local = await Promise.all(
+    ["main", "master"].map((name) => refExists(root, `refs/heads/${name}`))
+  );
   const current = await git(root, ["branch", "--show-current"]).catch(() => "");
-  const baseBranch = remoteHead.replace(ORIGIN_PREFIX, "") || current || "main";
+  const baseBranch =
+    remoteHead.replace(ORIGIN_PREFIX, "") ||
+    (local[0] ? "main" : local[1] ? "master" : current) ||
+    "main";
   return {
     root,
     name: basename(root),
@@ -68,7 +79,8 @@ export async function createWorktree(
   ))
     ? `origin/${base}`
     : base;
-  await git(repo, ["worktree", "add", "-b", branch, path, from]);
+  // No upstream: a bare `git pull` in the worktree must not drag in base-branch commits.
+  await git(repo, ["worktree", "add", "--no-track", "-b", branch, path, from]);
   return git(path, ["rev-parse", "HEAD"]);
 }
 
@@ -85,35 +97,63 @@ export async function removeWorktree(
 }
 
 /**
- * True once the branch has work of its own and that work is on the base
- * branch (merged locally, or pulled after a merge commit).
+ * Commits on a branch that aren't on the base branch yet, locally or upstream.
+ * Pulling or merging the base branch in adds none; only the task's own work counts.
+ */
+export async function unmergedCommits(cwd: string, tip: string, base: string) {
+  const exclude = [`^${base}`];
+  if (await refExists(cwd, `refs/remotes/origin/${base}`)) {
+    exclude.push(`^origin/${base}`);
+  }
+  const count = await git(cwd, ["rev-list", "--count", tip, ...exclude]).catch(
+    () => "0"
+  );
+  return Number(count) || 0;
+}
+
+/** True when the worktree's branch has work of its own that isn't merged yet. */
+export async function hasNewCommits(worktree: string, base: string) {
+  return (await unmergedCommits(worktree, "HEAD", base)) > 0;
+}
+
+/**
+ * True when a branch that once had work of its own (`hadWork`) is now entirely
+ * on the base branch, i.e. it was merged. A branch that never had its own work
+ * isn't "merged" just because it matches the base.
  */
 export async function isMergedLocally(
   repo: string,
   branch: string,
   base: string,
-  startCommit: string
+  hadWork: boolean
 ) {
+  if (!hadWork) {
+    return false;
+  }
   const tip = await git(repo, [
     "rev-parse",
     "--verify",
     "--quiet",
     branch,
   ]).catch(() => "");
-  if (!tip || tip === startCommit) {
-    return false;
-  }
-  return succeeds(git(repo, ["merge-base", "--is-ancestor", tip, base]));
+  return (
+    tip !== "" &&
+    succeeds(git(repo, ["merge-base", "--is-ancestor", tip, base]))
+  );
 }
 
-/** True when the worktree's branch has moved past where it started. */
-export async function hasNewCommits(worktree: string, startCommit: string) {
-  const count = await git(worktree, [
-    "rev-list",
-    "--count",
-    `${startCommit}..HEAD`,
-  ]).catch(() => "0");
-  return count !== "0";
+/** True when the worktree has no uncommitted or untracked changes. */
+export async function isClean(worktree: string) {
+  return (await git(worktree, ["status", "--porcelain"])) === "";
+}
+
+/** Whether a branch name is used locally or on origin already. */
+export async function branchTaken(repo: string, branch: string) {
+  const [local, remote] = await Promise.all([
+    refExists(repo, `refs/heads/${branch}`),
+    refExists(repo, `refs/remotes/origin/${branch}`),
+  ]);
+  return local || remote;
 }
 
 /** "OPEN", "MERGED" or "CLOSED", or null when gh can't tell. */
@@ -142,12 +182,7 @@ export async function openPullRequest(
   if (dirty) {
     throw new Error("There are uncommitted changes. Commit them first.");
   }
-  const ahead = await git(worktree, [
-    "rev-list",
-    "--count",
-    `${base}..HEAD`,
-  ]).catch(() => "0");
-  if (ahead === "0") {
+  if (!(await hasNewCommits(worktree, base))) {
     throw new Error(`The branch has no commits ahead of ${base} yet.`);
   }
   await git(worktree, ["push", "-u", "origin", branch], 120_000).catch(
@@ -188,6 +223,8 @@ export async function openPullRequest(
 }
 
 const PATCH_LIMIT = 400_000;
+/** Room for a big generated file in a diff; what the views show is cut to PATCH_LIMIT. */
+const DIFF_BUFFER = 256 * 1024 * 1024;
 const TAB = "\t";
 
 /** Everything changed since `base` (a commit, or HEAD for just uncommitted work), including untracked files. */
@@ -197,7 +234,12 @@ export async function changesSince(
 ): Promise<Changes> {
   const [numstat, patch, log, untracked] = await Promise.all([
     git(cwd, ["diff", "--numstat", base]),
-    git(cwd, ["diff", "--no-color", "--no-ext-diff", base]),
+    git(
+      cwd,
+      ["diff", "--no-color", "--no-ext-diff", base],
+      60_000,
+      DIFF_BUFFER
+    ),
     base === "HEAD"
       ? Promise.resolve("")
       : git(cwd, ["log", "--format=%h%x09%s", `${base}..HEAD`]),

@@ -10,7 +10,8 @@ import {
   SELECT_FOCUSED_SCRIPT,
   SNAPSHOT_SCRIPT,
 } from "@/computer/page-script";
-import { toUrl } from "@/computer/url";
+import { isWebUrl, toUrl } from "@/computer/url";
+import { uniquePath } from "@/computer/workspace";
 import type { Events, ScreenInput } from "@/shared/api";
 import type { ScreenInfo } from "@/shared/types";
 
@@ -90,8 +91,13 @@ export function createScreens(emit: Emit, downloadsDir: string) {
       .replace(ELECTRON_TOKEN, "")
       .replace(APP_TOKEN, "")
   );
+  // Nothing on the shared computer's browser may load local files.
+  computerSession.webRequest.onBeforeRequest(
+    { urls: ["file:///*"] },
+    (_details, callback) => callback({ cancel: true })
+  );
   computerSession.on("will-download", (_event, item) => {
-    item.setSavePath(join(downloadsDir, item.getFilename()));
+    item.setSavePath(uniquePath(join(downloadsDir, item.getFilename())));
   });
 
   const info = (screen: Screen): ScreenInfo => ({
@@ -154,8 +160,16 @@ export function createScreens(emit: Emit, downloadsDir: string) {
     });
     // Popups open in the same screen; a bot has one browser window.
     contents.setWindowOpenHandler(({ url }) => {
-      void contents.loadURL(url).catch(() => undefined);
+      if (isWebUrl(url)) {
+        void contents.loadURL(url).catch(() => undefined);
+      }
       return { action: "deny" };
+    });
+    // Pages can't steer a screen to local files or browser internals either.
+    contents.on("will-navigate", (event, url) => {
+      if (!isWebUrl(url)) {
+        event.preventDefault();
+      }
     });
     contents.on("did-navigate", (_event, url) => {
       if (screen.recording && screen.controlledBy === "user") {
@@ -380,7 +394,7 @@ export function createScreens(emit: Emit, downloadsDir: string) {
       return info(screen);
     },
 
-    async input(botId: string, input: ScreenInput) {
+    input(botId: string, input: ScreenInput) {
       const screen = open(botId);
       if (screen.controlledBy !== "user") {
         return;
@@ -392,12 +406,17 @@ export function createScreens(emit: Emit, downloadsDir: string) {
           contents.focus();
           if (screen.recording) {
             flushTyping(screen);
-            const target = (await contents.executeJavaScript(
-              describePointScript(input.x, input.y)
-            )) as string;
-            screen.recording.push(
-              `Clicked ${target || `at (${input.x}, ${input.y})`}`
-            );
+            // Name what's under the pointer before the click can change the page,
+            // but without awaiting: the press must reach the page before its release.
+            const step = screen.recording.push("Clicked") - 1;
+            const { recording } = screen;
+            void contents
+              .executeJavaScript(describePointScript(input.x, input.y))
+              .then((target: string) => {
+                recording[step] =
+                  `Clicked ${target || `at (${input.x}, ${input.y})`}`;
+              })
+              .catch(() => undefined);
           }
           contents.sendInputEvent({
             ...input,
@@ -469,7 +488,13 @@ export function createScreens(emit: Emit, downloadsDir: string) {
 
     navigateByUser(botId: string, url: string) {
       const screen = open(botId);
-      void screen.window.webContents.loadURL(toUrl(url)).catch(() => undefined);
+      try {
+        void screen.window.webContents
+          .loadURL(toUrl(url))
+          .catch(() => undefined);
+      } catch {
+        // Not a web address; the screen stays where it is.
+      }
     },
 
     startRecording(botId: string) {

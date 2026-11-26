@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createWorktree,
+  hasNewCommits,
   inspectRepo,
   isMergedLocally,
   mergeIntoBase,
@@ -44,27 +45,33 @@ test("a task branch counts as merged only once its own work lands on the base br
     baseBranch: "main",
   });
 
-  const start = await createWorktree(
-    repo,
-    "ngb/add-greeting",
-    "main",
-    worktree
-  );
-  expect(await isMergedLocally(repo, "ngb/add-greeting", "main", start)).toBe(
+  await createWorktree(repo, "ngb/add-greeting", "main", worktree);
+  // No work yet: the branch matches main, but that isn't "merged".
+  expect(await hasNewCommits(worktree, "main")).toBe(false);
+  expect(await isMergedLocally(repo, "ngb/add-greeting", "main", false)).toBe(
     false
   );
+
+  // Pulling newer main into the branch adds no work of its own (the reviewer's false-merge case).
+  writeFileSync(join(repo, "CHANGELOG.md"), "1.0\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "changelog");
+  git(worktree, "merge", "-q", "--ff-only", "main");
+  expect(await hasNewCommits(worktree, "main")).toBe(false);
 
   writeFileSync(join(worktree, "greeting.txt"), "hi\n");
   git(worktree, "add", ".");
   git(worktree, "commit", "-qm", "add greeting");
-  expect(await isMergedLocally(repo, "ngb/add-greeting", "main", start)).toBe(
+  expect(await hasNewCommits(worktree, "main")).toBe(true);
+  expect(await isMergedLocally(repo, "ngb/add-greeting", "main", true)).toBe(
     false
   );
 
   git(repo, "merge", "-q", "--no-ff", "-m", "merge", "ngb/add-greeting");
-  expect(await isMergedLocally(repo, "ngb/add-greeting", "main", start)).toBe(
+  expect(await isMergedLocally(repo, "ngb/add-greeting", "main", true)).toBe(
     true
   );
+  expect(await hasNewCommits(worktree, "main")).toBe(false);
 
   await removeWorktree(repo, worktree, "ngb/add-greeting");
   expect(existsSync(worktree)).toBe(false);
@@ -130,7 +137,7 @@ test("merging a task branch locally checks the checkout first and backs out of c
   git(local, "commit", "-qm", "init");
 
   const tree = join(scratch, "worktrees", "edit-notes");
-  const start = await createWorktree(local, "ngb/edit-notes", "main", tree);
+  await createWorktree(local, "ngb/edit-notes", "main", tree);
   writeFileSync(join(tree, "notes.md"), "two\n");
   git(tree, "commit", "-qam", "edit notes");
 
@@ -146,7 +153,7 @@ test("merging a task branch locally checks the checkout first and backs out of c
 
   git(local, "reset", "-q", "--hard", "HEAD~1");
   await mergeIntoBase(local, "ngb/edit-notes", "main", "Merge edit-notes");
-  expect(await isMergedLocally(local, "ngb/edit-notes", "main", start)).toBe(
+  expect(await isMergedLocally(local, "ngb/edit-notes", "main", true)).toBe(
     true
   );
 });

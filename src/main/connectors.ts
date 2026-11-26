@@ -38,20 +38,49 @@ function connect(connector: ConnectorDraft): Promise<MCPClient> {
   });
 }
 
-export function createConnectors(store: Store) {
-  const live = new Map<string, Live>();
+/** Model APIs only accept letters, digits, _ and - in tool names (up to 64 characters). */
+const UNSAFE_TOOL_CHARS = /[^a-zA-Z0-9_-]/gu;
+const toolName = (connector: string, tool: string) =>
+  `${slug(connector)}__${tool.replace(UNSAFE_TOOL_CHARS, "_")}`.slice(0, 64);
 
-  async function load(connector: Connector): Promise<ToolSet> {
+export function createConnectors(store: Store) {
+  // One connection per connector, shared by every bot. The promise is cached so
+  // two bots starting at once share one connection rather than each opening one.
+  const live = new Map<string, { config: string; ready: Promise<Live> }>();
+
+  async function open(connector: Connector): Promise<Live> {
+    const client = await connect(connector);
+    try {
+      return {
+        client,
+        tools: await client.tools(),
+        config: JSON.stringify(connector),
+      };
+    } catch (error) {
+      // A server that starts but can't list its tools must not be left running.
+      await client.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  function load(connector: Connector): Promise<ToolSet> {
     const config = JSON.stringify(connector);
     const existing = live.get(connector.id);
     if (existing?.config === config) {
-      return existing.tools;
+      return existing.ready.then((connection) => connection.tools);
     }
-    await existing?.client.close().catch(() => undefined);
-    const client = await connect(connector);
-    const tools = await client.tools();
-    live.set(connector.id, { client, tools, config });
-    return tools;
+    void existing?.ready
+      .then((connection) => connection.client.close())
+      .catch(() => undefined);
+    const ready = open(connector);
+    live.set(connector.id, { config, ready });
+    // A failed connection is forgotten so the next turn tries again.
+    ready.catch(() => {
+      if (live.get(connector.id)?.ready === ready) {
+        live.delete(connector.id);
+      }
+    });
+    return ready.then((connection) => connection.tools);
   }
 
   return {
@@ -81,7 +110,7 @@ export function createConnectors(store: Store) {
           return;
         }
         for (const [name, definition] of Object.entries(result.value)) {
-          tools[`${slug(connector.name)}__${name}`.slice(0, 64)] = definition;
+          tools[toolName(connector.name, name)] = definition;
         }
         names.push(connector.name);
       });
@@ -98,20 +127,23 @@ export function createConnectors(store: Store) {
     },
 
     async forget(id: string) {
-      await live
-        .get(id)
-        ?.client.close()
-        .catch(() => undefined);
+      const connection = live.get(id);
       live.delete(id);
+      await connection?.ready
+        .then((ready) => ready.client.close())
+        .catch(() => undefined);
     },
 
     async closeAll() {
+      const connections = [...live.values()];
+      live.clear();
       await Promise.all(
-        [...live.values()].map(({ client }) =>
-          client.close().catch(() => undefined)
+        connections.map(({ ready }) =>
+          ready
+            .then((connection) => connection.client.close())
+            .catch(() => undefined)
         )
       );
-      live.clear();
     },
   };
 }
