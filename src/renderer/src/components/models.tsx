@@ -5,6 +5,7 @@ import {
   Cpu,
   Loader2,
   LogIn,
+  Sparkles,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -18,6 +19,8 @@ import type {
   ProviderStatus,
   SubscriptionId,
 } from "@/shared/api";
+import type { Detected } from "@/shared/first-run";
+import { bestProvider, foundLine } from "@/shared/first-run";
 import {
   describeModel,
   EFFORT_NAMES,
@@ -107,11 +110,15 @@ function withCode(text: string): ReactNode {
 }
 
 /**
- * Whether a subscription is usable, checked when shown and on request. A quiet
- * recheck keeps showing the last status until the new one is in.
+ * Whether a subscription is usable, checked when shown (unless it was just
+ * checked: `known`) and on request. A quiet recheck keeps showing the last
+ * status until the new one is in.
  */
-function useProviderStatus(provider: SubscriptionId | null) {
-  const [status, setStatus] = useState<ProviderStatus | null>(null);
+function useProviderStatus(
+  provider: SubscriptionId | null,
+  known?: ProviderStatus
+) {
+  const [status, setStatus] = useState<ProviderStatus | null>(known ?? null);
   // Only the latest check may report back.
   const latest = useRef(0);
   const check = useCallback(
@@ -131,8 +138,10 @@ function useProviderStatus(provider: SubscriptionId | null) {
     [provider]
   );
   useEffect(() => {
-    void check(false);
-  }, [check]);
+    if (!known) {
+      void check(false);
+    }
+  }, [check, known]);
   return {
     status,
     recheck: () => void check(false),
@@ -219,32 +228,60 @@ function StatusLine({
   );
 }
 
-/** Set up the team's default: pick a provider, connect it, pick a model. */
+/**
+ * Set up the team's default: pick a provider, connect it, pick a model.
+ * `detected` (onboarding's look at this Mac, null while it's looking) starts
+ * on the best plan found and says what was found.
+ */
 export function ModelsSetup({
   submitLabel,
   onSaved,
+  detected,
 }: {
   submitLabel: string;
-  onSaved?: () => void;
+  onSaved?: (provider: ProviderId) => void;
+  detected?: Detected | null;
 }) {
   const saved = useStore((state) => state.settings.provider);
-  const [provider, setProvider] = useState<ProviderId>(saved);
+  const [picked, setPicked] = useState<ProviderId | null>(null);
+  const best = detected ? bestProvider(detected) : null;
+  // Nothing is picked while onboarding is still looking, unless the human picks first.
+  const provider = picked ?? (detected === undefined ? saved : best);
+  const found =
+    detected && best && provider === best ? foundLine(detected, best) : null;
   return (
     <div>
-      <Segmented onChange={setProvider} options={CHOICES} value={provider} />
+      <Segmented onChange={setPicked} options={CHOICES} value={provider} />
+      {found ? (
+        <p
+          className="bg-surface text-fg mt-4 flex items-start gap-2.5 rounded-xl px-3.5 py-3 text-[13px]"
+          data-testid="found"
+        >
+          <Sparkles className="text-fg-2 mt-0.5 shrink-0" size={14} />
+          {found}
+        </p>
+      ) : null}
       <div className="mt-5">
-        {provider === "gateway" ? (
+        {provider === null ? (
+          <p className="text-fg-2 flex items-center gap-2 px-1 text-[13px]">
+            <Loader2 className="animate-spin" size={14} /> Looking for Claude
+            Code, Codex and Copilot CLI on this Mac…
+          </p>
+        ) : provider === "gateway" ? (
           <GatewayForm
             onSaved={async () => {
               await api.saveSettings({ provider: "gateway" });
-              onSaved?.();
+              onSaved?.("gateway");
             }}
             submitLabel={submitLabel}
           />
         ) : (
           <SubscriptionSetup
+            // What was found says it already.
+            about={!found}
             key={provider}
-            onSaved={onSaved}
+            known={detected?.[provider]}
+            onSaved={() => onSaved?.(provider)}
             provider={provider}
             submitLabel={submitLabel}
           />
@@ -256,15 +293,24 @@ export function ModelsSetup({
 
 function SubscriptionSetup({
   provider,
+  about = true,
+  known,
   submitLabel,
   onSaved,
 }: {
   provider: SubscriptionId;
+  /** Whether to say what the plan runs through. */
+  about?: boolean;
+  /** Its status, when it was just checked. */
+  known?: ProviderStatus;
   submitLabel: string;
   onSaved?: () => void;
 }) {
   const saved = useStore((state) => state.settings[provider]);
-  const { status, recheck, recheckQuietly } = useProviderStatus(provider);
+  const { status, recheck, recheckQuietly } = useProviderStatus(
+    provider,
+    known
+  );
   const [model, setModel] = useState(saved.model);
   const [effort, setEffort] = useState(saved.effort);
   const [signingIn, setSigningIn] = useState(false);
@@ -327,8 +373,10 @@ function SubscriptionSetup({
 
   return (
     <div>
-      <p className="text-fg-2 px-1 text-[13px]">{ABOUT[provider]}</p>
-      <div className="bg-surface mt-3 flex min-h-12 items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13px]">
+      {about ? (
+        <p className="text-fg-2 mb-3 px-1 text-[13px]">{ABOUT[provider]}</p>
+      ) : null}
+      <div className="bg-surface flex min-h-12 items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13px]">
         <div className="min-w-0 flex-1">
           <StatusLine
             hint={inTerminal ? IN_TERMINAL : undefined}

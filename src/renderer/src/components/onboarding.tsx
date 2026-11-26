@@ -6,6 +6,8 @@ import { addProject, hireTemplate } from "@/components/new-chat";
 import { Button, cx, Field, IconButton, inputClass } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { actions, useStore } from "@/lib/store";
+import type { Detected } from "@/shared/first-run";
+import { backupsFor } from "@/shared/first-run";
 import { BOT_TEMPLATES } from "@/shared/templates";
 import type { Mark } from "@/shared/types";
 
@@ -146,7 +148,26 @@ function Welcome({ onNext }: { onNext: () => void }) {
   );
 }
 
-function ConnectGateway({ onNext }: { onNext: () => void }) {
+/**
+ * Claude Code, Codex and Copilot CLI on this Mac, and whether each is signed
+ * in; null until known. Looking starts on the welcome screen, so it's usually
+ * done by the time the human gets to picking.
+ */
+function useDetected() {
+  const [detected, setDetected] = useState<Detected | null>(null);
+  useEffect(() => {
+    void api.detectProviders().then(setDetected);
+  }, []);
+  return detected;
+}
+
+function ConnectGateway({
+  detected,
+  onNext,
+}: {
+  detected: Detected | null;
+  onNext: () => void;
+}) {
   const [name, setName] = useState(useStore.getState().settings.userName);
   return (
     <div className="flex h-full flex-col items-center overflow-y-auto">
@@ -174,8 +195,13 @@ function ConnectGateway({ onNext }: { onNext: () => void }) {
           </Field>
           <div className="mt-6">
             <ModelsSetup
-              onSaved={() => {
-                void api.saveSettings({ userName: name.trim() });
+              detected={detected}
+              onSaved={(provider) => {
+                void api.saveSettings({
+                  userName: name.trim(),
+                  // The other plans signed in here keep the team working when this one runs out.
+                  fallback: detected ? backupsFor(detected, provider) : [],
+                });
                 onNext();
               }}
               submitLabel="Continue"
@@ -310,11 +336,14 @@ function MeetFirstBot() {
 
 export function Onboarding() {
   const [step, setStep] = useState<"welcome" | "gateway" | "bot">("welcome");
+  const detected = useDetected();
   return (
     <main className="bg-bg relative h-full">
       <div className="drag absolute inset-x-0 top-0 z-10 h-10" />
       {step === "welcome" && <Welcome onNext={() => setStep("gateway")} />}
-      {step === "gateway" && <ConnectGateway onNext={() => setStep("bot")} />}
+      {step === "gateway" && (
+        <ConnectGateway detected={detected} onNext={() => setStep("bot")} />
+      )}
       {step === "bot" && <MeetFirstBot />}
     </main>
   );
