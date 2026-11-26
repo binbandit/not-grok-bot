@@ -107,6 +107,8 @@ export function createRunner(services: Services) {
   // `busy` holds the bots taking a turn right now, queued or handed a message.
   const queues = new Map<string, LoggedJob[]>();
   const log = createTurnLog(store);
+  /** What the last session left unfinished, read before this one adds anything. */
+  const leftOver = log.entries();
   /** Set when the app quits: interrupted jobs stay logged, to resume next launch. */
   let quitting = false;
   /** While paused, queued turns wait and running ones stop at their next step (see pause.ts). */
@@ -449,6 +451,18 @@ export function createRunner(services: Services) {
       });
     }
     const trigger = `[${from.name} just sent you the message above and is waiting on your reply. Earlier messages in this chat are already handled. Do what this one asks yourself, then answer in one short message. Don't hand the work back to them.]`;
+    // Written down like any turn, so it's picked back up if the app closes partway.
+    const logged = log.add(
+      {
+        botId: to.id,
+        conversationId,
+        kind: "message",
+        trigger,
+        hops: 0,
+        repliesTo: from.id,
+      },
+      { started: true }
+    );
     // Stops when the asking bot stops, or when the human hits Stop in this bot's chat.
     const controller = new AbortController();
     signal.addEventListener("abort", () => controller.abort(signal.reason), {
@@ -467,6 +481,9 @@ export function createRunner(services: Services) {
     )
       .then((reply): Delegated => ({ status: "replied", reply }))
       .finally(() => {
+        if (!quitting) {
+          log.finish(logged.id);
+        }
         running.delete(to.id);
         busy.delete(to.id);
         void drain(to.id);
@@ -549,19 +566,31 @@ export function createRunner(services: Services) {
     services.projects.wentIdle(botId);
   }
 
+  /** Puts a logged job in its bot's line and starts the bot if it's free. */
+  function queueUp(logged: LoggedJob) {
+    ends.set(logged.id, Promise.withResolvers());
+    const queue = queues.get(logged.botId) ?? [];
+    queue.push(logged);
+    queues.set(logged.botId, queue);
+    void drain(logged.botId);
+    return logged;
+  }
+
   /** Queues a job and returns the one that will handle it (a pending turn may already cover it). */
   function enqueue(job: Job): LoggedJob {
-    const queue = queues.get(job.botId) ?? [];
-    const pending = coveredBy(queue, job);
-    if (pending) {
-      return pending;
+    return coveredBy(queues.get(job.botId) ?? [], job) ?? queueUp(log.add(job));
+  }
+
+  /** The trigger for a turn picked back up after the app closed partway through it. */
+  function resumeTrigger(job: Job) {
+    if (job.repliesTo === undefined) {
+      return job.trigger ? `${job.trigger}\n\n${RESUME_NOTE}` : RESUME_NOTE;
     }
-    const logged = log.add(job);
-    ends.set(logged.id, Promise.withResolvers());
-    queue.push(logged);
-    queues.set(job.botId, queue);
-    void drain(job.botId);
-    return logged;
+    // Whoever handed this over stopped waiting when the app closed.
+    const waiting = store.bots.get(job.repliesTo);
+    return waiting
+      ? `[${waiting.name} sent you the message above and was waiting on your reply. They've stopped waiting, so once you're done, send ${waiting.name} your answer with message_bot.]\n\n${RESUME_NOTE}`
+      : RESUME_NOTE;
   }
 
   /** Settles when a job just returned by `enqueue` has ended. */
@@ -750,13 +779,23 @@ export function createRunner(services: Services) {
      * for the human.
      */
     resumeUnfinished() {
-      for (const { job, started } of log.takeAll()) {
+      // Each job leaves the log only once what becomes of it is settled, so a
+      // crash partway through this picks up the rest next time.
+      const restore = (job: LoggedJob) => {
+        if (coveredBy(queues.get(job.botId) ?? [], job)) {
+          log.finish(job.id);
+        } else {
+          queueUp(job);
+        }
+      };
+      for (const { job, started } of leftOver) {
         const bot = store.bots.get(job.botId);
         if (!(bot && store.conversations.get(job.conversationId))) {
+          log.finish(job.id);
           continue;
         }
         if (!started) {
-          enqueue(job);
+          restore(job);
           continue;
         }
         chat.post({
@@ -768,15 +807,13 @@ export function createRunner(services: Services) {
             ? `${bot.name} was interrupted again. Send a message to pick it back up.`
             : `${bot.name} is picking up where it left off`,
         });
-        if (!job.resumed) {
-          enqueue({
-            ...job,
-            resumed: true,
-            trigger: job.trigger
-              ? `${job.trigger}\n\n${RESUME_NOTE}`
-              : RESUME_NOTE,
-          });
+        if (job.resumed) {
+          log.finish(job.id);
+          continue;
         }
+        const resumed = { ...job, resumed: true, trigger: resumeTrigger(job) };
+        log.requeue(resumed);
+        restore(resumed);
       }
     },
 

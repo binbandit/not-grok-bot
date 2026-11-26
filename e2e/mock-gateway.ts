@@ -210,6 +210,13 @@ function reply(messages: Message[]): Reply {
   if (stepped) {
     return stepped;
   }
+  // A hand-off that keeps the teammate busy (see resume.spec.ts).
+  if (last.includes("Hand this to the Researcher") && step === 0) {
+    return {
+      tool: "message_bot",
+      args: { to: "Researcher", message: "Take your time on this one" },
+    };
+  }
   if (last.toLowerCase().includes("take your time")) {
     return { hold: true };
   }

@@ -3,13 +3,16 @@ import type { Store } from "@/store";
 
 // Every job a bot is given stays written down until it finishes, so quitting
 // the app (or a crash) doesn't lose work: the next launch queues it again.
+// An entry only goes once what became of it is settled, never just because
+// it was read, so a crash while restoring loses nothing either.
 
 export type Job = {
   botId: string;
   conversationId: string;
   /**
    * Why the bot is taking a turn. "wake" is an assignment or a report to act
-   * on; "message" is a teammate's message that arrived while the bot was busy.
+   * on; "message" is a teammate's message, handled right away with message_bot
+   * or after the bot's current work.
    */
   kind: "user" | "routine" | "mention" | "intro" | "wake" | "message";
   /** Appended to the history as the latest user turn. */
@@ -19,6 +22,12 @@ export type Job = {
   hops: number;
   /** Set on a job picked back up after being cut off, so it's only resumed once. */
   resumed?: boolean;
+  /**
+   * The teammate waiting on this turn's reply through message_bot. If the app
+   * closes partway, they've stopped waiting, so the resumed turn answers them
+   * with a message instead.
+   */
+  repliesTo?: string;
 };
 
 export type LoggedJob = Job & { id: string };
@@ -55,9 +64,10 @@ export function createTurnLog(store: Store) {
   const write = (entries: Entry[]) => store.writeState(KEY, entries);
 
   return {
-    add(job: Job): LoggedJob {
+    /** Writes a job down; `started` for one that runs right away instead of waiting its turn. */
+    add(job: Job, { started = false } = {}): LoggedJob {
       const logged = { ...job, id: randomUUID() };
-      write([...read(), { job: logged, started: false }]);
+      write([...read(), { job: logged, started }]);
       return logged;
     },
 
@@ -69,16 +79,21 @@ export function createTurnLog(store: Store) {
       );
     },
 
+    /** Puts a job that was cut off back in line, in its old place under its old id. */
+    requeue(job: LoggedJob) {
+      write(
+        read().map((entry) =>
+          entry.job.id === job.id ? { job, started: false } : entry
+        )
+      );
+    },
+
     finish(...ids: string[]) {
       const done = new Set(ids);
       write(read().filter((entry) => !done.has(entry.job.id)));
     },
 
-    /** Hands over what the last session left unfinished, oldest first, and clears it. */
-    takeAll(): Entry[] {
-      const entries = read();
-      write([]);
-      return entries;
-    },
+    /** Everything unfinished, oldest first. Reading it changes nothing. */
+    entries: (): Entry[] => read(),
   };
 }
