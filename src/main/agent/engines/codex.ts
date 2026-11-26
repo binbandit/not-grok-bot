@@ -147,7 +147,7 @@ function tokensOf(params: Record<string, unknown>) {
   return { input: count(total.inputTokens), output: count(total.outputTokens) };
 }
 
-/** The plan's current window (the shorter one, which runs out first), from `account/rateLimits/updated`. */
+/** The plan's current window (the shorter, primary one when the update has it), from `account/rateLimits/updated`. */
 function windowOf(params: Record<string, unknown>): TurnPart | null {
   const limits = record(params.rateLimits);
   const window = record(limits.primary ?? limits.secondary);

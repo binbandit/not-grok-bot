@@ -156,16 +156,20 @@ export function createProviderTurns(store: Store, chat: Chat) {
     next: ModelRef | undefined
   ) {
     const refused = refusalOf(error);
-    const where = `${turn.bot.name}'s turn on ${model.provider} (${model.model || "default model"})`;
+    const on = `${model.provider} (${model.model || "default model"})`;
     if (!refused) {
-      log.error("turn", `${where} failed: ${describeError(error)}`, error);
+      log.error(
+        "turn",
+        `${turn.bot.name}'s turn failed on ${on}: ${describeError(error)}`,
+        error
+      );
       return false;
     }
     const out = sitOut(refused.refusal, refused.resetsAt, Date.now());
     plans.sitOut(model.provider, out);
     log.warn(
       "turn",
-      `${where} was turned away (${refused.refusal})${next ? `; ${next.provider} takes it` : ""}`
+      `${turn.bot.name}'s turn was turned away on ${on} (${refused.refusal})${next ? `; ${next.provider} takes it` : ""}`
     );
     if (next) {
       tell(turn, model.provider, out, next.provider);
