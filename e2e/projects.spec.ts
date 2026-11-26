@@ -1,58 +1,18 @@
-import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { launchApp, onboard } from "./helpers";
+import {
+  ASK_REPO_CHIEF,
+  addProject,
+  REPO_CHIEF,
+  row,
+  scratchRepo,
+} from "./project-helpers";
 
-const ADD_PROJECT = /Add a project/u;
 const ALLOW_PROJECT = /Allow all commands in/u;
-const REPO_CHIEF = /ngb-repo-\w+ Chief/u;
-const ASK_REPO_CHIEF = /^Ask ngb-repo-\w+ Chief$/u;
 const MERGE_APPROVAL = /Allow ngb-repo-\w+ Chief to merge add-greeting\?/u;
-
-/** A one-commit repo with no remote, like a fresh local project. */
-function scratchRepo() {
-  const repo = mkdtempSync(join(tmpdir(), "ngb-repo-"));
-  const git = (...args: string[]) =>
-    execFileSync(
-      "git",
-      ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args],
-      { cwd: repo, encoding: "utf8" }
-    );
-  git("init", "-q", "-b", "main");
-  writeFileSync(join(repo, "README.md"), "demo\n");
-  git("add", ".");
-  git("commit", "-qm", "init");
-  return { repo, git };
-}
-
-/** Adds a scratch repo as a project; its chief's chat opens with a hello. */
-async function addProject(page: Page, app: ElectronApplication, repo: string) {
-  await app.evaluate(({ dialog }, path) => {
-    dialog.showOpenDialog = () =>
-      Promise.resolve({ canceled: false, filePaths: [path] });
-  }, repo);
-  await page.getByRole("button", { name: "New chat (⌘N)" }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: ADD_PROJECT })
-    .click();
-  const timeline = page.getByTestId("timeline");
-  // The repo's chief opens (not the Chief of Staff from onboarding) and says hi.
-  await expect(page.getByTestId("composer")).toHaveAttribute(
-    "placeholder",
-    ASK_REPO_CHIEF
-  );
-  await expect(timeline.getByText("Hi! What should I start on?")).toBeVisible();
-}
 
 /** Adds a scratch repo as a project and has its chief spawn add-greeting, which commits and reports back. */
 async function readyTask(page: Page, app: ElectronApplication, repo: string) {
@@ -87,12 +47,6 @@ async function mergeFromDetails(page: Page) {
     .getByRole("button", { name: "Merge" })
     .click();
 }
-
-/** A sidebar row by the bot's exact name (previews can mention other bots). */
-const row = (page: Page, name: string) =>
-  page
-    .locator("[data-conversation]")
-    .filter({ has: page.getByText(name, { exact: true }) });
 
 /** The task is merged into main and every trace of the task bot is gone. */
 function expectMergedAndRetired(
@@ -168,9 +122,7 @@ test("a task bot whose branch conflicts after another merges is asked to update 
     await addProject(page, app, repo);
     // Both task bots run their commands without stopping to ask.
     await page.getByRole("button", { name: "Details" }).click();
-    await page
-      .getByRole("switch", { name: "Run commands without asking" })
-      .click();
+    await page.getByLabel("Commands").selectOption("allow");
 
     // Two tasks change README.md's only line, each on its own branch from main.
     await page
