@@ -72,10 +72,14 @@
   --color-link: var(--link);
   --color-danger: var(--danger);
   --color-success: var(--success);
+  /*
+   * Electron 45 draws Apple Color Emoji as blank space on macOS 27, so emoji come
+   * from a bundled color font, listed before the platform's fallback.
+   */
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
-    system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+    system-ui, "Noto Color Emoji", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, "Noto Color Emoji", monospace;
   --shadow-float: var(--shadow);
   --text-chat: calc(14.5px * var(--chat-scale));
   --text-chat--line-height: 1.42;
@@ -89,6 +93,16 @@
 @utility chat-bubble {
   padding: calc(8px * var(--chat-scale)) calc(14px * var(--chat-scale));
   border-radius: calc(19px * var(--chat-scale));
+}
+
+/*
+ * Noto Color Emoji, Google's COLRv1 build (SIL OFL 1.1, see fonts/OFL.txt).
+ * Chromium can't draw the SVG-in-OpenType builds, so it must be COLRv1.
+ */
+@font-face {
+  font-family: "Noto Color Emoji";
+  src: url("./fonts/NotoColorEmoji.woff2") format("woff2");
+  font-display: block;
 }
 
 @layer base {
