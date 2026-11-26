@@ -25,6 +25,12 @@ type Reply =
   /** Starts answering and never finishes, like a long turn. */
   | { hold: true };
 
+/** Tools a mod in the test's home folder adds (see mods.spec.ts), and what asks for each. */
+const MOD_TOOL_CALLS: [string, Reply][] = [
+  ["roll the dice", { tool: "mod_dice__roll", args: { sides: 20 } }],
+  ["wipe the board", { tool: "mod_dice__wipe", args: {} }],
+];
+
 const textOf = (message: Message | undefined) =>
   typeof message?.content === "string"
     ? message.content
@@ -168,12 +174,11 @@ function reply(messages: Message[]): Reply {
   if (last.toLowerCase().includes("echo tool") && step === 0) {
     return { tool: "echo__echo", args: { text: "hello" } };
   }
-  // Tools a mod in the test's home folder adds (see mods.spec.ts).
-  if (last.toLowerCase().includes("roll the dice") && step === 0) {
-    return { tool: "mod_dice__roll", args: { sides: 20 } };
-  }
-  if (last.toLowerCase().includes("wipe the board") && step === 0) {
-    return { tool: "mod_dice__wipe", args: {} };
+  const modCall = MOD_TOOL_CALLS.find(([asked]) =>
+    last.toLowerCase().includes(asked)
+  );
+  if (modCall && step === 0) {
+    return modCall[1];
   }
   const lastMessage = messages.at(-1);
   if (lastMessage?.role === "tool") {
