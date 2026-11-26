@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import { launchApp, onboard } from "./helpers";
 
 const PORTKEY_MODEL = /@openai-prod/u;
+const RATE_LIMITED =
+  "The AI gateway is rate limiting requests. Try again in a minute. It said: “Rate limit exceeded: free-models-per-min.”";
 const CONNECTED = /Connected · replied/u;
 
 test("a bot can think with a model of its own", async () => {
@@ -52,6 +54,20 @@ test("Portkey gets its key in the x-portkey-api-key header", async () => {
     expect(chat?.["x-portkey-api-key"]).toBe("pk-test");
     expect(chat?.authorization).toBeUndefined();
     expect(gateway.models.at(-1)).toBe("@openai-prod/mock-model");
+  } finally {
+    await close();
+  }
+});
+
+test("a gateway's rate limit reads plainly in the chat", async () => {
+  const { page, gateway, close } = await launchApp();
+  try {
+    await onboard(page, gateway.url);
+    await page.getByTestId("composer").fill("Rate limit me");
+    await page.getByTestId("composer").press("Enter");
+    await expect(
+      page.getByTestId("timeline").getByText(RATE_LIMITED)
+    ).toBeVisible();
   } finally {
     await close();
   }

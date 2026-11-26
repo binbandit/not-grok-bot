@@ -183,6 +183,25 @@ export async function startMockGateway(): Promise<{
       );
       return;
     }
+    const asked = textOf(
+      messages.findLast((message) => message.role === "user")
+    );
+    if (asked.toLowerCase().includes("rate limit me")) {
+      // Like OpenRouter's free tier. The short retry-after-ms keeps the AI SDK's retries quick.
+      response.writeHead(429, {
+        "content-type": "application/json",
+        "retry-after-ms": "10",
+      });
+      response.end(
+        JSON.stringify({
+          error: {
+            message: "Rate limit exceeded: free-models-per-min.",
+            code: 429,
+          },
+        })
+      );
+      return;
+    }
     const answer = textOf(messages.at(-1)).includes("single word")
       ? { text: "ready" }
       : reply(messages);
