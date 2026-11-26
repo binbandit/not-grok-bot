@@ -89,10 +89,23 @@ function Header({
         onClick={() => actions.togglePanel("details")}
         type="button"
       >
+        {/* Keyed by chat, so the mark says hi each time a chat opens. */}
         {conversation.kind === "group" ? (
-          <GroupAvatar members={members} size={26} />
+          <GroupAvatar
+            key={conversation.id}
+            members={members}
+            react
+            size={26}
+          />
         ) : (
-          first && <MarkGlyph mark={first.mark} size={24} />
+          first && (
+            <MarkGlyph
+              key={conversation.id}
+              mark={first.mark}
+              react
+              size={24}
+            />
+          )
         )}
         <span className="truncate text-[14px] font-semibold">
           {conversationTitle(conversation, bots)}

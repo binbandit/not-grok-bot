@@ -175,6 +175,62 @@
   }
 }
 
+/* A mark says hi when its chat opens: a little hop with squash and stretch, and a blink. */
+@keyframes mark-hop {
+  0%,
+  100% {
+    transform: none;
+  }
+  20% {
+    transform: scale(1.07, 0.9);
+  }
+  48% {
+    transform: translateY(-10%) scale(0.95, 1.06);
+  }
+  76% {
+    transform: scale(1.04, 0.96);
+  }
+}
+
+@keyframes mark-blink {
+  0%,
+  30%,
+  100% {
+    transform: none;
+  }
+  42%,
+  50% {
+    transform: scaleY(0.1);
+  }
+}
+
+.mark-react {
+  transform-origin: 50% 92%;
+  animation: mark-hop 0.52s cubic-bezier(0.3, 0.7, 0.4, 1) both;
+}
+.mark-react .mark-eyes {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: mark-blink 0.52s ease-in-out both;
+}
+/* Its eyes glance up when the pointer comes near. */
+.mark-gaze {
+  transition: transform 0.2s ease-out;
+}
+.mark-host:hover .mark-gaze {
+  transform: translate(4px, -3.5px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark-react,
+  .mark-react .mark-eyes {
+    animation: none;
+  }
+  .mark-gaze {
+    transition: none;
+  }
+}
+
 .animate-rise {
   animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }

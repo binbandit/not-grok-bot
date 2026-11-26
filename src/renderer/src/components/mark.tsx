@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
+import { cx } from "@/components/ui";
 import type { Mark, MarkShape } from "@/shared/types";
 import { MARK_COLORS } from "@/shared/types";
 
 // A bot's mark: a colored shape with two eyes. Drawn on a 100×100 grid.
+// Marks come alive a little: one hops and blinks when its chat opens (`react`),
+// and its eyes glance up when the pointer is over a `mark-host` (styles.css).
 
 type ShapeDef = {
   body: (fill: string) => ReactNode;
@@ -79,10 +82,16 @@ export function MarkGlyph({
   mark,
   size = 40,
   className,
+  react = false,
+  delay = 0,
 }: {
   mark: Mark;
   size?: number;
   className?: string;
+  /** Hop and blink. Plays when this turns on, or on mount while on. */
+  react?: boolean;
+  /** Seconds before reacting, to stagger a group's marks. */
+  delay?: number;
 }) {
   const shape = SHAPES[mark.shape];
   const fill = MARK_COLORS[mark.color];
@@ -90,29 +99,40 @@ export function MarkGlyph({
   return (
     <svg
       aria-hidden
-      className={`${mark.color === "black" ? "mark-black" : ""}${className ?? ""}`}
+      className={cx(
+        mark.color === "black" && "mark-black",
+        react && "mark-react",
+        className
+      )}
       height={size}
+      style={delay ? { animationDelay: `${delay}s` } : undefined}
       viewBox="0 0 100 100"
       width={size}
     >
       {shape.body(fill)}
-      <g fill="#fff">
-        <rect
-          height="17"
-          rx="4"
-          transform={`rotate(14 ${50 - gap / 2} ${shape.eyes.y})`}
-          width="8"
-          x={50 - gap / 2 - 4}
-          y={shape.eyes.y - 8.5}
-        />
-        <rect
-          height="17"
-          rx="4"
-          transform={`rotate(14 ${50 + gap / 2} ${shape.eyes.y})`}
-          width="8"
-          x={50 + gap / 2 - 4}
-          y={shape.eyes.y - 8.5}
-        />
+      <g className="mark-gaze">
+        <g
+          className="mark-eyes"
+          fill="#fff"
+          style={delay ? { animationDelay: `${delay}s` } : undefined}
+        >
+          <rect
+            height="17"
+            rx="4"
+            transform={`rotate(14 ${50 - gap / 2} ${shape.eyes.y})`}
+            width="8"
+            x={50 - gap / 2 - 4}
+            y={shape.eyes.y - 8.5}
+          />
+          <rect
+            height="17"
+            rx="4"
+            transform={`rotate(14 ${50 + gap / 2} ${shape.eyes.y})`}
+            width="8"
+            x={50 + gap / 2 - 4}
+            y={shape.eyes.y - 8.5}
+          />
+        </g>
       </g>
     </svg>
   );
@@ -123,17 +143,19 @@ export function BotAvatar({
   mark,
   size = 40,
   active = false,
+  react = false,
 }: {
   mark: Mark;
   size?: number;
   active?: boolean;
+  react?: boolean;
 }) {
   return (
     <span
       className="relative inline-flex shrink-0"
       style={{ width: size, height: size }}
     >
-      <MarkGlyph mark={mark} size={size} />
+      <MarkGlyph mark={mark} react={react} size={size} />
       {active ? (
         <span
           className="border-sidebar bg-success absolute rounded-full border-2"
@@ -154,10 +176,13 @@ export function GroupAvatar({
   members,
   size = 40,
   active = false,
+  react = false,
 }: {
   members: { id: string; mark: Mark }[];
   size?: number;
   active?: boolean;
+  /** Each member hops in turn. */
+  react?: boolean;
 }) {
   const small = size * 0.56;
   const spots = [
@@ -172,7 +197,12 @@ export function GroupAvatar({
     >
       {members.slice(0, 3).map((member, i) => (
         <span className="absolute" key={member.id} style={spots[i]}>
-          <MarkGlyph mark={member.mark} size={small} />
+          <MarkGlyph
+            delay={i * 0.07}
+            mark={member.mark}
+            react={react}
+            size={small}
+          />
         </span>
       ))}
       {active ? (

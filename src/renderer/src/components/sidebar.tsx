@@ -129,7 +129,7 @@ function ConversationRow({
   return (
     <button
       className={cx(
-        "relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition",
+        "mark-host relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition",
         nested && "py-2 pl-8",
         selected ? "bg-surface" : "hover:bg-surface/60"
       )}
@@ -142,12 +142,18 @@ function ConversationRow({
         <span className="bg-link absolute top-1/2 left-0.5 size-2 -translate-y-1/2 rounded-full" />
       ) : null}
       {conversation.kind === "group" ? (
-        <GroupAvatar active={working} members={members} size={40} />
+        <GroupAvatar
+          active={working}
+          members={members}
+          react={selected}
+          size={40}
+        />
       ) : (
         first && (
           <BotAvatar
             active={working}
             mark={first.mark}
+            react={selected}
             size={nested ? 30 : 40}
           />
         )
