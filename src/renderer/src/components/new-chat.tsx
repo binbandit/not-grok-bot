@@ -1,6 +1,7 @@
-import { Check, FolderGit2, Plus, Users } from "lucide-react";
+import { Check, FolderGit2, Import, Plus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { confirmDialog } from "@/components/dialog";
+import { importBotFromFile } from "@/components/import-bot";
 import { BotAvatar, MarkGlyph } from "@/components/mark";
 import { TeammatePicker } from "@/components/teammate-picker";
 import {
@@ -141,6 +142,18 @@ export function NewChatModal() {
             <span className="text-fg-2 block text-[12px] font-normal">
               Pick a git repo. Its chief spawns task bots that work on their own
               branches until merged.
+            </span>
+          </span>
+        </Row>
+        <Row className="font-medium" onClick={() => void importBotFromFile()}>
+          <span className="bg-surface-strong text-fg flex size-7 items-center justify-center rounded-full">
+            <Import size={15} />
+          </span>
+          <span className="flex-1">
+            <span className="block">Import a bot…</span>
+            <span className="text-fg-2 block text-[12px] font-normal">
+              Add a teammate someone shared as a .ngbbot file, or drop one on
+              the window.
             </span>
           </span>
         </Row>

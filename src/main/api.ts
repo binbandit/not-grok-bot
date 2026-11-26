@@ -11,6 +11,7 @@ import { listModels, saveApiKey, testGateway } from "@/gateway";
 import { changesSince } from "@/git";
 import { createDeveloperControls } from "@/local-api/developer";
 import { createModControls } from "@/mods/api";
+import { createPackControls } from "@/packs/api";
 import { isTaskBot } from "@/projects";
 import { studyTrigger } from "@/repo-knowledge";
 import { nextRun } from "@/scheduler";
@@ -515,6 +516,7 @@ export function createApi(
 
     ...createDataControls(services, runner),
     ...createModControls(services.mods),
+    ...createPackControls(services, runner),
     ...createDeveloperControls(),
   };
 }

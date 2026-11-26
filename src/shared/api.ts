@@ -1,3 +1,11 @@
+import type {
+  ImportChoices,
+  ImportedPack,
+  OpenedPack,
+  SharedPack,
+  SharePlan,
+  ShareRequest,
+} from "@/shared/packs";
 import type { ProjectPolicy } from "@/shared/policy";
 import type { TeammateTemplateId } from "@/shared/teammate-templates";
 import type {
@@ -195,6 +203,27 @@ export type Api = {
   /** Removing a task bot discards its work; removing a chief removes its project. */
   deleteBot: (id: string) => Promise<void>;
   suggestMark: () => Promise<Mark>;
+
+  /** Bot packs (.ngbbot): what sharing these bots would carry, for the share sheet. */
+  planShare: (botIds: string[]) => Promise<SharePlan>;
+  /** Saves a pack where the human picks, secrets left out. Null when they cancel. */
+  sharePack: (
+    request: ShareRequest
+  ) => Promise<SharedPack | { error: string } | null>;
+  /** Picks a pack file and previews it. Null when the picker is cancelled. */
+  openPack: () => Promise<OpenedPack | { error: string } | null>;
+  /** Previews a pack dropped on the window. */
+  readPack: (
+    text: string,
+    fileName: string
+  ) => Promise<OpenedPack | { error: string }>;
+  /** Adds a previewed pack's bots to the team; its mods arrive switched off. */
+  importPack: (
+    text: string,
+    choices: ImportChoices
+  ) => Promise<ImportedPack | { error: string }>;
+  /** Opens a mod's folder in Finder, to review its code. */
+  revealMod: (folder: string) => Promise<void>;
 
   /** Picks a git repo folder and gives it a chief. Resolves null if the picker is cancelled. */
   addProject: () => Promise<

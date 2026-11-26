@@ -13,6 +13,7 @@ import {
   NewChatModal,
 } from "@/components/new-chat";
 import { Onboarding } from "@/components/onboarding";
+import { PackHost } from "@/components/pack-host";
 import { SettingsModal, SkillModal } from "@/components/settings";
 import { Sidebar } from "@/components/sidebar";
 import { on } from "@/lib/bridge";
@@ -126,6 +127,7 @@ export function App() {
       )}
       <Slot name="app.overlay" props={() => ({})} />
       <Modals />
+      <PackHost />
       <MenuHost />
       <DialogHost />
     </div>

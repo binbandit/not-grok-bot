@@ -17,6 +17,7 @@ import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import { Slot } from "@/components/mod-ui";
 import { BotModelRows } from "@/components/models";
 import { ProjectCard } from "@/components/project-card";
+import { ShareBotRow } from "@/components/share-bot";
 import { conversationTitle, exportChat } from "@/components/sidebar";
 import { TaskCard } from "@/components/task-card";
 import {
@@ -565,7 +566,12 @@ function BotDetails({ bot }: { bot: Bot }) {
           props={() => ({ bot: modBot(bot, useStore.getState().projects) })}
         />
 
-        <ExportChatRow conversationId={`dm:${bot.id}`} />
+        <ExportChatRow conversationId={`dm:${bot.id}`}>
+          {/* Task bots are temporary, and a chief belongs to its repo. */}
+          {bot.task || project?.chiefBotId === bot.id ? null : (
+            <ShareBotRow bot={bot} />
+          )}
+        </ExportChatRow>
 
         {/* A chief goes with its project, and a task bot by being merged or discarded. */}
         {bot.task || project?.chiefBotId === bot.id ? null : (
@@ -594,9 +600,17 @@ function BotDetails({ bot }: { bot: Bot }) {
   );
 }
 
-function ExportChatRow({ conversationId }: { conversationId: string }) {
+function ExportChatRow({
+  conversationId,
+  children,
+}: {
+  conversationId: string;
+  /** Rows that go above it, like Share bot…. */
+  children?: ReactNode;
+}) {
   return (
     <Group>
+      {children}
       <Row onClick={() => void exportChat(conversationId)}>
         <FileDown className="text-fg-2" size={16} />
         <span className="flex-1">Export chat…</span>
