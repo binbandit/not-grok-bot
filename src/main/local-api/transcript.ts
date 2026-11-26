@@ -47,6 +47,9 @@ export function chatLines(
               },
             ]
           : [];
+      // A bot's reasoning is an aside in the app; the chat is what it said and did.
+      case "thoughts":
+        return [];
       case "file":
         return [
           {

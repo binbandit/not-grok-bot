@@ -54,6 +54,18 @@ function routineCheck(last: string, step: number): Reply | null {
   return null;
 }
 
+/** Test output piped in under a question with `ngb ask` (see anywhere.spec.ts). */
+function pipedOutput(last: string): Reply | null {
+  if (!last.includes("why does this fail?")) {
+    return null;
+  }
+  return {
+    text: last.includes("Expected: 2")
+      ? "It expected 2 and got 3."
+      : "There's no test output to go on.",
+  };
+}
+
 /** The script: what the "model" says given the conversation so far. */
 function reply(messages: Message[]): Reply {
   const last = textOf(messages.findLast((message) => message.role === "user"));
@@ -150,13 +162,9 @@ function reply(messages: Message[]): Reply {
   if (last.includes("just added to the team")) {
     return { text: "Hi! What should I start on?" };
   }
-  // Test output piped in with `ngb ask`, under a question.
-  if (last.includes("why does this fail?")) {
-    return {
-      text: last.includes("Expected: 2")
-        ? "It expected 2 and got 3."
-        : "There's no test output to go on.",
-    };
+  const piped = pipedOutput(last);
+  if (piped) {
+    return piped;
   }
   if (last.includes("Coffee")) {
     return { text: "Coffee it is." };

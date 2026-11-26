@@ -34,6 +34,13 @@ test("chat lines word each item for a terminal", () => {
       detail: "npm test\n(in /code)",
       status: "pending",
     },
+    {
+      ...base(),
+      kind: "thoughts",
+      botId: "qa",
+      text: "The diff looks off by one.",
+      durationMs: 900,
+    },
     { ...base(), kind: "bot", botId: "qa", text: "  It expected 2.  " },
     { ...base(), kind: "bot", botId: "qa", text: "", streaming: true },
     {
