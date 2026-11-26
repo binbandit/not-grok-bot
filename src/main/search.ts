@@ -33,7 +33,9 @@ function messageTitle(
       ? `You in ${where}`
       : `You to ${where}`;
   }
-  const author = store.bots.get(item.botId)?.name ?? "A bot";
+  const author =
+    (store.bots.get(item.botId) ?? store.formerBots.get(item.botId))?.name ??
+    "A bot";
   const ownChat =
     conversation.kind === "direct" && conversation.botIds[0] === item.botId;
   return ownChat ? `${author} to you` : `${author} in ${where}`;

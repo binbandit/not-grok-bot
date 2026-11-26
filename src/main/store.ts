@@ -5,6 +5,7 @@ import type {
   Bot,
   Connector,
   Conversation,
+  FormerBot,
   Item,
   Memory,
   Project,
@@ -25,6 +26,7 @@ type Collections = {
   connectors: Connector;
   approvalRules: ApprovalRule;
   projects: Project;
+  formerBots: FormerBot;
 };
 export type CollectionName = keyof Collections;
 
@@ -183,6 +185,7 @@ export function openStore(file: string, emit: Emit) {
     connectors: collection("connectors"),
     approvalRules: collection("approvalRules"),
     projects: collection("projects"),
+    formerBots: collection("formerBots"),
     items,
   };
 }

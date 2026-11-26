@@ -61,6 +61,7 @@ export function createApi(
       connectors: store.connectors.all(),
       approvalRules: store.approvalRules.all(),
       projects: store.projects.all(),
+      formerBots: store.formerBots.all(),
       working: runner.working(),
       workspaceDir: workspace.root,
     }),

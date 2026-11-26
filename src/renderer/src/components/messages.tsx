@@ -27,7 +27,7 @@ import { closeMenu, openMenu } from "@/components/menu";
 import { Button, cx } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { bytes } from "@/lib/format";
-import { actions, useBot, useStore } from "@/lib/store";
+import { actions, useAuthor, useBot, useStore } from "@/lib/store";
 import { splitMentions } from "@/shared/mentions";
 import type {
   ApprovalItem,
@@ -312,10 +312,11 @@ function StatusPill({
 }
 
 export function ApprovalCard({ item }: { item: ApprovalItem }) {
-  const bot = useBot(item.botId);
-  const project = useStore((state) =>
-    state.projects.find((candidate) => candidate.id === bot?.projectId)
-  );
+  const bot = useAuthor(item.botId);
+  const project = useStore((state) => {
+    const projectId = state.bots.find(({ id }) => id === item.botId)?.projectId;
+    return state.projects.find(({ id }) => id === projectId);
+  });
   const pending = item.status === "pending";
   return (
     <div className="bg-bubble w-[min(440px,78%)] rounded-[19px] p-3.5">
@@ -387,7 +388,7 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
 }
 
 export function TakeoverCard({ item }: { item: TakeoverItem }) {
-  const bot = useBot(item.botId);
+  const bot = useAuthor(item.botId);
   const pending = item.status === "pending";
   return (
     <div className="bg-bubble w-[min(420px,78%)] rounded-[19px] p-3.5">
@@ -453,7 +454,7 @@ const TARGET_VERBS: Partial<Record<EventIcon, string>> = {
 };
 
 function EventText({ item }: { item: EventItem }) {
-  const target = useBot(item.targetBotId);
+  const target = useAuthor(item.targetBotId);
   const verb = TARGET_VERBS[item.icon];
   if (verb && target) {
     return (

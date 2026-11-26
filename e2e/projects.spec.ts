@@ -117,6 +117,10 @@ test("a task bot merged from its details retires and hands back to its chief", a
         .getByTestId("timeline")
         .getByText("add-greeting was merged and retired")
     ).toBeVisible();
+    // Its report stays signed: the Spawned and Message from lines, and the bubble's label.
+    await expect(
+      page.getByTestId("timeline").getByText("add-greeting", { exact: true })
+    ).toHaveCount(3);
     expectMergedAndRetired(repo, git);
   } finally {
     await close();

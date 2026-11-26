@@ -330,6 +330,9 @@ export type ScreenInfo = {
   working: boolean;
 };
 
+/** What's kept of a removed bot (such as a retired task bot) so its old messages stay attributed. */
+export type FormerBot = Pick<Bot, "id" | "name" | "mark">;
+
 export type Snapshot = {
   settings: Settings;
   bots: Bot[];
@@ -340,6 +343,7 @@ export type Snapshot = {
   connectors: Connector[];
   approvalRules: ApprovalRule[];
   projects: Project[];
+  formerBots: FormerBot[];
   /** Conversation id -> bots currently working in it. */
   working: Record<string, string[]>;
   workspaceDir: string;

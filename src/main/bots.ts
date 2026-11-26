@@ -47,6 +47,11 @@ export function addBot(
 
 /** Removes a bot, its chat, routines and memory, and takes it out of groups. Files stay. */
 export function removeBot(store: Store, id: string) {
+  const bot = store.bots.get(id);
+  if (bot) {
+    // Messages it left in other chats (a task bot's reports to its chief) keep its name and mark.
+    store.formerBots.put({ id, name: bot.name, mark: bot.mark });
+  }
   store.bots.delete(id);
   store.items.deleteConversation(directConversationId(id));
   store.conversations.delete(directConversationId(id));

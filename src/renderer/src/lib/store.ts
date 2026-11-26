@@ -56,6 +56,7 @@ export const useStore = create<State>()(() => ({
   connectors: [],
   approvalRules: [],
   projects: [],
+  formerBots: [],
   working: {},
   workspaceDir: "",
   items: {},
@@ -216,3 +217,12 @@ export const useSelectedConversation = () =>
 
 export const useBot = (botId: string | null | undefined) =>
   useStore((state) => state.bots.find((bot) => bot.id === botId) ?? null);
+
+/** Who wrote a message: a current bot, or one that has since been removed. */
+export const useAuthor = (botId: string | null | undefined) =>
+  useStore(
+    (state) =>
+      state.bots.find((bot) => bot.id === botId) ??
+      state.formerBots.find((bot) => bot.id === botId) ??
+      null
+  );

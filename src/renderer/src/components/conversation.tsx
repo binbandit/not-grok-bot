@@ -18,7 +18,7 @@ import {
 import { conversationTitle } from "@/components/sidebar";
 import { cx, IconButton } from "@/components/ui";
 import { separatorTime } from "@/lib/format";
-import { actions, useBot, useStore } from "@/lib/store";
+import { actions, useAuthor, useStore } from "@/lib/store";
 import type { Bot, Conversation, EventItem, Item } from "@/shared/types";
 
 const SEPARATOR_GAP_MS = 15 * 60_000;
@@ -184,7 +184,7 @@ function BotMessage({
   showName: boolean;
   showAvatar: boolean;
 }) {
-  const bot = useBot(item.botId);
+  const bot = useAuthor(item.botId);
   return (
     <div className={cx("flex flex-col", labelled && "pl-9")}>
       {showName && bot ? (
@@ -278,7 +278,7 @@ export function ConversationView({
       <Header conversation={conversation} members={members} />
       {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/noNoninteractiveElementInteractions: delegated right-click menu for the message bubbles inside, like long-press in Messages. */}
       <div
-        className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-4"
+        className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-y-auto px-6 pt-2 pb-4"
         data-testid="timeline"
         onContextMenu={(event) => {
           // One handler for every bubble: find the message that was right-clicked.
