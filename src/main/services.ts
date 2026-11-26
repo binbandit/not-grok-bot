@@ -28,7 +28,7 @@ export type Services = {
   approvals: Approvals;
   /** Mods from the home folder, and theme.css. */
   mods: Mods;
-  /** Where bots think: the AI gateway, or a Claude or ChatGPT subscription. */
+  /** Where bots think: the AI gateway, or a Claude, ChatGPT or GitHub Copilot subscription. */
   engines: Engines;
   /** Re-reads routines and reschedules them. */
   syncRoutines: () => void;

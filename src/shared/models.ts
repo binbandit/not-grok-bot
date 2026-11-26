@@ -9,6 +9,7 @@ import type {
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
   claude: "Claude",
   codex: "ChatGPT",
+  copilot: "GitHub Copilot",
   gateway: "AI gateway",
 };
 

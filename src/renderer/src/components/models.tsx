@@ -24,26 +24,67 @@ import {
   modelFor,
   PROVIDER_NAMES,
 } from "@/shared/models";
-import type { Bot, Effort, ModelRef, ProviderId } from "@/shared/types";
+import type {
+  Bot,
+  Effort,
+  ModelRef,
+  ProviderId,
+  Settings,
+} from "@/shared/types";
 import { EFFORTS, PROVIDERS } from "@/shared/types";
 
-// Where bots think: a Claude or ChatGPT plan through the app on this Mac, or
-// any OpenAI-compatible AI gateway. The team has a default; any bot can differ.
+// Where bots think: a Claude, ChatGPT or GitHub Copilot plan through the app on
+// this Mac, or any OpenAI-compatible AI gateway. The team has a default; any
+// bot can differ.
 
 const ABOUT: Record<SubscriptionId, string> = {
   claude:
     "Uses Claude Code on this Mac and the Claude plan it's signed in with. No API key needed.",
   codex: "Uses Codex on this Mac with your ChatGPT plan. No API key needed.",
+  copilot:
+    "Uses GitHub Copilot CLI on this Mac with your Copilot plan. No API key needed.",
+};
+
+/** The app on this Mac each plan runs through. */
+const APP_NAMES: Record<SubscriptionId, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  copilot: "Copilot CLI",
+};
+
+const SIGN_IN: Record<
+  SubscriptionId,
+  () => Promise<{ ok: true } | { error: string }>
+> = {
+  claude: () => api.signInClaude(),
+  codex: () => api.signInCodex(),
+  copilot: () => api.signInCopilot(),
 };
 
 const CHOICES: { value: ProviderId; label: string }[] = [
   { value: "claude", label: PROVIDER_NAMES.claude },
   { value: "codex", label: PROVIDER_NAMES.codex },
+  { value: "copilot", label: PROVIDER_NAMES.copilot },
   { value: "gateway", label: PROVIDER_NAMES.gateway },
 ];
 
-/** Shown while Claude Code signs in, in the Terminal window the app opened. */
+/** Shown while Claude Code or Copilot signs in, in the Terminal window the app opened. */
 const IN_TERMINAL = "Terminal is open. Sign in there, then come back here.";
+
+/** The settings that make a plan and its model the team's default. */
+function asTeamDefault(
+  provider: SubscriptionId,
+  choice: Settings[SubscriptionId]
+): Partial<Pick<Settings, "provider" | SubscriptionId>> {
+  switch (provider) {
+    case "claude":
+      return { provider, claude: choice };
+    case "codex":
+      return { provider, codex: choice };
+    case "copilot":
+      return { provider, copilot: choice };
+  }
+}
 
 /** Renders `like this` in a hint as code. */
 function withCode(text: string): ReactNode {
@@ -232,27 +273,26 @@ function SubscriptionSetup({
   const [saving, setSaving] = useState(false);
   const signedOut = status?.state === "signed-out";
   const chosen = modelsOf(status).find((option) => option.id === model);
+  // Codex signs in in the browser and says when it's done; the others in Terminal.
+  const viaTerminal = provider !== "codex";
 
-  // Claude Code signs in from Terminal; coming back to the app is the cue to look again.
+  // Coming back to the app from Terminal is the cue to look again.
   useEffect(() => {
-    if (provider !== "claude" || !signedOut) {
+    if (!(viaTerminal && signedOut)) {
       return;
     }
     window.addEventListener("focus", recheckQuietly);
     return () => window.removeEventListener("focus", recheckQuietly);
-  }, [provider, signedOut, recheckQuietly]);
+  }, [viaTerminal, signedOut, recheckQuietly]);
 
   const signIn = async () => {
     setSigningIn(true);
     setAccountError(null);
-    const result =
-      provider === "claude"
-        ? await api.signInClaude()
-        : await api.signInCodex();
+    const result = await SIGN_IN[provider]();
     setSigningIn(false);
     if ("error" in result) {
       setAccountError(result.error);
-    } else if (provider === "claude") {
+    } else if (viaTerminal) {
       setInTerminal(true);
       return;
     }
@@ -280,11 +320,7 @@ function SubscriptionSetup({
 
   const save = async () => {
     setSaving(true);
-    await api.saveSettings(
-      provider === "claude"
-        ? { provider, claude: { model, effort } }
-        : { provider, codex: { model, effort } }
-    );
+    await api.saveSettings(asTeamDefault(provider, { model, effort }));
     setSaving(false);
     onSaved?.();
   };
@@ -296,7 +332,7 @@ function SubscriptionSetup({
         <div className="min-w-0 flex-1">
           <StatusLine
             hint={inTerminal ? IN_TERMINAL : undefined}
-            name={provider === "claude" ? "Claude Code" : "Codex"}
+            name={APP_NAMES[provider]}
             status={status}
           />
         </div>
@@ -310,7 +346,7 @@ function SubscriptionSetup({
             {signingIn && provider === "codex" ? (
               <Loader2 className="animate-spin" size={13} />
             ) : null}
-            {provider === "claude"
+            {viaTerminal
               ? "Sign in"
               : signingIn
                 ? "Waiting for ChatGPT…"

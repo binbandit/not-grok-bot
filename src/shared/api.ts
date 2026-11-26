@@ -61,7 +61,7 @@ export type ProviderStatus =
   | { state: "ready"; account: string | null; models: ProviderModel[] }
   | { state: "error"; error: string };
 
-export type SubscriptionId = "claude" | "codex";
+export type SubscriptionId = "claude" | "codex" | "copilot";
 
 /** Where the app keeps its things, for Settings → Data. */
 export type DataInfo = { dataDir: string; logFile: string; version: string };
@@ -165,6 +165,7 @@ export type Api = {
         | "provider"
         | "claude"
         | "codex"
+        | "copilot"
       >
     >
   ) => Promise<void>;
@@ -176,6 +177,8 @@ export type Api = {
   signOutCodex: () => Promise<{ ok: true } | { error: string }>;
   /** Opens Terminal to sign Claude Code in; resolves once Terminal is open, not once signed in. */
   signInClaude: () => Promise<{ ok: true } | { error: string }>;
+  /** Opens Terminal to sign the app's Copilot in; resolves once Terminal is open, not once signed in. */
+  signInCopilot: () => Promise<{ ok: true } | { error: string }>;
   testGateway: (draft: GatewayDraft) => Promise<GatewayTest>;
   listModels: (
     draft: Pick<GatewayDraft, "baseURL" | "apiKey" | "preset">

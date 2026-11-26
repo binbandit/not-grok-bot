@@ -20,6 +20,8 @@ const APP_DATA = [
   "not-grok-bot.db-shm",
   // Codex's home, which holds the ChatGPT sign-in.
   "Codex",
+  // Copilot's home, which holds a sign-in made with `copilot login`.
+  "Copilot",
   "Worktrees",
   "logs",
   // The bots' browser profile: whatever clearing it left behind, like visited sites' state.
@@ -108,6 +110,7 @@ export function createDataControls(
       services.screens.closeAll();
       services.terminal.killAll();
       services.engines.codex.close();
+      services.engines.copilot.close();
       await services.connectors.closeAll();
       await Promise.allSettled([
         services.screens.clearBrowsingData(),

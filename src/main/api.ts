@@ -101,6 +101,7 @@ export function createApi(
     signInCodex: () => services.engines.codex.signIn(),
     signOutCodex: () => services.engines.codex.signOut(),
     signInClaude: () => services.engines.claude.signIn(),
+    signInCopilot: () => services.engines.copilot.signIn(),
     listModels: (draft) => listModels(store, draft).catch(() => []),
 
     createBot: (draft) => {

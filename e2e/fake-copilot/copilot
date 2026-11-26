@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// `copilot` for the e2e tests: put this folder first on PATH. See cli.ts.
+import "./cli.ts";

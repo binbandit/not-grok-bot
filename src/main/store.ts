@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   provider: "gateway",
   claude: { model: "default" },
   codex: { model: "" },
+  copilot: { model: "" },
   commandPolicy: "ask",
 };
 
@@ -190,6 +191,7 @@ export function openStore(file: string, emit: Emit) {
         gateway: { ...DEFAULT_SETTINGS.gateway, ...saved.gateway },
         claude: { ...DEFAULT_SETTINGS.claude, ...saved.claude },
         codex: { ...DEFAULT_SETTINGS.codex, ...saved.codex },
+        copilot: { ...DEFAULT_SETTINGS.copilot, ...saved.copilot },
       };
     },
     saveSettings(settings: Settings) {

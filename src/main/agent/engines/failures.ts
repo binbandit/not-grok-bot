@@ -2,8 +2,9 @@ import type {
   SDKAssistantMessageError,
   SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { ErrorData } from "@microsoft/copilot-sdk";
 
-// Claude Code and Codex explain failures in terminal terms ("You've hit your
+// Claude Code, Codex and Copilot explain failures in terminal terms ("You've hit your
 // session limit · resets 4:30pm (America/Los_Angeles)", "/login"). These put
 // the ones a person can act on (a plan's limit, a sign-in) in the app's words,
 // with when to come back.
@@ -156,4 +157,53 @@ export function codexFailure(
     default:
       return `Codex: ${error.message}`;
   }
+}
+
+export const COPILOT_SIGNED_OUT =
+  "GitHub Copilot isn't signed in. Sign in from Settings → Models.";
+const COPILOT_NO_PLAN =
+  "This GitHub account can't use GitHub Copilot. Check its plan at github.com/settings/copilot, or sign in with another account from Settings → Models.";
+
+/** What Copilot says about a failed request, from a `session.error` event or a refused call. */
+export type CopilotTrouble = Pick<
+  ErrorData,
+  "errorType" | "errorCode" | "statusCode" | "message" | "remediation"
+>;
+
+/** Premium requests come back at midnight UTC on the 1st of each month. */
+function nextMonthStart(now: Date) {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+}
+
+/** Why a Copilot turn failed, in words the human can act on. */
+export function copilotFailure(
+  { errorType, errorCode, statusCode, message, remediation }: CopilotTrouble,
+  now = new Date(),
+  locale?: string
+): string {
+  // HTTP 402 is Copilot's "no premium requests left" (an allowance or a budget).
+  if (errorType === "quota" || statusCode === 402) {
+    return `Your GitHub Copilot plan is out of premium requests. They reset ${whenItResets(nextMonthStart(now), now, locale)}.`;
+  }
+  if (errorCode === "user_weekly_rate_limited") {
+    return "GitHub Copilot's weekly rate limit is reached. Try again later, or pick another model in Settings → Models.";
+  }
+  if (errorType === "rate_limit" || statusCode === 429) {
+    return "GitHub Copilot is busy right now. Try again in a minute.";
+  }
+  if (
+    errorType === "authentication" ||
+    remediation === "sign_in" ||
+    statusCode === 401
+  ) {
+    return COPILOT_SIGNED_OUT;
+  }
+  if (
+    errorType === "authorization" ||
+    remediation === "switch_account" ||
+    statusCode === 403
+  ) {
+    return COPILOT_NO_PLAN;
+  }
+  return `GitHub Copilot: ${message}`;
 }

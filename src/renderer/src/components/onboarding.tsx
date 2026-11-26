@@ -138,7 +138,8 @@ function Welcome({ onNext }: { onNext: () => void }) {
           Get started
         </Button>
         <p className="text-fg-3 mt-3 text-center text-[12px]">
-          Works with your Claude or ChatGPT plan, or any AI gateway.
+          Works with your Claude, ChatGPT or GitHub Copilot plan, or any AI
+          gateway.
         </p>
       </div>
     </div>
@@ -154,8 +155,9 @@ function ConnectGateway({ onNext }: { onNext: () => void }) {
           Connect your AI
         </h1>
         <p className="text-fg-2 mx-auto mt-2 max-w-[400px] text-center text-[14px]">
-          Your bots think with your Claude or ChatGPT plan, or any AI gateway
-          you already use: OpenAI, OpenRouter, Portkey, Vercel, Ollama and more.
+          Your bots think with your Claude, ChatGPT or GitHub Copilot plan, or
+          any AI gateway you already use: OpenAI, OpenRouter, Portkey, Vercel,
+          Ollama and more.
         </p>
         <div className="mt-8">
           <Field label="What should your bots call you?">

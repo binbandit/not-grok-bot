@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   CLAUDE_SIGNED_OUT,
+  COPILOT_SIGNED_OUT,
   claudeFailure,
   codexFailure,
+  copilotFailure,
   whenItResets,
 } from "@/agent/engines/failures";
 
@@ -248,5 +250,60 @@ describe("codexFailure", () => {
         now
       )
     ).toBe("Codex: stream disconnected before completion");
+  });
+});
+
+describe("copilotFailure", () => {
+  const failure = (trouble: Partial<Parameters<typeof copilotFailure>[0]>) =>
+    copilotFailure(
+      { errorType: "query", message: "Something broke.", ...trouble },
+      now,
+      "en-US"
+    );
+
+  test("used-up premium requests say they're back on the 1st, at midnight UTC", () => {
+    const early = at(10, 9);
+    const firstOfDecember = new Date(Date.UTC(2026, 11, 1));
+    expect(
+      copilotFailure(
+        { errorType: "quota", statusCode: 402, message: "Quota exceeded" },
+        early,
+        "en-US"
+      )
+    ).toBe(
+      `Your GitHub Copilot plan is out of premium requests. They reset ${whenItResets(firstOfDecember, early, "en-US")}.`
+    );
+    // A 402 without a category is the same thing.
+    expect(failure({ statusCode: 402 })).toStartWith(
+      "Your GitHub Copilot plan is out of premium requests."
+    );
+  });
+
+  test("rate limits are a busy signal, except the weekly one", () => {
+    expect(
+      failure({ errorType: "rate_limit", errorCode: "rate_limited" })
+    ).toBe("GitHub Copilot is busy right now. Try again in a minute.");
+    expect(
+      failure({
+        errorType: "rate_limit",
+        errorCode: "user_weekly_rate_limited",
+      })
+    ).toStartWith("GitHub Copilot's weekly rate limit is reached.");
+  });
+
+  test("a missing sign-in points at Settings, and an account without Copilot says so", () => {
+    expect(
+      failure({ errorType: "authentication", errorCode: "no_account" })
+    ).toBe(COPILOT_SIGNED_OUT);
+    expect(failure({ remediation: "sign_in" })).toBe(COPILOT_SIGNED_OUT);
+    expect(
+      failure({ errorType: "authorization", statusCode: 403 })
+    ).toStartWith("This GitHub account can't use GitHub Copilot.");
+  });
+
+  test("anything else keeps Copilot's own words", () => {
+    expect(failure({ message: "The model returned nothing." })).toBe(
+      "GitHub Copilot: The model returned nothing."
+    );
   });
 });

@@ -1,0 +1,539 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  CreateSessionOptions,
+  GetAuthStatusResponse,
+  Model,
+  SessionEvent,
+  Tool,
+  ToolResultObject,
+} from "@microsoft/copilot-sdk";
+import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
+import { shell } from "electron";
+import type { ToolOutcome } from "@/agent/engines/bridge";
+import {
+  descriptionOf,
+  inputJsonSchema,
+  runTool,
+  transcript,
+} from "@/agent/engines/bridge";
+import { copilotFailure } from "@/agent/engines/failures";
+import type {
+  SubscriptionEngine,
+  TurnPart,
+  TurnRequest,
+} from "@/agent/engines/types";
+import { findExecutable } from "@/env";
+import { describeError } from "@/errors";
+import { log } from "@/logs";
+import type { ProviderModel } from "@/shared/api";
+import type { Effort } from "@/shared/types";
+import { EFFORTS } from "@/shared/types";
+
+// A GitHub Copilot plan, through the Copilot CLI on this Mac and Copilot's SDK.
+// Copilot runs the loop; the bot's own tools are handed over as the session's
+// only tools. The SDK's "empty" mode starts with Copilot's optional features
+// off (memory, skills, hooks, the cross-session store), and Copilot gets a home
+// of its own inside the app's data, so none of the user's ~/.copilot settings,
+// MCP servers, instructions or plugins reach a bot. The sign-in comes from the
+// GitHub CLI when it's signed in, or from `copilot login` into that home.
+
+const NOT_INSTALLED =
+  "GitHub Copilot CLI isn't installed. Install it with `brew install copilot-cli` (or `npm i -g @github/copilot`), then come back here to sign in.";
+const SIGN_IN_HINT = "Sign in to GitHub Copilot with your GitHub account.";
+const TOO_OLD =
+  "This version of GitHub Copilot CLI doesn't work with Not Grok Bot. Update it with `brew upgrade copilot-cli`, then check again.";
+const PROTOCOL_MISMATCH = /protocol version mismatch/iu;
+
+/**
+ * Tokens Copilot prefers to the account it's signed in with. They only reach
+ * the app when it's started from a terminal, so they're left out for bots to
+ * think with the same account either way.
+ */
+const TOKEN_ENV = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
+/** Copilot's own GitHub MCP server, which would sign in to GitHub for tools bots never get. */
+const GITHUB_MCP = "github-mcp-server";
+/** In "empty" mode Copilot reads its sign-in from its home, not the keychain, so `copilot login` must save it there too. */
+const NO_KEYCHAIN = "COPILOT_DISABLE_KEYTAR";
+
+const isEffort = (level: string): level is Effort =>
+  EFFORTS.some((effort) => effort === level);
+
+/** The app's environment, minus tokens that would sign Copilot in as someone else. */
+function runtimeEnv() {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const name of TOKEN_ENV) {
+    delete env[name];
+  }
+  return env;
+}
+
+/** A tool's result as Copilot takes it: text for the model, and any images beside it. */
+function toolResult({ parts, isError }: ToolOutcome): ToolResultObject {
+  const text = parts.flatMap((part) =>
+    part.type === "text" ? [part.text] : []
+  );
+  const images = parts.flatMap((part) =>
+    part.type === "image"
+      ? [
+          {
+            type: "image" as const,
+            data: part.base64,
+            mimeType: part.mediaType,
+          },
+        ]
+      : []
+  );
+  return {
+    textResultForLlm: text.join("\n") || (images.length > 0 ? "(image)" : ""),
+    binaryResultsForLlm: images.length > 0 ? images : undefined,
+    resultType: isError ? "failure" : "success",
+  };
+}
+
+/** The bot's tools as Copilot session tools. `onCalled` hears each finished call. */
+function sessionTools(
+  request: TurnRequest,
+  onCalled: (name: string) => void
+): Promise<Tool[]> {
+  return Promise.all(
+    Object.entries(request.tools).map(async ([name, botTool]) => ({
+      name,
+      description: descriptionOf(botTool, name),
+      parameters: await inputJsonSchema(botTool),
+      // The app's approvals and workspace limits apply inside each tool.
+      skipPermission: true,
+      // Copilot's tool search is off, so every tool is loaded up front.
+      defer: "never" as const,
+      // A bot's tool wins over a built-in of the same name (such as web_fetch).
+      overridesBuiltInTool: true,
+      // After ask_user the bot waits for the human, so Copilot stops there.
+      isTerminal: request.endsTurn.includes(name),
+      handler: async (args: unknown, invocation: { toolCallId: string }) => {
+        const outcome = await runTool(
+          botTool,
+          args,
+          invocation.toolCallId,
+          request.signal
+        );
+        onCalled(name);
+        return toolResult(outcome);
+      },
+    }))
+  );
+}
+
+/** A session that knows only the bot: its instructions, its tools, its folder. */
+function sessionOptions(
+  request: TurnRequest,
+  tools: Tool[],
+  onEvent: (event: SessionEvent) => void
+): CreateSessionOptions {
+  return {
+    clientName: "not-grok-bot",
+    model: request.model || undefined,
+    workingDirectory: request.cwd,
+    systemMessage: { mode: "replace", content: request.instructions },
+    inference: {
+      reasoningEffort: request.effort,
+      // Summaries of its reasoning become the chat's thoughts.
+      reasoningSummary: "detailed",
+    },
+    tools: {
+      definitions: tools,
+      availableTools: tools.map((tool) => `custom:${tool.name}`),
+    },
+    agents: { includedBuiltinAgents: [] },
+    instructions: { skipCustomInstructions: true },
+    mcp: { disabledServers: [GITHUB_MCP] },
+    // The chat is the history; Copilot's copy is deleted after the turn.
+    state: { infiniteSessions: { enabled: false } },
+    // Anything that isn't one of the bot's tools is refused, not asked about.
+    permissions: {
+      onRequest: () => ({
+        kind: "reject",
+        feedback: "Only your own tools are available here.",
+      }),
+    },
+    events: { streaming: true, onEvent },
+  };
+}
+
+/** A queue of a session's events that a turn reads as they arrive. */
+function eventQueue() {
+  const queue: SessionEvent[] = [];
+  let ended = false;
+  // Settled whenever something arrives; replaced once the reader has caught up.
+  let arrived = Promise.withResolvers<void>();
+  return {
+    push(event: SessionEvent) {
+      queue.push(event);
+      arrived.resolve();
+    },
+    end() {
+      ended = true;
+      arrived.resolve();
+    },
+    async *[Symbol.asyncIterator]() {
+      while (queue.length > 0 || !ended) {
+        const next = queue.shift();
+        if (next === undefined) {
+          // biome-ignore lint/performance/noAwaitInLoops: waits for the next event.
+          await arrived.promise;
+          arrived = Promise.withResolvers<void>();
+        } else {
+          yield next;
+        }
+      }
+    },
+  };
+}
+
+/**
+ * Turns a session's events into the chat's parts. Text and reasoning stream in
+ * as deltas; a model that doesn't stream still sends the whole message.
+ */
+function partsReader() {
+  const reasoning = new Set<string>();
+  const streamed = new Set<string>();
+  return function* parts(event: SessionEvent): Generator<TurnPart> {
+    switch (event.type) {
+      case "assistant.reasoning_delta": {
+        const { reasoningId, deltaContent } = event.data;
+        if (!reasoning.has(reasoningId)) {
+          reasoning.add(reasoningId);
+          yield { type: "reasoning-start" };
+        }
+        yield { type: "reasoning-delta", text: deltaContent };
+        break;
+      }
+      case "assistant.reasoning": {
+        const { reasoningId, content } = event.data;
+        if (!reasoning.delete(reasoningId)) {
+          yield { type: "reasoning-start" };
+          yield { type: "reasoning-delta", text: content };
+        }
+        yield { type: "reasoning-end" };
+        break;
+      }
+      case "assistant.message_delta":
+        streamed.add(event.data.messageId);
+        yield { type: "text-delta", text: event.data.deltaContent };
+        break;
+      case "assistant.message": {
+        const { messageId, content } = event.data;
+        if (streamed.delete(messageId)) {
+          yield { type: "text-end" };
+        } else if (content) {
+          yield { type: "text-delta", text: content };
+          yield { type: "text-end" };
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  };
+}
+
+/** The efforts the app offers, of those a Copilot model takes. */
+const effortsOf = (model: Model): Effort[] =>
+  EFFORTS.filter((effort) =>
+    (model.supportedReasoningEfforts ?? []).includes(effort)
+  );
+
+/** "Claude Sonnet 4.5 (1×)": Copilot's premium request multiplier, as its own picker shows it. */
+function labelOf(model: Model) {
+  const multiplier = model.billing?.multiplier;
+  return multiplier === undefined
+    ? model.name
+    : `${model.name} (${multiplier}×)`;
+}
+
+function asProviderModel(model: Model): ProviderModel {
+  const { defaultReasoningEffort } = model;
+  return {
+    id: model.id,
+    label: labelOf(model),
+    efforts: effortsOf(model),
+    defaultEffort:
+      defaultReasoningEffort && isEffort(defaultReasoningEffort)
+        ? defaultReasoningEffort
+        : undefined,
+  };
+}
+
+/** Who the bots think as: the login, and where it came from when that's the GitHub CLI. */
+function accountOf(auth: GetAuthStatusResponse) {
+  if (!auth.login) {
+    return null;
+  }
+  return auth.authType === "gh-cli" ? `${auth.login} (via gh)` : auth.login;
+}
+
+/** Single-quotes a value for zsh. */
+const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+/**
+ * A refused session call in the app's words. Copilot puts the same fields as a
+ * `session.error` event's in the error's data when a request failed.
+ */
+function explained(error: unknown) {
+  const data = isRecord(error) && isRecord(error.data) ? error.data : null;
+  if (typeof data?.errorType !== "string") {
+    return error;
+  }
+  return new Error(
+    copilotFailure({
+      errorType: data.errorType,
+      errorCode:
+        typeof data.errorCode === "string" ? data.errorCode : undefined,
+      statusCode:
+        typeof data.statusCode === "number" ? data.statusCode : undefined,
+      message:
+        typeof data.message === "string" ? data.message : describeError(error),
+    })
+  );
+}
+
+export function createCopilotEngine(home: string, version: string) {
+  let client: CopilotClient | null = null;
+
+  /** The runtime for this Mac's Copilot CLI, started (and its home made) on first use. */
+  function clientFor(path: string) {
+    mkdirSync(home, { recursive: true });
+    return new CopilotClient({
+      mode: "empty",
+      runtime: RuntimeConnection.forSpawnedStdio({
+        path,
+        baseDirectory: home,
+        workingDirectory: home,
+        env: runtimeEnv(),
+      }),
+      clientInfo: {
+        applicationName: "not-grok-bot",
+        applicationVersion: version,
+      },
+      observability: { logLevel: "error" },
+    });
+  }
+
+  /** Stops a runtime and forgets it, so the next use starts a fresh one. */
+  function drop(stale: CopilotClient) {
+    if (client === stale) {
+      client = null;
+    }
+    void stale.forceStop().catch(() => undefined);
+  }
+
+  /**
+   * A connected runtime. One that went away since (a crash, or the Mac slept
+   * through it) is started again; a ping is how to tell.
+   */
+  async function connect(): Promise<CopilotClient> {
+    const path = findExecutable("copilot");
+    if (!path) {
+      throw new Error(NOT_INSTALLED);
+    }
+    const known = client;
+    if (
+      known &&
+      (await known.ping().then(
+        () => true,
+        () => false
+      ))
+    ) {
+      return known;
+    }
+    if (known) {
+      drop(known);
+    }
+    client ??= clientFor(path);
+    const fresh = client;
+    try {
+      await fresh.ping();
+      return fresh;
+    } catch (error) {
+      drop(fresh);
+      throw PROTOCOL_MISMATCH.test(describeError(error))
+        ? new Error(TOO_OLD)
+        : error;
+    }
+  }
+
+  async function* stream(request: TurnRequest): AsyncGenerator<TurnPart> {
+    const copilot = await connect();
+    // After ask_user the bot waits for the human, so whatever it starts next is cut off.
+    let waitingOnHuman = false;
+    const tools = await sessionTools(request, (name) => {
+      waitingOnHuman ||= request.endsTurn.includes(name);
+    });
+    const events = eventQueue();
+    const session = await copilot
+      .createSession(sessionOptions(request, tools, events.push))
+      .catch((error: unknown) => {
+        throw explained(error);
+      });
+    const stop = () => {
+      void session.abort().catch(() => undefined);
+      events.end();
+    };
+    request.signal.addEventListener("abort", stop, { once: true });
+    const parts = partsReader();
+    let steps = 0;
+    try {
+      await session
+        .send({ prompt: transcript(request.messages) })
+        .catch((error: unknown) => {
+          throw explained(error);
+        });
+      for await (const event of events) {
+        // Sub-agents are off, but their events would say so; only the bot's own count.
+        if ("agentId" in event && event.agentId) {
+          continue;
+        }
+        if (event.type === "assistant.turn_start") {
+          steps += 1;
+          if (waitingOnHuman || steps > request.maxSteps) {
+            stop();
+            break;
+          }
+        } else if (event.type === "session.error") {
+          if (!request.signal.aborted) {
+            throw new Error(copilotFailure(event.data));
+          }
+        } else if (event.type === "session.idle") {
+          break;
+        } else if (!waitingOnHuman) {
+          yield* parts(event);
+        }
+      }
+      // Stopped by the human: the run ends as stopped, like the other engines.
+      request.signal.throwIfAborted();
+    } finally {
+      request.signal.removeEventListener("abort", stop);
+      events.end();
+      // The chat keeps the history, so Copilot's copy of the session goes.
+      void session
+        .disconnect()
+        .then(() => copilot.deleteSession(session.sessionId))
+        .catch((error: unknown) =>
+          log.warn(
+            "copilot",
+            `Couldn't delete a session: ${describeError(error)}`
+          )
+        );
+    }
+  }
+
+  const engine: SubscriptionEngine = {
+    stream,
+
+    async complete({ model, instructions, prompt }) {
+      // The final message is the answer; any before it were progress notes.
+      const messages = [""];
+      for await (const part of stream({
+        model,
+        instructions,
+        messages: [{ role: "user", content: prompt }],
+        tools: {},
+        endsTurn: [],
+        maxSteps: 1,
+        cwd: home,
+        signal: new AbortController().signal,
+      })) {
+        if (part.type === "text-delta") {
+          messages.push(`${messages.pop() ?? ""}${part.text}`);
+        } else if (part.type === "text-end") {
+          messages.push("");
+        }
+      }
+      return messages.filter(Boolean).at(-1) ?? "";
+    },
+
+    async status() {
+      if (!findExecutable("copilot")) {
+        return { state: "missing", hint: NOT_INSTALLED };
+      }
+      try {
+        const copilot = await connect();
+        const auth = await copilot.getAuthStatus();
+        if (!auth.isAuthenticated) {
+          // Copilot reads its sign-in when it starts, so the next check starts
+          // afresh and sees one made in Terminal since.
+          drop(copilot);
+          return { state: "signed-out", hint: SIGN_IN_HINT };
+        }
+        // Asked fresh each time (the SDK's listModels caches), so a plan change shows.
+        const { models, auto } = await copilot.rpc.models.list({});
+        return {
+          state: "ready",
+          account: accountOf(auth),
+          models: [
+            // An empty ID lets Copilot pick, which is Auto when the plan has it.
+            { id: "", label: auto ? "Auto" : "Copilot's default" },
+            ...models
+              .filter(
+                (model) =>
+                  model.id !== "auto" && model.policy?.state !== "disabled"
+              )
+              .map(asProviderModel),
+          ],
+        };
+      } catch (error) {
+        return { state: "error", error: describeError(error) };
+      }
+    },
+  };
+
+  return {
+    ...engine,
+
+    /**
+     * Copilot signs in from a terminal, so this opens one running `copilot
+     * login` into the app's Copilot home. The script deletes itself once it starts.
+     */
+    async signIn(): Promise<{ ok: true } | { error: string }> {
+      const path = findExecutable("copilot");
+      if (!path) {
+        return { error: NOT_INSTALLED };
+      }
+      mkdirSync(home, { recursive: true });
+      const script = join(
+        tmpdir(),
+        `sign-in-to-copilot-${randomUUID()}.command`
+      );
+      writeFileSync(
+        script,
+        [
+          "#!/bin/zsh",
+          "# Opened by Not Grok Bot to sign its GitHub Copilot in to your GitHub account.",
+          'rm -f -- "$0"',
+          `export COPILOT_HOME=${quoted(home)} ${NO_KEYCHAIN}=1`,
+          `if ${quoted(path)} login; then`,
+          "  echo",
+          '  echo "Signed in. You can close this window and go back to Not Grok Bot."',
+          "fi",
+          "",
+        ].join("\n"),
+        { mode: 0o755 }
+      );
+      // .command files open in Terminal (or whichever app the user picked for them).
+      const failed = await shell.openPath(script);
+      return failed ? { error: failed } : { ok: true };
+    },
+
+    close() {
+      if (client) {
+        drop(client);
+      }
+    },
+  };
+}
+
+export type CopilotEngine = ReturnType<typeof createCopilotEngine>;

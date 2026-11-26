@@ -402,7 +402,10 @@ app.whenReady().then(async () => {
     mods,
     engines: createEngines(
       store,
-      join(app.getPath("userData"), "Codex"),
+      {
+        codex: join(app.getPath("userData"), "Codex"),
+        copilot: join(app.getPath("userData"), "Copilot"),
+      },
       app.getVersion()
     ),
     syncRoutines,
@@ -454,6 +457,7 @@ app.whenReady().then(async () => {
     services.terminal.killAll();
     void services.connectors.closeAll();
     services.engines.codex.close();
+    services.engines.copilot.close();
   });
   // Bots keep working with the window closed; clicking the dock icon brings it back.
   app.on("activate", () => {

@@ -283,13 +283,14 @@ export type ApprovalRule = {
 };
 
 /**
- * Where bots do their thinking: any OpenAI-compatible AI gateway, or a Claude or
- * ChatGPT subscription through the Claude Code or Codex app on this Mac.
+ * Where bots do their thinking: any OpenAI-compatible AI gateway, or a Claude,
+ * ChatGPT or GitHub Copilot subscription through the Claude Code, Codex or
+ * Copilot CLI app on this Mac.
  */
-export const PROVIDERS = ["gateway", "claude", "codex"] as const;
+export const PROVIDERS = ["gateway", "claude", "codex", "copilot"] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 
-/** How hard a Claude or ChatGPT model thinks before it answers, least to most. */
+/** How hard a Claude, ChatGPT or Copilot model thinks before it answers, least to most. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
@@ -392,6 +393,8 @@ export type Settings = {
   claude: { model: string; effort?: Effort };
   /** Empty lets Codex pick its default model. */
   codex: { model: string; effort?: Effort };
+  /** Empty lets Copilot pick (Auto, on plans that have it). */
+  copilot: { model: string; effort?: Effort };
   /** Running shell commands on this Mac: ask every time, or just do it. */
   commandPolicy: "ask" | "allow";
 };

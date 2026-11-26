@@ -57,6 +57,7 @@ export const useStore = create<State>()(() => ({
     provider: "gateway",
     claude: { model: "default" },
     codex: { model: "" },
+    copilot: { model: "" },
     commandPolicy: "ask",
   },
   bots: [],
