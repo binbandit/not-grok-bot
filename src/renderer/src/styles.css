@@ -45,6 +45,14 @@
     --overlay: rgb(0 0 0 / 0.5);
     color-scheme: dark;
   }
+  /* Sheets and menus are --raised, the same shade as --surface, so what sits on
+     them steps up one (as in iOS); otherwise fields and hovers vanish into the sheet. */
+  [role="dialog"],
+  [role="alertdialog"],
+  [role="menu"] {
+    --surface: #2c2c2e;
+    --surface-strong: #3a3a3c;
+  }
 }
 
 @theme inline {
