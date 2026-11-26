@@ -449,6 +449,50 @@ export function createRunner(services: Services) {
       });
   }
 
+  /** Runs one queued turn, records how it ended, then follows up (mentions, the chief). */
+  async function runJob(botId: string, job: LoggedJob) {
+    const bot = store.bots.get(job.botId);
+    const routine = job.routineId
+      ? store.routines.get(job.routineId)
+      : undefined;
+    if (!bot || (job.routineId && !routine)) {
+      drop([job]);
+      return;
+    }
+    const controller = new AbortController();
+    running.set(botId, { conversationId: job.conversationId, controller });
+    log.start(job.id);
+    const startedAt = Date.now();
+    const check = routine ? startRoutineRun(services, routine) : null;
+    const reply = await execute(
+      bot,
+      job.conversationId,
+      [check?.trigger, job.trigger].filter(Boolean).join("\n\n") || null,
+      controller.signal,
+      [],
+      check?.run,
+      bot.projectId !== undefined &&
+        (job.kind === "wake" || job.kind === "message")
+    );
+    check?.finish(controller.signal.aborted);
+    running.delete(botId);
+    if (!quitting) {
+      log.finish(job.id);
+    }
+    end(
+      job,
+      controller.signal.aborted
+        ? { status: "stopped", botId }
+        : { status: "done", botId, startedAt, reply }
+    );
+    if (!controller.signal.aborted) {
+      followMentions(job, bot, reply);
+      if (job.kind === "wake") {
+        await relayToChief(bot, reply, startedAt);
+      }
+    }
+  }
+
   async function drain(botId: string) {
     if (busy.has(botId)) {
       return;
@@ -460,47 +504,8 @@ export function createRunner(services: Services) {
         job;
         job = queues.get(botId)?.shift()
       ) {
-        const bot = store.bots.get(job.botId);
-        const routine = job.routineId
-          ? store.routines.get(job.routineId)
-          : undefined;
-        if (!bot || (job.routineId && !routine)) {
-          drop([job]);
-          continue;
-        }
-        const controller = new AbortController();
-        running.set(botId, { conversationId: job.conversationId, controller });
-        log.start(job.id);
-        const startedAt = Date.now();
-        const check = routine ? startRoutineRun(services, routine) : null;
         // biome-ignore lint/performance/noAwaitInLoops: a bot answers one turn at a time, in order.
-        const reply = await execute(
-          bot,
-          job.conversationId,
-          [check?.trigger, job.trigger].filter(Boolean).join("\n\n") || null,
-          controller.signal,
-          [],
-          check?.run,
-          bot.projectId !== undefined &&
-            (job.kind === "wake" || job.kind === "message")
-        );
-        check?.finish(controller.signal.aborted);
-        running.delete(botId);
-        if (!quitting) {
-          log.finish(job.id);
-        }
-        end(
-          job,
-          controller.signal.aborted
-            ? { status: "stopped", botId }
-            : { status: "done", botId, startedAt, reply }
-        );
-        if (!controller.signal.aborted) {
-          followMentions(job, bot, reply);
-          if (job.kind === "wake") {
-            await relayToChief(bot, reply, startedAt);
-          }
-        }
+        await runJob(botId, job);
       }
     } finally {
       busy.delete(botId);
