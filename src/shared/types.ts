@@ -75,6 +75,8 @@ export type BotTask = {
   startCommit: string;
   chiefId: string;
   status: "working" | "review";
+  /** Set once the branch has had commits of its own; "merged" only means something after that. */
+  hasWork?: boolean;
   prUrl: string | null;
 };
 
@@ -237,7 +239,10 @@ export type Connector =
 export type ApprovalRule = {
   id: string;
   tool: string;
+  /** What it covers, e.g. "git commit" for run_command. */
   match: string;
+  /** The project whose bots it covers; null for bots outside projects. */
+  scope?: string | null;
   createdAt: number;
 };
 

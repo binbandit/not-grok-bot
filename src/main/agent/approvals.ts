@@ -20,9 +20,12 @@ export type ApprovalRequest = {
 };
 
 export function createApprovals(store: Store, chat: Chat) {
+  /** Rules and project settings apply per project; bots outside projects share one scope. */
+  const scopeOf = (botId: string) => store.bots.get(botId)?.projectId ?? null;
+
   /** Commands run without asking when the human said so for everything, or for this bot's project. */
   const commandsAllowed = (botId: string) => {
-    const projectId = store.bots.get(botId)?.projectId;
+    const projectId = scopeOf(botId);
     const project = projectId ? store.projects.get(projectId) : undefined;
     return (
       store.settings().commandPolicy === "allow" ||
@@ -36,10 +39,15 @@ export function createApprovals(store: Store, chat: Chat) {
       if (request.tool === "run_command" && commandsAllowed(request.botId)) {
         return true;
       }
+      const scope = scopeOf(request.botId);
       if (
-        store.approvalRules
-          .all()
-          .some((rule) => ruleAllows(rule, request.tool, request.detail))
+        store.approvalRules.all().some((rule) =>
+          ruleAllows(rule, {
+            tool: request.tool,
+            detail: request.detail,
+            scope,
+          })
+        )
       ) {
         return true;
       }
@@ -72,6 +80,7 @@ export function createApprovals(store: Store, chat: Chat) {
           id: randomUUID(),
           tool: request.tool,
           match: request.rule,
+          scope,
           createdAt: Date.now(),
         });
       }

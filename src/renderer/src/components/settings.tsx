@@ -97,6 +97,7 @@ function General() {
 function Permissions() {
   const policy = useStore((state) => state.settings.commandPolicy);
   const rules = useStore((state) => state.approvalRules);
+  const projects = useStore((state) => state.projects);
   return (
     <>
       <Group
@@ -118,7 +119,7 @@ function Permissions() {
         </Row>
       </Group>
       <Group
-        caption="Saved when you choose “Always allow” on an approval."
+        caption="Saved when you choose “Always allow” on an approval. Each covers one command (like git commit) with plain arguments, for the bots it was saved for."
         title="Always allowed"
       >
         {rules.length === 0 && (
@@ -128,10 +129,12 @@ function Permissions() {
           <Row key={rule.id}>
             <KeyRound className="text-fg-3" size={15} />
             <span className="flex-1">
-              {rule.tool === "run_command"
-                ? "Commands starting with "
-                : `${rule.tool}: `}
               <code className="font-mono text-[12.5px]">{rule.match}</code>
+              <span className="text-fg-3 block text-[12px]">
+                {rule.scope
+                  ? `Bots in ${projects.find((project) => project.id === rule.scope)?.name ?? "a removed project"}`
+                  : "Bots outside projects"}
+              </span>
             </span>
             <IconButton
               className="text-fg-3 size-7"
