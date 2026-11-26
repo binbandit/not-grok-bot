@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { constants, createReadStream, lstatSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import {
@@ -24,7 +25,9 @@ import type { FileRef, WorkspaceEntry } from "@/shared/types";
 // A folder a bot works in: the shared computer, a project's repo, or a task's
 // worktree. Every path (relative, or absolute inside the root) is checked
 // against where it really leads, symlinks included, so nothing reaches the rest
-// of the Mac. Writes never touch .git, where a hook would become code that runs.
+// of the Mac. Writes never touch .git or the folder git runs hooks from (a
+// repo's core.hooksPath, such as .githooks or .husky), where a file would become
+// code that runs on the next commit.
 // A repo is someone else's content, so its links are walked one by one rather
 // than trusted, and the file is then opened at exactly the place that was checked.
 
@@ -58,6 +61,36 @@ const { O_CREAT, O_EXCL, O_NONBLOCK, O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY } =
 const HFS_IGNORABLE = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
 const isGitName = (name: string) =>
   name.replace(HFS_IGNORABLE, "").toLowerCase() === ".git";
+/** A path as a Mac's volume compares it: any case, HFS+ ignorables dropped. */
+const folded = (path: string) => path.replace(HFS_IGNORABLE, "").toLowerCase();
+
+/** Git's settings from the launch environment (GIT_DIR and the like) would point it at another repo. */
+const gitEnv = () =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))
+  );
+
+/**
+ * Where git runs hooks from for a folder: core.hooksPath when it's set, else
+ * .git/hooks. Null outside a repo (or without git), where no hooks run.
+ */
+function hooksFolder(folder: string): Promise<string | null> {
+  return new Promise((done) => {
+    execFile(
+      "git",
+      [
+        "-C",
+        folder,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "hooks",
+      ],
+      { env: gitEnv(), timeout: 10_000 },
+      (error, stdout) => done(error ? null : stdout.trim() || null)
+    );
+  });
+}
 
 /** Whether anything is at a path, a dangling symlink included (existsSync follows links). */
 function taken(path: string) {
@@ -202,13 +235,33 @@ export function createWorkspace(root: string) {
     return { absolute, real, inside: relative(realRoot, real) };
   }
 
-  /** `locate`, and the destination isn't in a .git folder under any name, alias or case. */
+  /**
+   * The folders a write must stay out of besides .git: where git runs hooks
+   * from, by their real location. Husky 9 hooks (core.hooksPath .husky/_) run
+   * the scripts in .husky itself, so that whole folder counts.
+   */
+  async function hookFolders() {
+    const hooks = await hooksFolder(root);
+    if (!hooks) {
+      return [];
+    }
+    const real = await follow(sep, hooks.split(sep));
+    const husky =
+      basename(real) === "_" && basename(dirname(real)) === ".husky";
+    return [husky ? dirname(real) : real].map(folded);
+  }
+
+  /** `locate`, and the destination isn't in .git or the hooks folder under any name, alias or case. */
   async function locateWritable(path: string) {
     // The root is the app's own folder; it has to exist for its real location to be known.
     await mkdir(root, { recursive: true });
     const place = await locate(path);
     if (place.inside.split(sep).some(isGitName)) {
       throw new Error("Bots can't write inside .git.");
+    }
+    const destination = folded(place.real);
+    if ((await hookFolders()).some((hooks) => isInside(hooks, destination))) {
+      throw new Error("Bots can't write git hooks.");
     }
     return place;
   }
