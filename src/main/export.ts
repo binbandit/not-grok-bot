@@ -15,7 +15,7 @@ export type ChatExport = {
 };
 
 /** Defaults to this Mac's locale and time zone; tests pin both. */
-export type Clock = { locale?: string; timeZone?: string };
+type Clock = { locale?: string; timeZone?: string };
 
 const LETTERS = "ABCDEFGHIJ";
 const QUOTE_CHARS = 120;

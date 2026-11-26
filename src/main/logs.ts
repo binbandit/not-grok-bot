@@ -13,7 +13,7 @@ import { join } from "node:path";
 // wrong and where, never what anyone said: callers pass errors and states, not
 // message text, and anything shaped like a key or token is masked on the way in.
 
-export const MAX_LOG_BYTES = 5 * 1024 * 1024;
+const MAX_LOG_BYTES = 5 * 1024 * 1024;
 const LINE_CHARS = 4000;
 
 type Level = "info" | "warn" | "error";
