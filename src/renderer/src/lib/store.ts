@@ -33,6 +33,8 @@ type State = Snapshot & {
   searching: boolean;
   /** Projects folded shut in the sidebar. */
   collapsedProjects: string[];
+  /** Projects whose many task bots are listed one by one instead of summed up. */
+  expandedTasks: string[];
   screens: Record<string, ScreenInfo>;
   terminal: TerminalEntry[];
 };
@@ -79,6 +81,7 @@ export const useStore = create<State>()(() => ({
   replyTo: null,
   searching: false,
   collapsedProjects: [],
+  expandedTasks: [],
   screens: {},
   terminal: [],
 }));
@@ -228,10 +231,23 @@ export const actions = {
     });
   },
 
+  toggleTasks(projectId: string) {
+    const expanded = get().expandedTasks;
+    set({
+      expandedTasks: expanded.includes(projectId)
+        ? expanded.filter((id) => id !== projectId)
+        : [...expanded, projectId],
+    });
+  },
+
   /** ⌘1 to ⌘9: the nth chat down the sidebar. */
   openChatAt(index: number) {
     const state = get();
-    const chat = chatOrder(sidebarChats(state), state.collapsedProjects)[index];
+    const chat = chatOrder(
+      sidebarChats(state),
+      state.collapsedProjects,
+      state.expandedTasks
+    )[index];
     if (chat) {
       void actions.select(chat.id);
     }
@@ -240,7 +256,11 @@ export const actions = {
   /** ⌥⌘↑ and ⌥⌘↓: the chat above or below the open one. */
   openChatBeside(step: 1 | -1) {
     const state = get();
-    const order = chatOrder(sidebarChats(state), state.collapsedProjects);
+    const order = chatOrder(
+      sidebarChats(state),
+      state.collapsedProjects,
+      state.expandedTasks
+    );
     const id = chatBeside(order, state.selectedId, step);
     if (id) {
       void actions.select(id);

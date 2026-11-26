@@ -426,7 +426,7 @@ function SubscriptionSetup({
  * that isn't listed (yet). `inline` is the borderless, right-aligned kind in
  * detail rows, with its chevron where the rows' chevrons sit.
  */
-function ChoiceSelect({
+export function ChoiceSelect({
   choices,
   value,
   onChange,

@@ -48,17 +48,36 @@ export function sidebarChats({
   };
 }
 
-/** The chats top to bottom, as ⌘1 to ⌘9 count them. A collapsed project's chats are out of sight, so they're skipped. */
+/** Past this many task rows (bots and queued tasks), a project's tasks fold into a one-line summary. */
+const COMPACT_AFTER = 4;
+
+/** Whether a project's tasks show as a summary rather than a row each. */
+export const isCompact = ({ project, tasks }: ProjectChats) =>
+  tasks.length + (project.queue?.length ?? 0) > COMPACT_AFTER;
+
+/**
+ * The chats top to bottom, as ⌘1 to ⌘9 count them. A collapsed project's
+ * chats are out of sight, so they're skipped, as are task bots folded into a
+ * summary that isn't `expanded`.
+ */
 export function chatOrder(
   { projects, chats }: SidebarChats,
-  collapsed: readonly string[]
+  collapsed: readonly string[],
+  expanded: readonly string[] = []
 ): Conversation[] {
   return [
-    ...projects.flatMap(({ project, chief, tasks, teammates }) =>
-      collapsed.includes(project.id)
-        ? []
-        : [...(chief ? [chief] : []), ...tasks, ...teammates]
-    ),
+    ...projects.flatMap((project) => {
+      if (collapsed.includes(project.project.id)) {
+        return [];
+      }
+      const showsTasks =
+        !isCompact(project) || expanded.includes(project.project.id);
+      return [
+        ...(project.chief ? [project.chief] : []),
+        ...(showsTasks ? project.tasks : []),
+        ...project.teammates,
+      ];
+    }),
     ...chats,
   ];
 }

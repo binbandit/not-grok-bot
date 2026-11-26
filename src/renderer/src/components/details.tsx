@@ -1,19 +1,11 @@
 import {
   ChevronLeft,
   ChevronRight,
-  CircleCheck,
   FileDown,
   FileText,
-  FolderGit2,
-  FolderOpen,
-  GitBranch,
-  GitMerge,
-  GitPullRequest,
-  Loader2,
   Monitor,
   Play,
   Plus,
-  SquareTerminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -24,10 +16,11 @@ import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import { Slot } from "@/components/mod-ui";
 import { BotModelRows } from "@/components/models";
+import { ProjectCard } from "@/components/project-card";
 import { conversationTitle, exportChat } from "@/components/sidebar";
+import { TaskCard } from "@/components/task-card";
 import {
   Button,
-  Chip,
   cx,
   Field,
   Group,
@@ -41,14 +34,7 @@ import { api } from "@/lib/bridge";
 import { describeCron } from "@/lib/format";
 import { actions, useStore } from "@/lib/store";
 import { modBot } from "@/shared/mod-views";
-import type {
-  Bot,
-  BotTask,
-  Conversation,
-  MarkColor,
-  Project,
-  Routine,
-} from "@/shared/types";
+import type { Bot, Conversation, MarkColor, Routine } from "@/shared/types";
 import { MARK_COLORS, MARK_SHAPES } from "@/shared/types";
 
 type Page =
@@ -438,253 +424,6 @@ function RoutineRow({
         }
       />
     </Row>
-  );
-}
-
-/** Which model this bot thinks with. Empty means the gateway's default. */
-/** What a temporary task bot is doing, and the two ways it leaves: merged or discarded. */
-function TaskCard({
-  bot,
-  task,
-  project,
-}: {
-  bot: Bot;
-  task: BotTask;
-  project: Project | undefined;
-}) {
-  const [checking, setChecking] = useState(false);
-  const [merging, setMerging] = useState(false);
-  // Without a remote there's no pull request, so the merge happens here.
-  const mergeHere = project && !project.remote;
-  return (
-    <Group
-      caption="It retires on its own once its branch is merged; checked every minute."
-      title="Task"
-    >
-      <Row>
-        <span className="selectable text-fg-2 flex-1 whitespace-pre-wrap">
-          {task.description}
-        </span>
-      </Row>
-      <Row>
-        <GitBranch className="text-fg-2" size={16} />
-        <span className="min-w-0 flex-1">
-          <code className="selectable block truncate font-mono text-[12.5px]">
-            {task.branch}
-          </code>
-          {task.behind && project ? (
-            <span className="text-fg-3 block text-[12px]">
-              Behind {project.baseBranch} by {task.behind}{" "}
-              {task.behind === 1 ? "commit" : "commits"}
-            </span>
-          ) : null}
-        </span>
-        <Chip>
-          {task.status === "review"
-            ? task.prUrl
-              ? "PR open"
-              : "Ready to merge"
-            : "Working"}
-        </Chip>
-      </Row>
-      {task.prUrl ? (
-        <Row>
-          <GitPullRequest className="text-fg-2" size={16} />
-          <a
-            className="text-link min-w-0 flex-1 truncate"
-            href={task.prUrl}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {task.prUrl.replace("https://github.com/", "")}
-          </a>
-        </Row>
-      ) : null}
-      <Row onClick={() => void api.revealInFinder(task.worktreePath)}>
-        <FolderOpen className="text-fg-2" size={16} />
-        <span className="flex-1">Show worktree in Finder</span>
-      </Row>
-      <div className="flex flex-col gap-2 p-3">
-        {mergeHere ? (
-          <Button
-            disabled={merging}
-            onClick={async () => {
-              const confirmed = await confirmDialog({
-                title: `Merge ${bot.name} into ${project.baseBranch}?`,
-                message: `Merges ${task.branch} into ${project.baseBranch} in your checkout, then retires the bot.`,
-                confirmLabel: "Merge",
-              });
-              if (!confirmed) {
-                return;
-              }
-              setMerging(true);
-              const result = await api.mergeTask(bot.id);
-              setMerging(false);
-              if (!("error" in result)) {
-                return;
-              }
-              // A conflict is the bot's to fix: offer to hand it straight back.
-              const askToUpdate = await confirmDialog({
-                title: "Couldn't merge",
-                message: result.error,
-                ...(result.conflicts
-                  ? {
-                      confirmLabel: `Ask ${bot.name} to update its branch`,
-                      cancelLabel: "Not now",
-                    }
-                  : { cancellable: false }),
-              });
-              if (askToUpdate && result.conflicts) {
-                await api.askToUpdateBranch(bot.id);
-              }
-            }}
-            variant="primary"
-          >
-            {merging ? (
-              <Loader2 className="animate-spin" size={15} />
-            ) : (
-              <GitMerge size={15} />
-            )}{" "}
-            Merge into {project.baseBranch}
-          </Button>
-        ) : null}
-        <Button
-          onClick={async () => {
-            const confirmed = await confirmDialog({
-              title: `Retire ${bot.name}?`,
-              message:
-                "Use this once its work is merged. Its worktree and local branch are removed.",
-              confirmLabel: "Retire",
-            });
-            if (confirmed) {
-              await api.retireTask(bot.id, "merged");
-            }
-          }}
-          variant={mergeHere ? "secondary" : "primary"}
-        >
-          <CircleCheck size={15} />{" "}
-          {mergeHere ? "Already merged, retire it" : "Merged, retire it"}
-        </Button>
-        <div className="flex gap-2">
-          <Button
-            className="flex-1"
-            disabled={checking}
-            onClick={async () => {
-              setChecking(true);
-              await api.checkMerges();
-              setChecking(false);
-            }}
-          >
-            {checking ? <Loader2 className="animate-spin" size={14} /> : null}
-            Check if merged
-          </Button>
-          <Button
-            className="flex-1"
-            onClick={async () => {
-              const confirmed = await confirmDialog({
-                title: `Discard ${bot.name}?`,
-                message:
-                  "Its branch, worktree and any unmerged work are deleted.",
-                confirmLabel: "Discard",
-                danger: true,
-              });
-              if (confirmed) {
-                await api.retireTask(bot.id, "discarded");
-              }
-            }}
-            variant="danger"
-          >
-            Discard
-          </Button>
-        </div>
-      </div>
-    </Group>
-  );
-}
-
-/** A chief's repo and the task bots it has out. */
-function ProjectCard({ project }: { project: Project }) {
-  const taskBots = useStore(
-    useShallow((state) =>
-      state.bots.filter((bot) => bot.projectId === project.id && bot.task)
-    )
-  );
-  return (
-    <>
-      <Group
-        caption="Task bots work in their own worktrees, but their commands still run on this Mac."
-        title="Project"
-      >
-        <Row onClick={() => void api.revealInFinder(project.repoPath)}>
-          <FolderGit2 className="text-fg-2" size={16} />
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">{project.name}</span>
-            <span className="text-fg-3 block truncate text-[12px]">
-              {project.repoPath}
-            </span>
-          </span>
-        </Row>
-        <Row>
-          <GitBranch className="text-fg-2" size={16} />
-          <span className="flex-1">Base branch</span>
-          <code className="text-fg-2 font-mono text-[12.5px]">
-            {project.baseBranch}
-          </code>
-        </Row>
-        <Row>
-          <SquareTerminal className="text-fg-2" size={16} />
-          <span className="flex-1">Run commands without asking</span>
-          <Toggle
-            checked={project.commandPolicy === "allow"}
-            label="Run commands without asking"
-            onChange={(allow) =>
-              void api.updateProject(project.id, {
-                commandPolicy: allow ? "allow" : "ask",
-              })
-            }
-          />
-        </Row>
-      </Group>
-      <Group
-        caption="Ask the chief for work and it spawns task bots, one branch each."
-        title="Task bots"
-      >
-        {taskBots.length === 0 ? (
-          <Row className="text-fg-3 justify-center">None right now</Row>
-        ) : null}
-        {taskBots.map((taskBot) => (
-          <Row
-            key={taskBot.id}
-            onClick={() => void actions.select(`dm:${taskBot.id}`)}
-          >
-            <BotAvatar mark={taskBot.mark} size={24} />
-            <span className="min-w-0 flex-1 truncate">{taskBot.name}</span>
-            <Chip>
-              {taskBot.task?.status === "review" ? "In review" : "Working"}
-            </Chip>
-          </Row>
-        ))}
-      </Group>
-      <Group>
-        <Row
-          className="text-danger justify-center"
-          onClick={async () => {
-            const confirmed = await confirmDialog({
-              title: `Remove ${project.name}?`,
-              message:
-                "Its chief goes, and its task bots are discarded along with their worktrees and branches. The repo itself is untouched.",
-              confirmLabel: "Remove",
-              danger: true,
-            });
-            if (confirmed) {
-              await api.removeProject(project.id);
-            }
-          }}
-        >
-          Remove project
-        </Row>
-      </Group>
-    </>
   );
 }
 

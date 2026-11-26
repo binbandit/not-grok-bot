@@ -18,14 +18,16 @@ import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar } from "@/components/mark";
 import { openMenu } from "@/components/menu";
 import { replaceable, Slot } from "@/components/mod-ui";
+import { ProjectTasks, useTaskSummary } from "@/components/project-tasks";
 import { Chip, cx, IconButton } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import type { ProjectChats } from "@/lib/chat-order";
-import { sidebarChats } from "@/lib/chat-order";
+import { isCompact, sidebarChats } from "@/lib/chat-order";
 import { listTime } from "@/lib/format";
 import { actions, useStore } from "@/lib/store";
 import { modConversation } from "@/shared/mod-views";
-import type { Bot, Conversation, SearchResult } from "@/shared/types";
+import { stageLabel } from "@/shared/policy";
+import type { Bot, Conversation, Project, SearchResult } from "@/shared/types";
 
 const WHITESPACE = /\s+/u;
 
@@ -67,16 +69,12 @@ function Initials({ name }: { name: string }) {
 }
 
 /** A task bot's chip shows where its work stands instead of a job title. */
-const chipFor = (bot: Bot) => {
+const chipFor = (bot: Bot, project: Project | undefined) => {
   if (!bot.task) {
     // Chiefs and teammates sit under their repo's header, named for their job, so a chip would only repeat it.
     return bot.projectId ? "" : bot.role;
   }
-  return bot.task.status === "review"
-    ? bot.task.prUrl
-      ? "PR open"
-      : "Ready to merge"
-    : "Working";
+  return stageLabel(bot.task, project);
 };
 
 function BuiltInConversationRow({
@@ -98,7 +96,11 @@ function BuiltInConversationRow({
   );
   const [first] = members;
   const title = conversationTitle(conversation, bots);
-  const chip = conversation.kind === "direct" && first ? chipFor(first) : "";
+  const project = useStore((state) =>
+    state.projects.find(({ id }) => id === first?.projectId)
+  );
+  const chip =
+    conversation.kind === "direct" && first ? chipFor(first, project) : "";
 
   const menu = (event: React.MouseEvent) =>
     openMenu(event, [
@@ -331,34 +333,20 @@ function SearchPanel() {
 
 /** A repo: its chief, with the chief's task bots nested underneath, then its teammates. */
 function ProjectSection({
-  chats: { project, chief, tasks, teammates },
+  chats,
   selectedId,
 }: {
   chats: ProjectChats;
   selectedId: string | null;
 }) {
+  const { project, chief } = chats;
   // Folding lives in the store: ⌘1 to ⌘9 skip chats that are out of sight.
   const open = useStore(
     (state) => !state.collapsedProjects.includes(project.id)
   );
-  const taskCount = useStore(
-    (state) =>
-      state.bots.filter((bot) => bot.projectId === project.id && bot.task)
-        .length
-  );
-  // "2 working · 1 ready": where the project's task bots stand.
-  const ready = useStore(
-    (state) =>
-      state.bots.filter(
-        (bot) => bot.projectId === project.id && bot.task?.status === "review"
-      ).length
-  );
-  const taskSummary = [
-    taskCount - ready > 0 ? `${taskCount - ready} working` : "",
-    ready > 0 ? `${ready} ready` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // "2 working · 1 ready": where the project's task bots stand, unless the summary row says it.
+  const { summary } = useTaskSummary(project);
+  const showsSummary = !(open && isCompact(chats));
 
   const menu = (event: React.MouseEvent) =>
     openMenu(event, [
@@ -402,8 +390,8 @@ function ProjectSection({
         />
         <FolderGit2 size={14} />
         <span className="truncate">{project.name}</span>
-        {taskSummary ? (
-          <span className="text-fg-3 ml-auto">{taskSummary}</span>
+        {summary && showsSummary ? (
+          <span className="text-fg-3 ml-auto truncate pl-2">{summary}</span>
         ) : null}
       </button>
       {open ? (
@@ -414,15 +402,18 @@ function ProjectSection({
               selected={chief.id === selectedId}
             />
           ) : null}
-          {tasks.map((conversation) => (
-            <ConversationRow
-              conversation={conversation}
-              key={conversation.id}
-              nested
-              selected={conversation.id === selectedId}
-            />
-          ))}
-          {teammates.map((conversation) => (
+          <ProjectTasks
+            chats={chats}
+            renderRow={(conversation) => (
+              <ConversationRow
+                conversation={conversation}
+                key={conversation.id}
+                nested
+                selected={conversation.id === selectedId}
+              />
+            )}
+          />
+          {chats.teammates.map((conversation) => (
             <ConversationRow
               conversation={conversation}
               key={conversation.id}
