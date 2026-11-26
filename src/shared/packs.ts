@@ -9,6 +9,8 @@ export const MAX_PACK_BYTES = 64 * 1024 * 1024;
 
 /** What sharing these bots would put in a pack, for the share sheet to offer. */
 export type SharePlan = {
+  /** Set when sharing a repo's chief and its teammates. */
+  team: { repo: string } | null;
   bots: {
     id: string;
     name: string;
@@ -45,7 +47,11 @@ export type OpenedPack = {
 
 export type PackPreview = {
   exportedAt: string;
+  /** A repo's team: it joins a repo the human picks, and `{repo}` in its text becomes that repo's name. */
+  team: { repo: string } | null;
   bots: {
+    /** A team's chief: it becomes the picked repo's chief, unless that repo already has one. */
+    lead: boolean;
     /** What it'll be called here: its own name, or with a suffix when a teammate has it. */
     name: string;
     renamedFrom: string | null;

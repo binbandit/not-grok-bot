@@ -1,4 +1,5 @@
-import type { Pack, PackConnector, PackMod } from "@/packs/format";
+import type { Pack, PackBot, PackConnector, PackMod } from "@/packs/format";
+import { REPO_PLACEHOLDER } from "@/packs/format";
 import type { PackPreview } from "@/shared/packs";
 import type { Connector, Skill } from "@/shared/types";
 
@@ -47,12 +48,38 @@ export const connectorTarget = (connector: PackConnector | Connector) =>
     ? connector.url
     : [connector.command, ...connector.args].join(" ");
 
-export function planImport(pack: Pack, installed: Installed) {
+/** A team's bot with {repo} filled in for the repo it joins. */
+function forRepo(bot: PackBot, repo: string): PackBot {
+  const fill = (text: string) => text.replaceAll(REPO_PLACEHOLDER, repo);
+  return {
+    ...bot,
+    name: fill(bot.name),
+    role: fill(bot.role),
+    instructions: fill(bot.instructions),
+    routines: bot.routines.map((routine) => ({
+      ...routine,
+      name: fill(routine.name),
+      instructions: fill(routine.instructions),
+      ...(routine.notes === undefined ? {} : { notes: fill(routine.notes) }),
+    })),
+    ...(bot.memories ? { memories: bot.memories.map(fill) } : {}),
+  };
+}
+
+/**
+ * `repo` is the name of the repo a team pack joins; until one is picked, the
+ * preview shows the one it was shared from.
+ */
+export function planImport(pack: Pack, installed: Installed, repo?: string) {
+  const { team } = pack;
   const botNames = [...installed.botNames];
-  const bots = pack.bots.map((source) => {
-    const name = uniqueName(source.name, botNames);
+  const bots = pack.bots.map((packed) => {
+    const source = team ? forRepo(packed, repo ?? team.repo) : packed;
+    const lead = packed.name === team?.lead;
+    // A team's lead becomes the repo's chief, which the import names against the others itself.
+    const name = lead ? source.name : uniqueName(source.name, botNames);
     botNames.push(name);
-    return { source, name };
+    return { source, name, lead };
   });
 
   const skillNames = installed.skills.map((skill) => skill.name);
@@ -106,8 +133,10 @@ const renamed = (from: string, to: string) => (from === to ? null : from);
 export function previewOf(pack: Pack, plan: ImportPlan): PackPreview {
   return {
     exportedAt: pack.exportedAt,
-    bots: plan.bots.map(({ source, name }) => ({
+    team: pack.team ? { repo: pack.team.repo } : null,
+    bots: plan.bots.map(({ source, name, lead }) => ({
       name,
+      lead,
       renamedFrom: renamed(source.name, name),
       role: source.role,
       mark: source.mark,

@@ -33,6 +33,7 @@ Share a bot the way you share dotfiles. **Share bot…** in its details saves a 
 - **Import** with **New chat → Import a bot…**, or drop a `.ngbbot` on the window. A preview shows who the bot is and what it brings, and asks for the secrets its connectors need (leave one blank to fill it in later in Settings → Connectors). A name already on your team gets a number (Deal Scout 2); a skill, connector or mod you already have the same of is shared instead of copied, and a connector to the same server uses your own secrets. Keeping its model is on only when this Mac can think with it, and a bot that wants the home folder only gets it if you say so.
 - **Mods arrive switched off.** A pack is someone else's code, and mods run with full access to your Mac. After the import, open each mod's folder, read it, and turn it on there or in Settings → Mods.
 - The new teammate introduces itself like any hire.
+- **A repo's team.** A chief's details offer **Share team…** instead: the chief and its teammates (not task bots) in one pack, with the repo's name written as `{repo}`. Importing it asks which git repo it joins and fills that repo's name in. A new project's chief takes on the pack's chief and studies the repo; a repo you already lead keeps its chief, and the teammates join it.
 
 The file is pretty-printed JSON so it diffs and reviews well. Version 1:
 
@@ -87,7 +88,7 @@ The file is pretty-printed JSON so it diffs and reviews well. Version 1:
 }
 ```
 
-An http connector has `url` and `headers` instead of `command`, `args` and `env`. Every `{{secret:<id>}}` must be listed in its connector's `secrets`. Mod files are plain relative paths (no hidden files, `node_modules` or `status.json`), at most 2 MB each. The app checks all of this on import and says what's wrong, and refuses a newer `version` than it knows.
+A team pack also has `"team": { "repo": "anvil", "lead": "{repo} Chief" }`: the repo it was shared from, and which bot is its chief. An http connector has `url` and `headers` instead of `command`, `args` and `env`. Every `{{secret:<id>}}` must be listed in its connector's `secrets`. Mod files are plain relative paths (no hidden files, `node_modules` or `status.json`), at most 2 MB each. The app checks all of this on import and says what's wrong, and refuses a newer `version` than it knows.
 
 ### Projects: a chief per repo, with temporary task bots
 

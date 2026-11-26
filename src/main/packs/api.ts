@@ -17,12 +17,13 @@ import { log } from "@/logs";
 import { folderError } from "@/mods/definitions";
 import type { ModSource } from "@/packs/build";
 import { buildPack, mentions, ownWords, packFileName } from "@/packs/build";
-import type { Pack, PackConnector, PackMod } from "@/packs/format";
+import type { Pack, PackBot, PackConnector, PackMod } from "@/packs/format";
 import { MAX_MOD_FILE_BYTES, parsePack, serializePack } from "@/packs/format";
 import type { ImportPlan } from "@/packs/install";
-import { planImport, previewOf } from "@/packs/install";
+import { planImport, previewOf, uniqueName } from "@/packs/install";
 import { fillPlaceholders, scrubConnector } from "@/packs/secrets";
 import { isTaskBot } from "@/projects";
+import { studyTrigger } from "@/repo-knowledge";
 import type { Services } from "@/services";
 import type { ConnectorDraft, Handlers } from "@/shared/api";
 import type { ImportChoices, OpenedPack } from "@/shared/packs";
@@ -134,6 +135,12 @@ const fillConnector = (
       };
 };
 
+/** One of a pack's bots as it lands here, and what wakes it to say hello. */
+type Placed = { bot: Bot; source: PackBot; trigger?: string };
+
+/** The repo a team pack joins, as Add a project leaves it. */
+type Joined = Awaited<ReturnType<Services["projects"]["add"]>>;
+
 export function createPackControls(
   services: Services,
   runner: Runner
@@ -151,6 +158,17 @@ export function createPackControls(
       const bot = store.bots.get(id);
       return bot && !isTaskBot(bot) ? [bot] : [];
     });
+
+  /** Bots led by a repo's chief share as its team: the chief first, then its teammates. */
+  const teamOf = (bots: Bot[]) => {
+    const [lead] = bots;
+    const project = store.projects
+      .all()
+      .find((candidate) => candidate.chiefBotId === lead?.id);
+    return project && lead
+      ? { repo: project.name, leadId: lead.id }
+      : undefined;
+  };
 
   const routinesOf = (bot: Bot) =>
     store.routines.all().filter((routine) => routine.botId === bot.id);
@@ -210,7 +228,11 @@ export function createPackControls(
     await mods.setEnabled(folder, false);
   }
 
-  async function install(plan: ImportPlan, choices: ImportChoices) {
+  async function install(
+    plan: ImportPlan,
+    choices: ImportChoices,
+    joined: Joined | null
+  ) {
     const newMods = plan.mods.filter((mod) => !mod.reuse);
     for (const mod of newMods) {
       // biome-ignore lint/performance/noAwaitInLoops: one folder at a time.
@@ -242,17 +264,44 @@ export function createPackControls(
       })
     );
 
-    const added = plan.bots.map(({ source, name }) => {
-      const { bot } = addBot(store, {
-        name,
+    // Who each of the pack's bots becomes: a new teammate, or (a team's lead) the repo's new chief.
+    const placed = plan.bots.flatMap(({ source, name, lead }): Placed[] => {
+      const identity = {
         role: source.role,
         instructions: source.instructions,
         mark: source.mark,
         ...(choices.keepModel && source.model ? { model: source.model } : {}),
-        ...(choices.homeFolder && source.workspace === "home"
+      };
+      if (lead && joined) {
+        // A repo that already has a chief keeps it as it is.
+        if (!(joined.isNew && joined.chief)) {
+          return [];
+        }
+        const { chief, project, facts } = joined;
+        const others = store.bots
+          .all()
+          .filter((other) => other.id !== chief.id)
+          .map((other) => other.name);
+        const bot = store.bots.put({
+          ...chief,
+          ...identity,
+          name: uniqueName(name, others),
+        });
+        // A new chief studies its repo before it says hello, as one added by hand does.
+        return [{ bot, source, trigger: studyTrigger(project.name, facts) }];
+      }
+      const { bot } = addBot(store, {
+        name,
+        ...identity,
+        ...(joined ? { projectId: joined.project.id } : {}),
+        ...(choices.homeFolder && source.workspace === "home" && !joined
           ? { workspace: "home" as const }
           : {}),
       });
+      return [{ bot, source }];
+    });
+
+    const added = placed.map(({ bot, source, trigger }) => {
       const withConnectors = store.bots.put({
         ...bot,
         connectorIds: source.connectors.flatMap(
@@ -280,11 +329,11 @@ export function createPackControls(
           createdAt: Date.now(),
         });
       }
-      return withConnectors;
+      return { bot: withConnectors, trigger };
     });
     services.syncRoutines();
 
-    for (const bot of added) {
+    for (const { bot, trigger } of added) {
       const conversationId = directConversationId(bot.id);
       chat.post({
         kind: "event",
@@ -302,10 +351,12 @@ export function createPackControls(
           text: `Brought the ${mod.source.name} mod, switched off until you review it`,
         });
       }
-      runner.introduce(bot);
+      runner.introduce(bot, trigger);
     }
+    // A team opens on its chief, even one that was already there.
+    const opened = joined?.chief ?? added[0]?.bot;
     return {
-      conversationId: directConversationId(added[0]?.id ?? ""),
+      conversationId: directConversationId(opened?.id ?? ""),
       mods: newMods.map((mod) => ({
         folder: mod.folder,
         name: mod.source.name,
@@ -319,7 +370,9 @@ export function createPackControls(
       const bots = sharedBots(botIds);
       const words = bots.flatMap((bot) => ownWords(bot, routinesOf(bot)));
       const connectors = store.connectors.all();
+      const team = teamOf(bots);
       return {
+        team: team ? { repo: team.repo } : null,
         bots: bots.map((bot) => ({
           id: bot.id,
           name: bot.name,
@@ -371,6 +424,7 @@ export function createPackControls(
             files: await readModFolder(join(mods.modsDir, mod.folder)),
           }))
       );
+      const team = teamOf(bots);
       const { pack, leftOut } = buildPack({
         bots: bots.map((bot) => ({
           bot,
@@ -385,12 +439,13 @@ export function createPackControls(
         connectors: store.connectors.all(),
         mods: modSources,
         includeMemories: request.includeMemories,
+        ...(team ? { team } : {}),
         app: app.getVersion(),
         now: new Date(),
       });
       const picked = await dialog.showSaveDialog({
-        title: bots.length > 1 ? "Share team" : `Share ${first.name}`,
-        defaultPath: packFileName(first.name),
+        title: team ? `Share the ${team.repo} team` : `Share ${first.name}`,
+        defaultPath: packFileName(team ? `${team.repo} team` : first.name),
         filters: FILTERS,
       });
       if (picked.canceled || !picked.filePath) {
@@ -439,10 +494,28 @@ export function createPackControls(
       if (!parsed.ok) {
         return { error: parsed.error };
       }
-      // Planned again: the team may have changed since the preview.
-      const plan = planImport(parsed.pack, await installed(parsed.pack));
+      const { team } = parsed.pack;
       try {
-        const imported = await install(plan, choices);
+        let joined: Joined | null = null;
+        if (team) {
+          const picked = await dialog.showOpenDialog({
+            title: "Pick the repo for this team",
+            message: `Pick the git repository the ${team.repo} team joins.`,
+            properties: ["openDirectory"],
+          });
+          const [folder] = picked.filePaths;
+          if (picked.canceled || !folder) {
+            return null;
+          }
+          joined = await services.projects.add(folder);
+        }
+        // Planned again: the team may have changed since the preview, and a team's repo is known now.
+        const plan = planImport(
+          parsed.pack,
+          await installed(parsed.pack),
+          joined?.project.name
+        );
+        const imported = await install(plan, choices, joined);
         log.info(
           "packs",
           `Imported ${plan.bots.length} bot(s) and ${imported.mods.length} mod(s), switched off`

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -19,6 +20,7 @@ declare const DataTransfer: new () => {
 declare const File: new (parts: string[], name: string) => unknown;
 
 const INTRO = "Hi! What should I start on?";
+const ADD_PROJECT = /Add a project/u;
 const SCREENSHOTS = process.env.NGB_SCREENSHOTS;
 
 // Built from parts, so the fixtures never look like real credentials to a scanner.
@@ -58,9 +60,11 @@ type Snapshot = {
   bots: {
     id: string;
     name: string;
+    instructions: string;
     connectorIds: string[];
     model?: unknown;
     workspace?: string;
+    projectId?: string;
   }[];
   routines: { botId: string; name: string; cron: string }[];
   skills: { name: string; body: string }[];
@@ -436,5 +440,125 @@ test("dropping a pack on the window previews it, and a file it can't read says w
     await shot(page, "pack-too-new");
   } finally {
     await close();
+  }
+});
+
+/** A one-commit repo; its folder name is the project's name. */
+function makeRepo(name: string) {
+  const repo = join(mkdtempSync(join(tmpdir(), "ngb-team-")), name);
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args],
+      { cwd: repo }
+    );
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "README.md"), "demo\n");
+  git("add", ".");
+  git("commit", "-qm", "init");
+  return repo;
+}
+
+/** Answers the native open dialogs in turn: first the pack, then (for a team) its repo. */
+const answerOpenDialogs = (app: ElectronApplication, paths: string[]) =>
+  app.evaluate(({ dialog }, queue) => {
+    dialog.showOpenDialog = () =>
+      Promise.resolve({ canceled: false, filePaths: [queue.shift() ?? ""] });
+  }, paths);
+
+test("share a repo's team and bring it to another repo, where {repo} becomes that repo", async () => {
+  const anvil = makeRepo("anvil");
+  const forge = makeRepo("forge");
+  const target = join(anvil, "..", "anvil team.ngbbot");
+  const sharer = await launchApp();
+  try {
+    const { app, page, gateway } = sharer;
+    await onboard(page, gateway.url);
+    await answerOpenDialogs(app, [anvil]);
+    await page.getByRole("button", { name: "New chat (⌘N)" }).click();
+    await page.getByRole("button", { name: ADD_PROJECT }).click();
+    await expect(row(page, "anvil Chief")).toContainText(INTRO);
+    const { projects } = await invoke<{ projects: { id: string }[] }>(
+      page,
+      "bootstrap"
+    );
+    await invoke(page, "hireTeammate", projects[0]?.id, "dependency-gardener");
+    await row(page, "anvil Chief").click();
+
+    await page.getByRole("button", { name: "Details" }).click();
+    const share = page.getByTestId("details").getByText("Share team…");
+    await share.scrollIntoViewIfNeeded();
+    await share.click();
+    const sheet = page.getByTestId("share-sheet");
+    await expect(sheet.getByText("The anvil team")).toBeVisible();
+    await expect(
+      sheet.getByText("anvil Dependency Gardener", { exact: true })
+    ).toBeVisible();
+    await shots(page, "pack-share-team");
+
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = () =>
+        Promise.resolve({ canceled: false, filePath });
+    }, target);
+    await page.getByRole("button", { name: "Save…" }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Done" })
+      .click();
+    const pack = JSON.parse(readFileSync(target, "utf8")) as {
+      team: { repo: string; lead: string };
+      bots: { name: string; instructions: string }[];
+    };
+    expect(pack.team).toEqual({ repo: "anvil", lead: "{repo} Chief" });
+    expect(pack.bots.map((bot) => bot.name)).toEqual([
+      "{repo} Chief",
+      "{repo} Dependency Gardener",
+    ]);
+    expect(pack.bots[1]?.instructions).toContain("Keep {repo}'s dependencies");
+    expect(JSON.stringify(pack.bots)).not.toContain("anvil");
+  } finally {
+    await sharer.close();
+  }
+
+  const importer = await launchApp();
+  try {
+    const { app, page, gateway } = importer;
+    await onboard(page, gateway.url);
+    await answerOpenDialogs(app, [target, forge]);
+    await page.getByRole("button", { name: "New chat (⌘N)" }).click();
+    await page.getByRole("button", { name: "Import a bot…" }).click();
+    const sheet = page.getByTestId("import-sheet");
+    await expect(sheet.getByText("The anvil team")).toBeVisible();
+    await expect(sheet.getByText("Chief", { exact: true })).toBeVisible();
+    await shots(page, "pack-import-team");
+
+    await page.getByRole("button", { name: "Pick its repo…" }).click();
+    await expect(row(page, "forge Chief")).toBeVisible();
+    await expect(row(page, "forge Dependency Gardener")).toBeVisible();
+    await expect(page.getByTestId("timeline").getByText(INTRO)).toBeVisible();
+
+    const snapshot = await invoke<
+      Snapshot & {
+        projects: { id: string; name: string; chiefBotId: string }[];
+      }
+    >(page, "bootstrap");
+    const project = snapshot.projects.find((entry) => entry.name === "forge");
+    const gardener = snapshot.bots.find(
+      (bot) => bot.name === "forge Dependency Gardener"
+    );
+    expect(gardener?.projectId).toBe(project?.id);
+    expect(gardener?.instructions).toContain("Keep forge's dependencies");
+    expect(gardener?.instructions).toContain("forge Chief");
+    expect(
+      snapshot.routines.filter((routine) => routine.botId === gardener?.id)
+    ).toEqual([expect.objectContaining({ name: "Check dependencies" })]);
+    expect(
+      snapshot.bots.find((bot) => bot.id === project?.chiefBotId)?.name
+    ).toBe("forge Chief");
+  } finally {
+    await importer.close();
+    rmSync(join(anvil, ".."), { recursive: true, force: true });
+    rmSync(join(forge, ".."), { recursive: true, force: true });
   }
 });

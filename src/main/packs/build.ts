@@ -4,6 +4,7 @@ import {
   MAX_MOD_FILES,
   PACK_FORMAT,
   PACK_VERSION,
+  REPO_PLACEHOLDER,
 } from "@/packs/format";
 import { scrubConnector, scrubText } from "@/packs/secrets";
 import type { Bot, Connector, Memory, Routine, Skill } from "@/shared/types";
@@ -28,6 +29,8 @@ export type PackSource = {
   mods: ModSource[];
   /** "Include what it remembers": memories, and the notes routines keep for their next run. */
   includeMemories: boolean;
+  /** Set when the bots are a repo's chief (`leadId`) and its teammates. */
+  team?: { repo: string; leadId: string };
   app: string;
   now: Date;
 };
@@ -61,8 +64,12 @@ export function buildPack(source: PackSource): {
   leftOut: string[];
 } {
   const leftOut: string[] = [];
+  const { team } = source;
+  // A team's text names its repo as {repo}, so it fits whichever repo it joins.
+  const own = (value: string) =>
+    team ? withRepoPlaceholder(value, team.repo) : value;
   const clean = (value: string, where: string) => {
-    const scrubbed = scrubText(value);
+    const scrubbed = scrubText(own(value));
     if (scrubbed.count > 0) {
       leftOut.push(
         `${scrubbed.count === 1 ? "A token" : `${scrubbed.count} tokens`} in ${where}`
@@ -89,14 +96,14 @@ export function buildPack(source: PackSource): {
     });
 
   const bots = source.bots.map(({ bot, routines, memories }) => ({
-    name: bot.name,
-    role: bot.role,
+    name: own(bot.name),
+    role: own(bot.role),
     instructions: clean(bot.instructions, `${bot.name}'s instructions`),
     mark: bot.mark,
     ...(bot.model ? { model: bot.model } : {}),
     ...(bot.workspace ? { workspace: bot.workspace } : {}),
     routines: routines.map((routine) => ({
-      name: routine.name,
+      name: own(routine.name),
       cron: routine.cron,
       instructions: clean(
         routine.instructions,
@@ -174,6 +181,17 @@ export function buildPack(source: PackSource): {
       version: PACK_VERSION,
       exportedAt: source.now.toISOString(),
       app: source.app,
+      ...(team
+        ? {
+            team: {
+              repo: team.repo,
+              lead: own(
+                source.bots.find(({ bot }) => bot.id === team.leadId)?.bot
+                  .name ?? ""
+              ),
+            },
+          }
+        : {}),
       bots,
       skills,
       connectors: connectors.map(({ entry }) => entry),
@@ -184,6 +202,18 @@ export function buildPack(source: PackSource): {
 }
 
 const ESCAPE = /[.*+?^${}()|[\]\\]/gu;
+
+/** `repo` as a name of its own (not inside acme-web or acmes) becomes {repo}. */
+export function withRepoPlaceholder(text: string, repo: string) {
+  if (!repo.trim()) {
+    return text;
+  }
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}_-])${repo.replace(ESCAPE, "\\$&")}(?![\\p{L}\\p{N}_-])`,
+    "gu"
+  );
+  return text.replace(pattern, REPO_PLACEHOLDER);
+}
 
 /** Whether any of the texts names `name` as a whole word (or phrase), ignoring case. */
 export const mentions = (texts: readonly string[], name: string) => {

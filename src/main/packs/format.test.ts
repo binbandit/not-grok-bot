@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { buildPack, mentions, packFileName } from "@/packs/build";
+import {
+  buildPack,
+  mentions,
+  packFileName,
+  withRepoPlaceholder,
+} from "@/packs/build";
 import { PACK_VERSION, parsePack, serializePack } from "@/packs/format";
 import type { Installed } from "@/packs/install";
 import { planImport, previewOf } from "@/packs/install";
@@ -264,4 +269,83 @@ test("what a bot cites by name, and the file it saves to", () => {
   expect(mentions(["Ask the dice mod"], "Dice")).toBe(true);
   expect(mentions(["Paradise"], "dice")).toBe(false);
   expect(packFileName("Deal/Scout")).toBe("Deal-Scout.ngbbot");
+});
+
+test("a team's repo becomes {repo} on the way out and the new repo's name on the way in", () => {
+  expect(
+    withRepoPlaceholder(
+      "Watch acme's CI. Not acme-web, not acmes. acme Chief fixes it.",
+      "acme"
+    )
+  ).toBe("Watch {repo}'s CI. Not acme-web, not acmes. {repo} Chief fixes it.");
+
+  const chief: Bot = {
+    ...scout,
+    id: "chief",
+    name: "acme Chief",
+    role: "Leads acme",
+    instructions: "",
+    connectorIds: [],
+    projectId: "p1",
+  };
+  const watcher: Bot = {
+    ...scout,
+    id: "watcher",
+    name: "acme CI Watcher",
+    role: "Watches CI",
+    instructions: "Hand fixes to acme Chief.",
+    connectorIds: [],
+    projectId: "p1",
+  };
+  const { pack } = buildPack({
+    ...source(false),
+    bots: [
+      { bot: chief, routines: [], memories: [] },
+      {
+        bot: watcher,
+        routines: [{ ...routine, botId: "watcher", name: "Watch acme CI" }],
+        memories: [],
+      },
+    ],
+    team: { repo: "acme", leadId: "chief" },
+  });
+  expect(pack.team).toEqual({ repo: "acme", lead: "{repo} Chief" });
+  expect(pack.bots.map((bot) => bot.name)).toEqual([
+    "{repo} Chief",
+    "{repo} CI Watcher",
+  ]);
+  expect(parsePack(serializePack(pack)).ok).toBe(true);
+
+  // The repo it joins already has a chief by that name: the lead becomes it rather than a copy.
+  const preview = previewOf(
+    pack,
+    planImport(
+      pack,
+      { ...nothingInstalled, botNames: ["widgets Chief"] },
+      "widgets"
+    )
+  );
+  expect(preview.team).toEqual({ repo: "acme" });
+  expect(
+    preview.bots.map(({ name, lead, instructions }) => ({
+      name,
+      lead,
+      instructions,
+    }))
+  ).toEqual([
+    { name: "widgets Chief", lead: true, instructions: "" },
+    {
+      name: "widgets CI Watcher",
+      lead: false,
+      instructions: "Hand fixes to widgets Chief.",
+    },
+  ]);
+  expect(preview.bots[1]?.routines[0]?.name).toBe("Watch widgets CI");
+
+  const broken = { ...pack, team: { repo: "acme", lead: "Nobody" } };
+  expect(parsePack(JSON.stringify(broken))).toEqual({
+    ok: false,
+    error:
+      'This pack is damaged: team.lead names "Nobody", who isn\'t in the pack.',
+  });
 });

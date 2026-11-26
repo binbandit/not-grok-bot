@@ -217,11 +217,14 @@ export type Api = {
     text: string,
     fileName: string
   ) => Promise<OpenedPack | { error: string }>;
-  /** Adds a previewed pack's bots to the team; its mods arrive switched off. */
+  /**
+   * Adds a previewed pack's bots to the team; its mods arrive switched off. A
+   * team pack first asks for its repo, and resolves null if that's cancelled.
+   */
   importPack: (
     text: string,
     choices: ImportChoices
-  ) => Promise<ImportedPack | { error: string }>;
+  ) => Promise<ImportedPack | { error: string } | null>;
   /** Opens a mod's folder in Finder, to review its code. */
   revealMod: (folder: string) => Promise<void>;
 

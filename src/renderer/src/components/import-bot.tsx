@@ -12,7 +12,7 @@ import {
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { confirmDialog } from "@/components/dialog";
-import { MarkGlyph } from "@/components/mark";
+import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import { PackRow, plural } from "@/components/share-bot";
 import {
   Button,
@@ -80,6 +80,40 @@ function ModWarning({ children }: { children: ReactNode }) {
 }
 
 type Bot = PackPreview["bots"][number];
+
+/** Several bots: their marks together, then one row each. */
+function Members({ bots, title }: { bots: Bot[]; title: string }) {
+  return (
+    <>
+      <div className="flex flex-col items-center pt-1 pb-5 text-center">
+        <GroupAvatar
+          members={bots.map((bot) => ({ id: bot.name, mark: bot.mark }))}
+          size={72}
+        />
+        <div className="mt-3 text-[16px] font-semibold">{title}</div>
+        <div className="text-fg-2 text-[13px]">
+          {plural(bots.length, "bot")}
+        </div>
+      </div>
+      <Group title="Members">
+        {bots.map((bot) => (
+          <PackRow
+            detail={
+              bot.renamedFrom
+                ? `${bot.role ? `${bot.role} · ` : ""}renamed: you have a ${bot.renamedFrom}`
+                : bot.role || undefined
+            }
+            icon={<BotAvatar mark={bot.mark} size={24} />}
+            key={bot.name}
+            title={bot.name}
+          >
+            {bot.lead ? <Chip>Chief</Chip> : null}
+          </PackRow>
+        ))}
+      </Group>
+    </>
+  );
+}
 
 function BotSummary({ bot }: { bot: Bot }) {
   return (
@@ -171,11 +205,12 @@ export function ImportSheet({ opened }: { opened: OpenedPack }) {
 
   const close = () => openPackSheet(null);
   const [first] = pack.bots;
-  const team = pack.bots.length > 1;
+  const several = pack.bots.length > 1;
   const wantsHome = pack.bots.some((bot) => bot.homeFolder);
   const routines = pack.bots.flatMap((bot) =>
     bot.routines.map((routine) => ({
       ...routine,
+      bot: bot.name,
       key: `${bot.name}/${routine.name}`,
     }))
   );
@@ -189,6 +224,10 @@ export function ImportSheet({ opened }: { opened: OpenedPack }) {
       homeFolder,
     });
     setBusy(false);
+    // A team's repo picker was cancelled: the preview stays.
+    if (!imported) {
+      return;
+    }
     if ("error" in imported) {
       await confirmDialog({
         title: "Couldn't import the pack",
@@ -215,25 +254,43 @@ export function ImportSheet({ opened }: { opened: OpenedPack }) {
         <div className="flex items-center justify-end gap-2">
           <Button onClick={close}>Cancel</Button>
           <Button disabled={busy} onClick={() => void add()} variant="primary">
-            {team
-              ? `Add ${plural(pack.bots.length, "bot")} to the team`
-              : `Add ${first?.name ?? "it"} to the team`}
+            {pack.team
+              ? "Pick its repo…"
+              : several
+                ? `Add ${plural(pack.bots.length, "bot")} to the team`
+                : `Add ${first?.name ?? "it"} to the team`}
           </Button>
         </div>
       }
       onClose={close}
-      title={team ? "Import a team" : "Import a bot"}
+      title={several ? "Import a team" : "Import a bot"}
       width={500}
     >
       <div data-testid="import-sheet">
-        {pack.bots.map((bot) => (
-          <BotSummary bot={bot} key={bot.name} />
-        ))}
+        {several || !first ? (
+          <Members
+            bots={pack.bots}
+            title={pack.team ? `The ${pack.team.repo} team` : "A team"}
+          />
+        ) : (
+          <BotSummary bot={first} />
+        )}
+        {pack.team ? (
+          <p className="text-fg-3 mt-1.5 px-3 text-[12px]">
+            It joins a git repo you pick, and {pack.team.repo} in its
+            instructions becomes that repo's name. A repo that already has a
+            chief keeps it, and the teammates join it.
+          </p>
+        ) : null}
 
         <Group title="It brings">
           {routines.map((routine) => (
             <PackRow
-              detail={describeCron(routine.cron)}
+              detail={
+                several
+                  ? `${describeCron(routine.cron)} · ${routine.bot}`
+                  : describeCron(routine.cron)
+              }
               icon={<AlarmClock size={16} />}
               key={routine.key}
               title={routine.name}

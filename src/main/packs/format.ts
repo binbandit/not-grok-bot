@@ -8,11 +8,14 @@ import { EFFORTS, MARK_COLORS, MARK_SHAPES, PROVIDERS } from "@/shared/types";
 // bots, so people share teammates the way they share dotfiles. README.md
 // ("Bot packs") shows a whole file. Secrets never travel: each {{secret:<id>}}
 // in a connector is listed in its `secrets`, and the importer is asked for it.
-// A newer app that changes the shape bumps `version`; this one refuses
-// versions it doesn't know.
+// A team pack (a repo's chief and its teammates) has `team`, and `{repo}`
+// in its bots' text stands for whichever repo it joins. A newer app that
+// changes the shape bumps `version`; this one refuses versions it doesn't know.
 
 export const PACK_FORMAT = "not-grok-bot.pack";
 export const PACK_VERSION = 1;
+/** What stands for a team's repo in its pack's text. */
+export const REPO_PLACEHOLDER = "{repo}";
 
 /** A file bigger than this is left out of a pack rather than bloating it. */
 export const MAX_MOD_FILE_BYTES = 2 * 1024 * 1024;
@@ -145,6 +148,8 @@ const pack = z
     version: z.literal(PACK_VERSION),
     exportedAt: z.iso.datetime(),
     app: z.string().max(100),
+    /** A repo's team: `lead` names its chief among the bots; `repo` is the repo it was shared from. */
+    team: z.strictObject({ repo: name, lead: name }).optional(),
     bots: z.array(bot).min(1).max(50),
     skills: z.array(skill).max(500),
     connectors: z.array(connector).max(100),
@@ -165,6 +170,15 @@ const pack = z
       value.mods.map((entry) => entry.folder)
     )) {
       issue(["mods"], `two mods are in the folder "${repeated}"`);
+    }
+    if (
+      value.team &&
+      !value.bots.some((entry) => entry.name === value.team?.lead)
+    ) {
+      issue(
+        ["team", "lead"],
+        `names "${value.team.lead}", who isn't in the pack`
+      );
     }
     for (const [index, entry] of value.bots.entries()) {
       for (const used of entry.connectors) {

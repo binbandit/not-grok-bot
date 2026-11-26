@@ -17,7 +17,7 @@ import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import { Slot } from "@/components/mod-ui";
 import { BotModelRows } from "@/components/models";
 import { ProjectCard } from "@/components/project-card";
-import { ShareBotRow } from "@/components/share-bot";
+import { ShareBotRow, ShareTeamRow } from "@/components/share-bot";
 import { conversationTitle, exportChat } from "@/components/sidebar";
 import { TaskCard } from "@/components/task-card";
 import {
@@ -567,8 +567,10 @@ function BotDetails({ bot }: { bot: Bot }) {
         />
 
         <ExportChatRow conversationId={`dm:${bot.id}`}>
-          {/* Task bots are temporary, and a chief belongs to its repo. */}
-          {bot.task || project?.chiefBotId === bot.id ? null : (
+          {/* A chief shares with its team; task bots are temporary. */}
+          {project?.chiefBotId === bot.id ? (
+            <ShareTeamRow chief={bot} />
+          ) : bot.task ? null : (
             <ShareBotRow bot={bot} />
           )}
         </ExportChatRow>
