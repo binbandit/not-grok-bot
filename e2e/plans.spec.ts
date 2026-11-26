@@ -12,7 +12,9 @@ import { launchApp, onboard } from "./helpers";
 const HAND_OFF =
   /^GitHub Copilot's plan limit is reached until .+, so ChatGPT took this turn$/u;
 const COPILOT_OUT = /^Limit reached until /u;
-const CHATGPT_TODAY = /^2 turns · 3K tokens · 42% used · Resets at /u;
+// The fake's window resets in 2.5 hours, which is tomorrow late in the evening.
+const CHATGPT_TODAY =
+  /^2 turns · 3K tokens · 42% used · Resets (?:at|tomorrow at) \d{1,2}:\d{2}/u;
 /** The order rows, numbered while they take turns. */
 const COPILOT_THEN_CHATGPT = [
   /^1GitHub Copilot/u,
