@@ -102,6 +102,8 @@ type Version = {
   startedAt: number;
   /** False once it's replaced or stopped. Its ngb then does nothing, so leftover timers go quiet. */
   live: boolean;
+  /** Aborts when it stops, so a tool approval it asked for can't run once it's gone. */
+  stopped: AbortController;
 };
 
 type Mod = {
@@ -393,6 +395,7 @@ export function createMods(deps: Deps, hooks: Hooks) {
       cleanup: null,
       startedAt: Date.now(),
       live: true,
+      stopped: new AbortController(),
     };
     let done = false;
     try {
@@ -412,6 +415,7 @@ export function createMods(deps: Deps, hooks: Hooks) {
       return version;
     } catch (error) {
       version.live = false;
+      version.stopped.abort();
       throw error;
     } finally {
       done = true;
@@ -420,6 +424,7 @@ export function createMods(deps: Deps, hooks: Hooks) {
 
   async function stopVersion(mod: Mod, version: Version) {
     version.live = false;
+    version.stopped.abort();
     if (!version.cleanup) {
       return;
     }
@@ -705,15 +710,18 @@ export function createMods(deps: Deps, hooks: Hooks) {
     run: Run
   ) {
     // Looked up at call time: the mod may have reloaded since the turn began.
-    const definition = mods.get(mod.folder)?.running?.tools.get(name);
-    if (!definition) {
+    const version = mods.get(mod.folder)?.running;
+    const definition = version?.tools.get(name);
+    if (!(version && definition)) {
       return "This tool is gone: its mod was changed or turned off.";
     }
     if (definition.approval === "ask") {
       const allowed = await approvals.request({
         botId: run.bot.id,
         conversationId: run.conversationId,
-        signal: run.signal,
+        // The card goes when this version does: approving it later must never
+        // run a tool from a version that was replaced or turned off.
+        signal: AbortSignal.any([run.signal, version.stopped.signal]),
         tool: name,
         title: `use ${definition.name} from the ${mod.manifest?.name ?? mod.folder} mod`,
         detail:
@@ -721,9 +729,15 @@ export function createMods(deps: Deps, hooks: Hooks) {
             ? JSON.stringify(input, null, 2)
             : "(no input)",
       });
+      if (!version.live) {
+        return `Nothing ran: the ${mod.manifest?.name ?? mod.folder} mod was changed or turned off while this waited for approval.`;
+      }
       if (!allowed) {
         return "The human did not approve this. Don't retry it; find another way or ask them.";
       }
+    }
+    if (!version.live || run.signal.aborted) {
+      return "Nothing ran: the turn stopped or the mod changed.";
     }
     const bots = store.bots.all();
     const conversation = store.conversations.get(run.conversationId);

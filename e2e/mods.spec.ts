@@ -311,6 +311,78 @@ test("a broken save keeps the last good version running and says why", async () 
   }
 });
 
+const gateMod = (says: string) => `import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export default function setup(ngb) {
+  ngb.tool({
+    name: "open",
+    description: "Open the gate.",
+    approval: "ask",
+    run: () => {
+      writeFileSync(join(ngb.dataDir, "opened.txt"), "${says}");
+      return "${says}";
+    },
+  });
+}
+`;
+
+test("a mod tool waiting for approval never runs once its mod is turned off or replaced", async () => {
+  const { page, gateway, home, close } = await launchApp();
+  try {
+    await onboard(page, gateway.url);
+    writeMod(home, "gate", {
+      "mod.json": JSON.stringify({ name: "Gate", description: "A gate." }),
+      "main.js": gateMod("opened"),
+    });
+    await statusOf(home, "gate", true);
+    const timeline = page.getByTestId("timeline");
+    const opened = join(home, "data", "gate", "opened.txt");
+    const gone =
+      "Tool said: Nothing ran: the Gate mod was changed or turned off while this waited for approval.";
+    const toggleGate = async () => {
+      await page.getByRole("button", { name: "Settings" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Mods" })
+        .click();
+      await page.getByRole("switch", { name: "Gate" }).click();
+      await page.keyboard.press("Escape");
+    };
+
+    // Turned off while the card waits: the card goes, and nothing runs.
+    await send(page, "Open the gate");
+    await expect(
+      page.getByRole("button", { name: "Allow once" })
+    ).toBeVisible();
+    await toggleGate();
+    await expect(timeline.getByText(gone)).toBeVisible();
+    await expect(timeline.getByText("Expired")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Allow once" })).toHaveCount(
+      0
+    );
+    await toggleGate();
+    await statusOf(home, "gate", true);
+
+    // Replaced by a new version while the card waits: the same.
+    await send(page, "Open the gate");
+    await expect(
+      page.getByRole("button", { name: "Allow once" })
+    ).toBeVisible();
+    writeMod(home, "gate", { "main.js": gateMod("opened v2") });
+    await expect(timeline.getByText(gone)).toHaveCount(2);
+    expect(existsSync(opened)).toBe(false);
+
+    // Approving the running version runs it.
+    await send(page, "Open the gate");
+    await page.getByRole("button", { name: "Allow once" }).click();
+    await expect(timeline.getByText("Tool said: opened v2")).toBeVisible();
+    expect(readFileSync(opened, "utf8")).toBe("opened v2");
+  } finally {
+    await close();
+  }
+});
+
 test("safe mode loads no mods and no theme.css, and says so", async () => {
   const home = mkdtempSync(join(tmpdir(), "ngb-home-"));
   writeDice(home);
