@@ -10,6 +10,11 @@ import type { Services } from "@/services";
 import { commandRuleFor } from "@/shared/approval-rules";
 import type { Bot, EventIcon } from "@/shared/types";
 
+/** How a message to a teammate went: answered, or (with a note for the sender) queued or refused. */
+export type Delegated =
+  | { status: "replied"; reply: string }
+  | { status: "queued" | "refused"; note: string };
+
 export type Run = {
   bot: Bot;
   conversationId: string;
@@ -18,7 +23,7 @@ export type Run = {
   /** Bots waiting on this one's reply (they asked it for something). */
   waitingOnMe: string[];
   /** Hands a message to a teammate and resolves with their reply. */
-  delegate: (to: Bot, message: string) => Promise<string>;
+  delegate: (to: Bot, message: string) => Promise<Delegated>;
   /** Notes that this task bot reported to its chief during the turn. */
   markReported: () => void;
   /** Starts another bot's turn in its own chat without waiting for it. */
@@ -485,12 +490,19 @@ export function createTools(services: Services, run: Run): ToolSet {
           detail: message,
           targetBotId: target.id,
         });
-        const reply = await run.delegate(target, message);
+        // A task bot messaging its chief has reported, so its turn's end isn't relayed again.
+        if (bot.task?.chiefId === target.id) {
+          run.markReported();
+        }
+        const result = await run.delegate(target, message);
+        if (result.status !== "replied") {
+          return result.note;
+        }
         event("message-in", `Message from ${target.name}`, {
-          detail: reply,
+          detail: result.reply,
           targetBotId: target.id,
         });
-        return reply || `${target.name} didn't reply.`;
+        return result.reply || `${target.name} didn't reply.`;
       },
     }),
   };

@@ -185,19 +185,41 @@ function BotMessageBody({ item }: { item: BotAuthored }) {
   }
 }
 
-/** In groups, and when another bot drops into a direct chat, bubbles carry a name and mark. */
+/**
+ * In groups, bubbles carry a name and, like Messages, an avatar beside the last
+ * one in a run. When another bot drops into a direct chat (a task bot reporting
+ * to its chief), it stays in line with the chat's own bot and is named with a
+ * small mark instead, so the left edge doesn't zigzag.
+ */
 function BotMessage({
   item,
   labelled,
+  inline,
   showName,
   showAvatar,
 }: {
   item: BotAuthored;
   labelled: boolean;
+  inline: boolean;
   showName: boolean;
   showAvatar: boolean;
 }) {
   const bot = useAuthor(item.botId);
+  if (inline) {
+    return (
+      <div className="flex flex-col">
+        {showName && bot ? (
+          <span className="text-fg-3 mb-1 ml-3 flex items-center gap-1.5 text-[11.5px]">
+            <MarkGlyph mark={bot.mark} size={14} />
+            {bot.name}
+          </span>
+        ) : null}
+        <div className="flex">
+          <BotMessageBody item={item} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={cx("flex flex-col", labelled && "pl-9")}>
       {showName && bot ? (
@@ -240,6 +262,7 @@ function TimelineItem({
       const labelled = item.botId !== directBotId;
       return (
         <BotMessage
+          inline={directBotId !== null}
           item={item}
           labelled={labelled}
           showAvatar={labelled && nextAuthor !== item.botId}

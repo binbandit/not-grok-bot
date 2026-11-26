@@ -3,7 +3,7 @@ import { buildHistory, withTrigger } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
 import { buildInstructions } from "@/agent/instructions";
 import { createProjectTools } from "@/agent/project-tools";
-import type { Run } from "@/agent/tools";
+import type { Delegated, Run } from "@/agent/tools";
 import { createTools } from "@/agent/tools";
 import type { Job, LoggedJob } from "@/agent/turns";
 import { createTurnLog } from "@/agent/turns";
@@ -311,11 +311,12 @@ export function createRunner(services: Services) {
     message: string,
     signal: AbortSignal,
     chain: string[]
-  ) {
+  ): Promise<Delegated> {
     if (chain.length > MAX_DELEGATION_DEPTH) {
-      return Promise.resolve(
-        `${to.name} is busy with a chain of hand-offs. Finish this yourself or ask the human.`
-      );
+      return Promise.resolve({
+        status: "refused",
+        note: `${to.name} is busy with a chain of hand-offs. Finish this yourself or ask the human.`,
+      });
     }
     const conversationId = directConversationId(to.id);
     chat.post({
@@ -333,13 +334,14 @@ export function createRunner(services: Services) {
       enqueue({
         botId: to.id,
         conversationId,
-        kind: "wake",
-        trigger: `[${from.name} sent you the message above while you were busy. Handle it now, then send ${from.name} your answer with message_bot.]`,
+        kind: "message",
+        trigger: `[${from.name} sent you the message above while you were busy. If what you've done since already answers it, end your turn without replying. Otherwise handle it now and send ${from.name} your answer with message_bot.]`,
         hops: 0,
       });
-      return Promise.resolve(
-        `${to.name} is busy right now. Your message is queued and they'll message you back when they get to it. Carry on with your own work.`
-      );
+      return Promise.resolve({
+        status: "queued",
+        note: `${to.name} is busy right now. Your message is queued and they'll message you back if it still needs an answer. Carry on with your own work, or end your turn.`,
+      });
     }
     const trigger = `[${from.name} just sent you the message above and is waiting on your reply. Earlier messages in this chat are already handled. Do what this one asks yourself, then answer in one short message. Don't hand the work back to them.]`;
     // Stops when the asking bot stops, or when the human hits Stop in this bot's chat.
@@ -347,17 +349,13 @@ export function createRunner(services: Services) {
     signal.addEventListener("abort", () => controller.abort(), { once: true });
     busy.add(to.id);
     running.set(to.id, { conversationId, controller });
-    return execute(
-      to,
-      conversationId,
-      trigger,
-      controller.signal,
-      chain
-    ).finally(() => {
-      running.delete(to.id);
-      busy.delete(to.id);
-      void drain(to.id);
-    });
+    return execute(to, conversationId, trigger, controller.signal, chain)
+      .then((reply): Delegated => ({ status: "replied", reply }))
+      .finally(() => {
+        running.delete(to.id);
+        busy.delete(to.id);
+        void drain(to.id);
+      });
   }
 
   async function drain(botId: string) {

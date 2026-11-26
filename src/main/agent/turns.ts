@@ -7,7 +7,11 @@ import type { Store } from "@/store";
 export type Job = {
   botId: string;
   conversationId: string;
-  kind: "user" | "routine" | "mention" | "intro" | "wake";
+  /**
+   * Why the bot is taking a turn. "wake" is an assignment or a report to act
+   * on; "message" is a teammate's message that arrived while the bot was busy.
+   */
+  kind: "user" | "routine" | "mention" | "intro" | "wake" | "message";
   /** Appended to the history as the latest user turn. */
   trigger: string | null;
   hops: number;

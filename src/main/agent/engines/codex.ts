@@ -50,7 +50,7 @@ memories = false
 
 /** Added to every bot's instructions: Codex still offers a few tools of its own. */
 const CODEX_RULES =
-  "Act only through the tools you're given here. Don't spawn sub-agents or use apply_patch: write files with write_file or edit_file, and run commands with run_command.";
+  "Act only through the tools you're given here. Don't spawn sub-agents or use apply_patch: write files with write_file or edit_file, and run commands with run_command. Codex's read-only sandbox only limits Codex's own built-in tools; it doesn't apply to yours, so never call your workspace read-only. Your tools can write in your folder, and run_command can run git and your project's commands (the human approves when needed). Never sleep, wait or poll for a teammate: end your turn, and their reply arrives as a new message.";
 
 const codexContent = (part: ToolPart) =>
   part.type === "text"
