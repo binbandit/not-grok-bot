@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createTerminal } from "@/computer/terminal";
 
 const terminal = createTerminal(() => undefined);
@@ -31,4 +33,19 @@ test("stopping the run kills the command", async () => {
     signal: controller.signal,
   });
   expect(Date.now() - started).toBeLessThan(3000);
+});
+
+test("a command asked for after Stop never starts", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ngb-terminal-"));
+  const seen: string[] = [];
+  const watched = createTerminal((entry) => seen.push(entry.command));
+  await expect(
+    watched.run("bot", "touch started", {
+      ...options,
+      cwd: folder,
+      signal: AbortSignal.abort(),
+    })
+  ).rejects.toThrow("stopped");
+  expect(existsSync(join(folder, "started"))).toBe(false);
+  expect(seen).toEqual([]);
 });

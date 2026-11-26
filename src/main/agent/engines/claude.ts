@@ -339,6 +339,9 @@ export function createClaudeEngine() {
       const server = await botServer(request.tools, request.signal, (name) => {
         waitingOnHuman ||= request.endsTurn.includes(name);
       });
+      // A Stop during that await has already fired, so the listener below
+      // would never hear it and the query would start anyway.
+      request.signal.throwIfAborted();
       const controller = new AbortController();
       const abort = () => controller.abort();
       request.signal.addEventListener("abort", abort, { once: true });

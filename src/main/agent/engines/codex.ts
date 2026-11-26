@@ -319,6 +319,8 @@ export function createCodexEngine(home: string, version: string) {
     request.signal.addEventListener("abort", interrupt, { once: true });
     // From here on the thread detaches however it ends, even if no turn starts.
     try {
+      // A Stop while the thread started came before the listener; no turn then.
+      request.signal.throwIfAborted();
       const { turn } = await codex.request("turn/start", {
         threadId: thread.id,
         input: [

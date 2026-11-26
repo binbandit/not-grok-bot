@@ -1,5 +1,10 @@
 // A minimal MCP server over stdio with one tool, `echo`, for the connector test.
+// With --slow it takes a moment to list its tools, like a server that's
+// slow to start, so a turn can be stopped while it's still getting ready.
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const LIST_DELAY_MS = process.argv.includes("--slow") ? 1500 : 0;
 
 const send = (message) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -28,10 +33,13 @@ const handlers = {
   }),
 };
 
-createInterface({ input: process.stdin }).on("line", (line) => {
+createInterface({ input: process.stdin }).on("line", async (line) => {
   const message = JSON.parse(line);
   if (message.id === undefined) {
     return; // A notification, e.g. notifications/initialized.
+  }
+  if (message.method === "tools/list") {
+    await sleep(LIST_DELAY_MS);
   }
   const handler = handlers[message.method];
   send(

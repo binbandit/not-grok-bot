@@ -40,6 +40,10 @@ export async function runTool(
   if (!tool.execute) {
     return failed("This tool can't be run here.");
   }
+  // An engine can still call a tool as Stop lands; nothing starts after it.
+  if (signal.aborted) {
+    return failed("The turn was stopped, so this didn't run.");
+  }
   const schema = asSchema(tool.inputSchema);
   const parsed = schema.validate
     ? await schema.validate(input)

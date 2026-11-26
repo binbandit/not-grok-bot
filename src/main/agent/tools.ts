@@ -282,6 +282,8 @@ export function createTools(services: Services, run: Run): ToolSet {
         if (!allowed) {
           return "The human did not approve this command. Don't retry it; find another way or ask them.";
         }
+        // A rule allows without waiting, so a Stop that came first is checked here.
+        signal.throwIfAborted();
         event(
           "terminal",
           `Ran ${command.length > 60 ? `${command.slice(0, 57)}…` : command}`

@@ -42,6 +42,13 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
     command: string,
     options: { cwd: string; timeoutMs: number; signal?: AbortSignal }
   ) {
+    // An abort that already fired won't fire again for the listener below, so
+    // a command asked for after Stop must not start at all.
+    if (options.signal?.aborted) {
+      return Promise.reject(
+        new Error("The turn was stopped, so the command didn't run.")
+      );
+    }
     const entry: TerminalEntry = {
       id: randomUUID(),
       botId,

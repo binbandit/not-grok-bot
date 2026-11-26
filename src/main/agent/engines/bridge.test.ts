@@ -6,6 +6,20 @@ import { runTool, transcript } from "@/agent/engines/bridge";
 const { signal } = new AbortController();
 
 describe("runTool", () => {
+  test("a tool called after Stop doesn't run", async () => {
+    let ran = false;
+    const command = tool({
+      inputSchema: z.object({}),
+      execute: () => {
+        ran = true;
+        return "done";
+      },
+    });
+    const outcome = await runTool(command, {}, "call-0", AbortSignal.abort());
+    expect(outcome.isError).toBe(true);
+    expect(ran).toBe(false);
+  });
+
   test("validates input, then renders text, JSON and images", async () => {
     const screenshot = tool({
       description: "Look at the screen",

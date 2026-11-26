@@ -118,6 +118,8 @@ export function createProviderTurns(store: Store, chat: Chat) {
         model,
         progress.partway ? PARTWAY_NOTE : null
       );
+      // A Stop while connectors loaded fired before any engine could hear it.
+      turn.signal.throwIfAborted();
       const tools = noticing(request.tools, () => {
         progress.partway = true;
       });

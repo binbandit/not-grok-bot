@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ElectronApplication } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { launchApp, onboard } from "./helpers";
 
@@ -18,6 +18,7 @@ import { launchApp, onboard } from "./helpers";
 const FAKE_BIN = join(import.meta.dirname, "fake-claude");
 const COMMAND_FILE = /\.command$/u;
 const THOUGHT_FOR = /^Thought for (?:a moment|\d+s)$/u;
+const STOPPED = / stopped$/u;
 const PLAN_LIMIT =
   /^Your Claude plan's limit is reached\. It resets (?:at|tomorrow at) \d{1,2}:\d{2}/u;
 
@@ -37,14 +38,36 @@ async function installFakeClaude(app: ElectronApplication, state: string) {
   );
 }
 
-/** The effort flag on the fake's latest turn, if it had one. */
-function lastEffort(state: string) {
-  const runs = readFileSync(join(state, "calls.jsonl"), "utf8")
+/** The arguments of each turn the fake ran (not `auth` or model listing). */
+function turns(state: string) {
+  const calls = join(state, "calls.jsonl");
+  if (!existsSync(calls)) {
+    return [];
+  }
+  return readFileSync(calls, "utf8")
     .trim()
     .split("\n")
     .map((line) => (JSON.parse(line) as { args: string[] }).args)
     .filter((args) => args.includes("--include-partial-messages"));
-  return runs.at(-1)?.find((arg) => arg.startsWith("--effort="));
+}
+
+/** The effort flag on the fake's latest turn, if it had one. */
+const lastEffort = (state: string) =>
+  turns(state)
+    .at(-1)
+    ?.find((arg) => arg.startsWith("--effort="));
+
+type Bridge = {
+  ngb: { invoke: (method: string, ...args: unknown[]) => Promise<unknown> };
+};
+
+/** Calls the app's API the way its window does. */
+function invoke<T>(page: Page, method: string, ...args: unknown[]) {
+  return page.evaluate(
+    ([name, rest]) =>
+      (globalThis as unknown as Bridge).ngb.invoke(name, ...rest),
+    [method, args] as const
+  ) as Promise<T>;
 }
 
 test("Claude: sign in through Terminal, think at a chosen effort, and hear plainly when the plan runs out", async () => {
@@ -170,6 +193,53 @@ test("Claude: a login that ran out sends the human to sign in again", async () =
     await expect(
       page.getByRole("button", { name: "Sign in", exact: true })
     ).toBeVisible();
+  } finally {
+    await close();
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("Claude: a turn stopped while it's getting ready never starts", async () => {
+  const { app, page, gateway, close } = await launchApp();
+  const state = mkdtempSync(join(tmpdir(), "ngb-fake-claude-"));
+  try {
+    writeFileSync(join(state, "signed-in"), "");
+    await onboard(page, gateway.url);
+    await installFakeClaude(app, state);
+    // A connector that's slow to list its tools holds the turn in preparation.
+    const connector = await invoke<{ id: string }>(
+      page,
+      "saveConnector",
+      null,
+      {
+        name: "Slow echo",
+        description: "",
+        kind: "stdio",
+        command: "node",
+        args: [join(import.meta.dirname, "echo-mcp.mjs"), "--slow"],
+        env: {},
+      }
+    );
+    await page.getByRole("button", { name: "Details" }).click();
+    await page
+      .getByRole("combobox", { name: "Thinks with" })
+      .selectOption("claude");
+    await page.getByRole("switch", { name: "Slow echo" }).click();
+    await expect(
+      page.getByRole("switch", { name: "Slow echo" })
+    ).toHaveAttribute("aria-checked", "true");
+    expect(connector.id).toBeTruthy();
+
+    const timeline = page.getByTestId("timeline");
+    await page.getByTestId("composer").fill("Hello");
+    await page.getByTestId("composer").press("Enter");
+    await page.getByRole("button", { name: "Stop" }).click();
+    // The turn says it stopped once its connectors are in; a query started then
+    // would have reached the fake within this second.
+    await expect(timeline.getByText(STOPPED)).toBeVisible();
+    await page.waitForTimeout(1000);
+    expect(turns(state)).toEqual([]);
+    await expect(timeline.getByText("Hello from Claude.")).toHaveCount(0);
   } finally {
     await close();
     rmSync(state, { recursive: true, force: true });
