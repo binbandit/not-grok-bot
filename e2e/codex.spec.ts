@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import type { ElectronApplication } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { launchApp } from "./helpers";
@@ -44,16 +44,8 @@ async function catchOpenedPages(app: ElectronApplication) {
 }
 
 test("a bot thinks with a ChatGPT plan through Codex", async () => {
-  const { app, page, dataDir, restart, close } = await launchApp({
-    // The fake comes first on PATH, and NGB_KEEP_PATH stops the app swapping in
-    // the login shell's PATH, where a real `codex` may come first.
-    env: {
-      PATH: [join(import.meta.dirname, "fake-codex"), process.env.PATH].join(
-        delimiter
-      ),
-      NGB_KEEP_PATH: "1",
-    },
-  });
+  // launchApp puts the fake Codex first on PATH.
+  const { app, page, dataDir, restart, close } = await launchApp();
   const codexHome = join(dataDir, "Codex");
   try {
     const openedPages = await catchOpenedPages(app);

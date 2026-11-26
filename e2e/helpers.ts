@@ -1,11 +1,20 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { _electron as electron, expect } from "@playwright/test";
 import { startMockGateway } from "./mock-gateway";
 
 const MODEL_FIELD = /gpt-5.4-mini/u;
+/**
+ * Onboarding looks for Claude Code, Codex and Copilot CLI, so the fakes come
+ * first on PATH (signed out until a test signs them in) and the real ones on
+ * this Mac never start. NGB_KEEP_PATH keeps the login shell's PATH from
+ * putting the real ones back in front.
+ */
+const FAKE_APPS = ["fake-claude", "fake-codex", "fake-copilot"].map((dir) =>
+  join(import.meta.dirname, dir)
+);
 const CONNECTED = /Connected · replied “ready”/u;
 
 /**
@@ -21,12 +30,17 @@ export async function launchApp({
   const dataDir = mkdtempSync(join(tmpdir(), "ngb-e2e-"));
   // Never the real ~/.config/not-grok-bot. Inside dataDir, so it goes with it.
   const { NGB_HOME: home = join(dataDir, "home") } = env;
+  const fakeClaude = join(dataDir, "fake-claude");
+  mkdirSync(fakeClaude);
   const start = async () => {
     const app = await electron.launch({
       args: ["."],
       // NGB_BACKGROUND keeps test windows from taking focus away from whoever is using the Mac.
       env: {
         ...process.env,
+        PATH: [...FAKE_APPS, process.env.PATH].join(delimiter),
+        NGB_KEEP_PATH: "1",
+        FAKE_CLAUDE_DIR: fakeClaude,
         NGB_BACKGROUND: "1",
         NGB_HOME: home,
         NGB_SAFE_MODE: "0",
@@ -63,6 +77,8 @@ export async function launchApp({
 export async function onboard(page: Page, gatewayUrl: string) {
   await page.getByRole("button", { name: "Get started" }).click();
   await page.getByPlaceholder("Your name").fill("Sam");
+  // Onboarding may start on a plan it found on this Mac; these tests use the gateway.
+  await page.getByRole("button", { name: "AI gateway", exact: true }).click();
   await page.getByRole("button", { name: "Custom" }).click();
   await page
     .getByPlaceholder("https://your-gateway.example.com/v1")

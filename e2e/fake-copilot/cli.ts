@@ -77,10 +77,10 @@ if (!process.argv.includes("--stdio")) {
   process.exit(2);
 }
 
-/** Read once at startup, as real Copilot does. */
+/** Read once at startup, as real Copilot does. FAKE_COPILOT_USER starts signed in, like a `gh` login. */
 const signedInAs = existsSync(LOGIN)
   ? (JSON.parse(readFileSync(LOGIN, "utf8")) as { login: string }).login
-  : null;
+  : (process.env.FAKE_COPILOT_USER ?? null);
 
 const EFFORTS = ["low", "medium", "high"];
 const MODELS = [
@@ -339,6 +339,14 @@ async function runTurn(session: Session, prompt: string) {
       toolRequests: [],
     });
   }
+  // The call that carried the prompt costs a premium request (its model's multiplier).
+  emit(session.id, "assistant.usage", {
+    model: "gpt-fake",
+    inputTokens: 900,
+    outputTokens: 100,
+    cost: 1,
+    initiator: "user",
+  });
   emit(session.id, "assistant.turn_end", { turnId: "1" });
   finish();
 }

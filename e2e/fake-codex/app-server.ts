@@ -223,7 +223,12 @@ async function reason(
   });
 }
 
-const signedIn = () => existsSync(AUTH);
+/** FAKE_CODEX_SIGNED_IN starts signed in, for tests that need it before the app's first look. */
+const signedIn = () =>
+  existsSync(AUTH) || process.env.FAKE_CODEX_SIGNED_IN === "1";
+/** The tokens each reply "uses", and when the plan's five-hour window resets (Unix seconds). */
+const TOKENS_PER_REPLY = { input: 1200, output: 300 };
+const WINDOW_RESETS_AT = Math.floor(Date.now() / 60_000 + 150) * 60;
 const threads = new Set<string>();
 const interrupted = new Set<string>();
 
@@ -285,6 +290,31 @@ async function play(
     ...at,
     item: { ...item, text: reply },
     completedAtMs: Date.now(),
+  });
+  // Like real Codex: the thread's tokens so far, then the account's limits.
+  const used = {
+    totalTokens: TOKENS_PER_REPLY.input + TOKENS_PER_REPLY.output,
+    inputTokens: TOKENS_PER_REPLY.input,
+    cachedInputTokens: 0,
+    cacheWriteInputTokens: 0,
+    outputTokens: TOKENS_PER_REPLY.output,
+    reasoningOutputTokens: 0,
+  };
+  notify("thread/tokenUsage/updated", {
+    ...at,
+    tokenUsage: { total: used, last: used, modelContextWindow: null },
+  });
+  notify("account/rateLimits/updated", {
+    rateLimits: {
+      limitId: "codex",
+      limitName: null,
+      primary: {
+        usedPercent: 42,
+        windowDurationMins: 300,
+        resetsAt: WINDOW_RESETS_AT,
+      },
+      secondary: null,
+    },
   });
   finish("completed");
 }
