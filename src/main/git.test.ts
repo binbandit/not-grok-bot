@@ -5,20 +5,27 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  changesSince,
+  commitsBehind,
   createWorktree,
+  forkPoint,
   hasNewCommits,
   inspectRepo,
   isMergedLocally,
+  MergeConflictError,
+  mergeInProgress,
   mergeIntoBase,
   openPullRequest,
   pullRequestState,
   removeWorktree,
+  updateBranch,
 } from "@/git";
 import { taskSlug } from "@/projects";
 
@@ -33,6 +40,23 @@ const git = (cwd: string, ...args: string[]) =>
   ).trim();
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** A new repo on main with one committed file. */
+function initRepo(name: string, file: string, content: string) {
+  const path = join(scratch, name);
+  execFileSync("git", ["init", "-q", "-b", "main", path]);
+  writeFileSync(join(path, file), content);
+  git(path, "add", ".");
+  git(path, "commit", "-qm", "init");
+  return path;
+}
+
+/** Writes a file and commits it. */
+function commitFile(cwd: string, file: string, content: string) {
+  writeFileSync(join(cwd, file), content);
+  git(cwd, "add", file);
+  git(cwd, "commit", "-qm", `edit ${file}`);
+}
 
 test("a task branch counts as merged only once its own work lands on the base branch", async () => {
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
@@ -156,6 +180,120 @@ test("merging a task branch locally checks the checkout first and backs out of c
   expect(await isMergedLocally(local, "ngb/edit-notes", "main", true)).toBe(
     true
   );
+});
+
+test("a task branch counts how far main has moved on, and updating brings it level", async () => {
+  const local = initRepo("behind", "notes.md", "one\n");
+  const tree = join(scratch, "worktrees", "behind-task");
+  await createWorktree(local, "ngb/behind-task", "main", tree);
+  expect(await commitsBehind(tree, "main")).toBe(0);
+  expect(await updateBranch(tree, "main")).toEqual({ kind: "current" });
+
+  commitFile(local, "a.md", "a\n");
+  commitFile(local, "b.md", "b\n");
+  expect(await commitsBehind(tree, "main")).toBe(2);
+
+  // Nothing of its own yet: the branch fast-forwards and still has no work to merge.
+  expect(await updateBranch(tree, "main")).toEqual({
+    kind: "merged",
+    from: "main",
+    commits: 2,
+  });
+  expect(git(tree, "rev-parse", "HEAD")).toBe(git(local, "rev-parse", "main"));
+  expect(await hasNewCommits(tree, "main")).toBe(false);
+
+  commitFile(tree, "task.md", "task\n");
+  commitFile(local, "c.md", "c\n");
+  writeFileSync(join(tree, "task.md"), "half done\n");
+  await expect(updateBranch(tree, "main")).rejects.toThrow("uncommitted");
+  git(tree, "checkout", "--", "task.md");
+
+  // With work of its own, main comes in as a merge commit and the work stays.
+  expect(await updateBranch(tree, "main")).toMatchObject({
+    kind: "merged",
+    commits: 1,
+  });
+  expect(
+    git(tree, "rev-list", "--parents", "-n1", "HEAD").split(" ")
+  ).toHaveLength(3);
+  expect(readFileSync(join(tree, "c.md"), "utf8")).toBe("c\n");
+  expect(await commitsBehind(tree, "main")).toBe(0);
+  expect(await hasNewCommits(tree, "main")).toBe(true);
+  // A review starts where the branch last met main, so main's own files don't show up as the task's.
+  const fork = await forkPoint(tree, "main");
+  expect(fork).toBe(git(local, "rev-parse", "main"));
+  const changes = await changesSince(tree, fork ?? "");
+  expect(changes.files.map((file) => file.path)).toEqual(["task.md"]);
+});
+
+test("with a remote, updating fetches and merges origin's base", async () => {
+  const origin = join(scratch, "behind-origin.git");
+  const upstream = join(scratch, "behind-upstream");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  const clone = initRepo("behind-clone", "notes.md", "one\n");
+  git(clone, "remote", "add", "origin", origin);
+  git(clone, "push", "-q", "origin", "main");
+  const tree = join(scratch, "worktrees", "behind-remote");
+  await createWorktree(clone, "ngb/behind-remote", "main", tree);
+
+  // Someone else lands work on origin; this clone hasn't fetched it.
+  execFileSync("git", ["clone", "-q", origin, upstream]);
+  commitFile(upstream, "theirs.md", "theirs\n");
+  git(upstream, "push", "-q", "origin", "main");
+  expect(await commitsBehind(tree, "main")).toBe(0);
+
+  expect(await updateBranch(tree, "main")).toEqual({
+    kind: "merged",
+    from: "origin/main",
+    commits: 1,
+  });
+  expect(readFileSync(join(tree, "theirs.md"), "utf8")).toBe("theirs\n");
+});
+
+test("a conflicting update stays in progress until it's resolved, or backs out cleanly", async () => {
+  const local = initRepo("clash", "notes.md", "one\n");
+  const tree = join(scratch, "worktrees", "clash-task");
+  await createWorktree(local, "ngb/clash-task", "main", tree);
+  commitFile(tree, "notes.md", "two\n");
+  const work = git(tree, "rev-parse", "HEAD");
+  commitFile(local, "notes.md", "three\n");
+
+  const refused = await mergeIntoBase(
+    local,
+    "ngb/clash-task",
+    "main",
+    "Merge"
+  ).catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(MergeConflictError);
+  expect((refused as MergeConflictError).files).toEqual(["notes.md"]);
+
+  expect(await updateBranch(tree, "main")).toEqual({
+    kind: "conflicts",
+    from: "main",
+    commits: 1,
+    files: ["notes.md"],
+  });
+  expect(await mergeInProgress(tree)).toEqual(["notes.md"]);
+  await expect(updateBranch(tree, "main")).rejects.toThrow(
+    "already in progress"
+  );
+
+  // Backing out returns the branch to exactly where it was.
+  git(tree, "merge", "--abort");
+  expect(await mergeInProgress(tree)).toBeNull();
+  expect(git(tree, "rev-parse", "HEAD")).toBe(work);
+  expect(git(tree, "status", "--porcelain")).toBe("");
+
+  // Resolving and committing finishes the update, and then the branch merges.
+  await updateBranch(tree, "main");
+  writeFileSync(join(tree, "notes.md"), "two\nthree\n");
+  git(tree, "add", "notes.md");
+  expect(await mergeInProgress(tree)).toEqual([]);
+  git(tree, "commit", "-q", "--no-edit");
+  expect(await mergeInProgress(tree)).toBeNull();
+  expect(await commitsBehind(tree, "main")).toBe(0);
+  await mergeIntoBase(local, "ngb/clash-task", "main", "Merge clash-task");
+  expect(readFileSync(join(local, "notes.md"), "utf8")).toBe("two\nthree\n");
 });
 
 test("taskSlug turns a task into a short branch-safe name", () => {

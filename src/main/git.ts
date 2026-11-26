@@ -27,6 +27,43 @@ const succeeds = (promise: Promise<unknown>) =>
     () => false
   );
 
+/** The tail of a git error, which is where it says what went wrong. */
+const failure = (error: unknown) =>
+  error instanceof Error
+    ? error.message.split("\n").slice(-3).join(" ")
+    : String(error);
+
+/**
+ * The base a task branch keeps up with: origin's copy when the repo has one
+ * (that's where pull requests merge), otherwise the local branch.
+ */
+async function baseRef(cwd: string, base: string) {
+  return (await refExists(cwd, `refs/remotes/origin/${base}`))
+    ? `origin/${base}`
+    : base;
+}
+
+/** Files git stopped on because both sides changed them, while a merge is underway. */
+const conflictedFiles = (cwd: string) =>
+  git(cwd, ["diff", "--name-only", "--diff-filter=U"]).then(
+    (names) => (names ? names.split("\n") : []),
+    () => []
+  );
+
+/** A task branch and its base changed the same lines, so nothing was merged. */
+export class MergeConflictError extends Error {
+  readonly files: string[];
+
+  constructor(
+    message: string,
+    { files, ...options }: ErrorOptions & { files: string[] }
+  ) {
+    super(message, options);
+    this.name = "MergeConflictError";
+    this.files = files;
+  }
+}
+
 /** Reads a folder as a repo: its top level, a display name, and the branch work should branch from. */
 export async function inspectRepo(path: string) {
   const root = await git(path, ["rev-parse", "--show-toplevel"]).catch(() => {
@@ -74,11 +111,7 @@ export async function createWorktree(
 ) {
   // Best effort: an offline or remote-less repo still works from the local base.
   await git(repo, ["fetch", "origin", base], 20_000).catch(() => undefined);
-  const from = (await succeeds(
-    git(repo, ["rev-parse", "--verify", "--quiet", `origin/${base}`])
-  ))
-    ? `origin/${base}`
-    : base;
+  const from = await baseRef(repo, base);
   // No upstream: a bare `git pull` in the worktree must not drag in base-branch commits.
   await git(repo, ["worktree", "add", "--no-track", "-b", branch, path, from]);
   return git(path, ["rev-parse", "HEAD"]);
@@ -142,6 +175,90 @@ export async function isMergedLocally(
   );
 }
 
+/** How many commits the base has that the worktree's branch doesn't have yet. */
+export async function commitsBehind(worktree: string, base: string) {
+  const range = `HEAD..${await baseRef(worktree, base)}`;
+  const count = await git(worktree, ["rev-list", "--count", range]).catch(
+    () => "0"
+  );
+  return Number(count) || 0;
+}
+
+/**
+ * The last commit the worktree's branch shares with its base, which is where
+ * its own changes start. Merging the base in moves it forward. Null if git
+ * can't tell (the base is gone, say).
+ */
+export async function forkPoint(worktree: string, base: string) {
+  const ref = await baseRef(worktree, base);
+  return git(worktree, ["merge-base", "HEAD", ref]).catch(() => null);
+}
+
+/** The files still in conflict when a merge is underway in the worktree, or null when none is. */
+export async function mergeInProgress(worktree: string) {
+  return (await refExists(worktree, "MERGE_HEAD"))
+    ? conflictedFiles(worktree)
+    : null;
+}
+
+export type BranchUpdate =
+  | { kind: "current" }
+  | { kind: "merged"; from: string; commits: number }
+  | { kind: "conflicts"; from: string; commits: number; files: string[] };
+
+/**
+ * Merges the latest base into the worktree's branch: origin's copy, freshly
+ * fetched, when there's a remote. It refuses while anything is uncommitted or
+ * half merged, so no work in progress can be lost. A merge that stops on
+ * conflicts stays in progress, to be resolved and committed (or aborted).
+ */
+export async function updateBranch(
+  worktree: string,
+  base: string
+): Promise<BranchUpdate> {
+  if (await mergeInProgress(worktree)) {
+    throw new Error(
+      "A merge is already in progress here. Resolve and commit it (git commit --no-edit), or back out with git merge --abort."
+    );
+  }
+  if (await git(worktree, ["status", "--porcelain", "--untracked-files=no"])) {
+    throw new Error(
+      "There are uncommitted changes. Commit them first, then update."
+    );
+  }
+  if (await remoteUrl(worktree)) {
+    await git(worktree, ["fetch", "origin", base], 60_000).catch(
+      (error: unknown) => {
+        throw new Error(`Couldn't fetch ${base}: ${failure(error)}`, {
+          cause: error,
+        });
+      }
+    );
+  }
+  const from = await baseRef(worktree, base);
+  const commits = Number(
+    await git(worktree, ["rev-list", "--count", `HEAD..${from}`])
+  );
+  if (commits === 0) {
+    return { kind: "current" };
+  }
+  try {
+    // --ff overrides a merge.ff setting: fast-forward when there's no work yet, else a merge commit.
+    await git(worktree, ["merge", "--ff", "--no-edit", from]);
+    return { kind: "merged", from, commits };
+  } catch (error) {
+    const files = await conflictedFiles(worktree);
+    if (files.length > 0) {
+      return { kind: "conflicts", from, commits, files };
+    }
+    // Anything else (a hook, commit signing, an untracked file in the way) backs out entirely.
+    await git(worktree, ["merge", "--abort"]).catch(() => undefined);
+    throw new Error(`The merge didn't go through: ${failure(error)}`, {
+      cause: error,
+    });
+  }
+}
+
 /** True when the worktree has no uncommitted or untracked changes. */
 export async function isClean(worktree: string) {
   return (await git(worktree, ["status", "--porcelain"])) === "";
@@ -186,10 +303,10 @@ export async function openPullRequest(
     throw new Error(`The branch has no commits ahead of ${base} yet.`);
   }
   await git(worktree, ["push", "-u", "origin", branch], 120_000).catch(
-    (error: Error) => {
-      throw new Error(
-        `Couldn't push the branch: ${error.message.split("\n").slice(-3).join(" ")}`
-      );
+    (error: unknown) => {
+      throw new Error(`Couldn't push the branch: ${failure(error)}`, {
+        cause: error,
+      });
     }
   );
   try {
@@ -214,11 +331,9 @@ export async function openPullRequest(
     );
     return stdout.trim().split("\n").pop() ?? "";
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `gh couldn't open the pull request: ${detail.split("\n").slice(-3).join(" ")}`,
-      { cause: error }
-    );
+    throw new Error(`gh couldn't open the pull request: ${failure(error)}`, {
+      cause: error,
+    });
   }
 }
 
@@ -268,7 +383,8 @@ export async function changesSince(
 
 /**
  * Merges a task branch into the base branch in the main checkout. Refuses when
- * the checkout has other work in progress, and backs out cleanly on conflicts.
+ * the checkout has other work in progress, and backs out cleanly on conflicts
+ * (throwing a MergeConflictError that names the files).
  */
 export async function mergeIntoBase(
   repo: string,
@@ -290,24 +406,16 @@ export async function mergeIntoBase(
   try {
     await git(repo, ["merge", "--no-ff", "-m", message, branch]);
   } catch (error) {
-    const conflicted = await git(repo, [
-      "diff",
-      "--name-only",
-      "--diff-filter=U",
-    ]).catch(() => "");
+    const files = await conflictedFiles(repo);
     await git(repo, ["merge", "--abort"]).catch(() => undefined);
-    if (conflicted) {
-      throw new Error(
-        `The branch conflicts with ${base} in ${conflicted.split("\n").join(", ")}. Ask the chief to have it rebased.`,
-        {
-          cause: error,
-        }
+    if (files.length > 0) {
+      throw new MergeConflictError(
+        `${branch} conflicts with ${base} in ${files.join(", ")}.`,
+        { cause: error, files }
       );
     }
-    const detail =
-      error instanceof Error
-        ? error.message.split("\n").slice(-3).join(" ")
-        : String(error);
-    throw new Error(`The merge didn't go through: ${detail}`, { cause: error });
+    throw new Error(`The merge didn't go through: ${failure(error)}`, {
+      cause: error,
+    });
   }
 }
