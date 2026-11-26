@@ -1,4 +1,4 @@
-import type { JsonSchema } from "@/mods/ngb";
+import type { JsonSchema } from "@/shared/ngb";
 
 // The rules a mod's files and registrations follow, with the messages an agent
 // reads in status.json when one is broken. Pure, so it's tested without Electron.

@@ -1,6 +1,6 @@
-import type { ModEvents } from "@/mods/ngb";
-import { modBot, modConversation } from "@/mods/views";
 import type { Events } from "@/shared/api";
+import { modBot, modConversation } from "@/shared/mod-views";
+import type { ModEvents } from "@/shared/ngb";
 import type { Bot } from "@/shared/types";
 import type { Store } from "@/store";
 

@@ -24,6 +24,9 @@ import type { Deliver } from "@/mods/events";
 import { createEventFeed } from "@/mods/events";
 import { MOD_EVENTS } from "@/mods/guide";
 import { prepareHome } from "@/mods/home";
+import type { Services } from "@/services";
+import type { Events, ModsInfo } from "@/shared/api";
+import { findBot, modBot, modConversation } from "@/shared/mod-views";
 import type {
   CommandContext,
   ModCommand,
@@ -33,10 +36,7 @@ import type {
   Ngb,
   Setup,
   ToolContext,
-} from "@/mods/ngb";
-import { findBot, modBot, modConversation } from "@/mods/views";
-import type { Services } from "@/services";
-import type { Events, ModsInfo } from "@/shared/api";
+} from "@/shared/ngb";
 import { directConversationId } from "@/store";
 
 // Mods are folders of JavaScript in ~/.config/not-grok-bot/mods, run in the

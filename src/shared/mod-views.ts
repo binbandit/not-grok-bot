@@ -1,4 +1,4 @@
-import type { ModBot, ModConversation } from "@/mods/ngb";
+import type { ModBot, ModConversation } from "@/shared/ngb";
 import type { Bot, Conversation, Project } from "@/shared/types";
 
 // How mods see the team: a small, stable shape instead of the store's own

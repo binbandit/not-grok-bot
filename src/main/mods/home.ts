@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { buildGuide, cssVariables } from "@/mods/guide";
 // Shipped as written: the types mods get are the ones the app is checked against.
-import ngbTypes from "@/mods/ngb.d.ts?raw";
+import ngbTypes from "@/shared/ngb.d.ts?raw";
 // The guide lists the app's real color tokens, read from its stylesheet at build time.
 import appStyles from "../../renderer/src/styles.css?raw";
 

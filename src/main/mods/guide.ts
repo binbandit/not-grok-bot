@@ -1,5 +1,5 @@
 import { toolName } from "@/mods/definitions";
-import type { ModEvents } from "@/mods/ngb";
+import type { ModEvents } from "@/shared/ngb";
 
 // AGENTS.md, the guide Not Grok Bot writes to its home folder on every start:
 // what can be changed, how, and how to check the result. Pure, so tests can

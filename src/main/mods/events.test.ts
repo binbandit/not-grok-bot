@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { addBot } from "@/bots";
 import { createEventFeed } from "@/mods/events";
-import type { ModEvents } from "@/mods/ngb";
 import type { Events } from "@/shared/api";
+import type { ModEvents } from "@/shared/ngb";
 import type { Bot } from "@/shared/types";
 import { directConversationId, openStore } from "@/store";
 
