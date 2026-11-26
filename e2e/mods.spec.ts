@@ -24,8 +24,15 @@ const DICE_MANIFEST = {
 };
 
 const DICE_MOD = `
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+
 /** @param {import("../../ngb").Ngb} ngb */
 export default function setup(ngb) {
+  // Events land in the mod's own data folder, where the test reads them.
+  const log = (line) => appendFileSync(join(ngb.dataDir, "events.log"), line + "\\n");
+  ngb.on("message", ({ from, text }) => log("message " + (from ? from.name : "human") + ": " + text));
+  ngb.on("turn-end", ({ bot, reply }) => log("turn-end " + bot.name + ": " + reply));
   ngb.tool({
     name: "roll",
     description: "Roll a die with the given number of sides.",
@@ -152,6 +159,12 @@ test("a mod's tools, command and panel reach the bots, and its files explain the
     await expect(
       timeline.getByText("Tool said: Chief of Staff rolled a 20-sided die")
     ).toBeVisible();
+    const events = join(home, "data", "dice", "events.log");
+    await expect
+      .poll(() => (existsSync(events) ? readFileSync(events, "utf8") : ""))
+      .toContain(
+        "message human: Roll the dice\nmessage Chief of Staff: Tool said: Chief of Staff rolled a 20-sided die\nturn-end Chief of Staff: Tool said: Chief of Staff rolled a 20-sided die\n"
+      );
 
     // A tool that asks first goes through the usual approval card.
     await send(page, "Wipe the board");
@@ -207,8 +220,8 @@ test("a mod's tools, command and panel reach the bots, and its files explain the
   }
 });
 
-test("theme.css restyles the app as it's saved", async () => {
-  const { page, gateway, home, close } = await launchApp();
+test("theme.css restyles the app as it's saved, and the Modder works where it lives", async () => {
+  const { app, page, gateway, home, close } = await launchApp();
   try {
     await onboard(page, gateway.url);
     const before = await bodyColor(page);
@@ -223,6 +236,27 @@ test("theme.css restyles the app as it's saved", async () => {
     });
     writeFileSync(join(home, "theme.css"), "/* nothing */\n");
     await expect.poll(() => bodyColor(page)).toBe(before);
+
+    // The Modder works in the home folder, so it can edit theme.css and mods.
+    await pickMenu(app, "File", "New Chat");
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Modder" })
+      .click();
+    await expect(
+      page.getByTestId("timeline").getByText("Hi! What should I start on?")
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Computer view" }).click();
+    await page
+      .getByTestId("computer")
+      .getByRole("button", { name: "Files" })
+      .click();
+    await expect(
+      page.getByTestId("computer").getByText("AGENTS.md")
+    ).toBeVisible();
+    await expect(
+      page.getByTestId("computer").getByText("theme.css")
+    ).toBeVisible();
   } finally {
     await close();
   }
