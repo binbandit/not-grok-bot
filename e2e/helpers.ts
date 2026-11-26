@@ -8,14 +8,18 @@ import { startMockGateway } from "./mock-gateway";
 const MODEL_FIELD = /gpt-5.4-mini/u;
 const CONNECTED = /Connected · replied “ready”/u;
 
-/** Launches the built app with a throwaway profile, pointed at a scripted gateway. */
-export async function launchApp() {
+/** Launches the built app with a throwaway profile, pointed at a scripted gateway. `env` adds to its environment. */
+export async function launchApp({
+  env = {},
+}: {
+  env?: Record<string, string>;
+} = {}) {
   const gateway = await startMockGateway();
   const dataDir = mkdtempSync(join(tmpdir(), "ngb-e2e-"));
   const start = async () => {
     const app = await electron.launch({
       args: ["."],
-      env: { ...process.env, NGB_DATA_DIR: dataDir },
+      env: { ...process.env, ...env, NGB_DATA_DIR: dataDir },
     });
     return { app, page: await app.firstWindow() };
   };
@@ -23,6 +27,8 @@ export async function launchApp() {
   return {
     ...session,
     gateway,
+    /** The app's data folder (NGB_DATA_DIR). */
+    dataDir,
     /** Quits and opens the app again on the same profile. */
     async restart() {
       await session.app.close();

@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// `codex` for the e2e tests: put this folder first on PATH. See app-server.ts.
+import "./app-server.ts";

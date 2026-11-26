@@ -5,9 +5,15 @@ import { delimiter, join } from "node:path";
 /**
  * Apps opened from Finder get a bare PATH, so git, gh and MCP servers installed
  * with Homebrew or a version manager would be missing. Borrow the login shell's.
+ * With NGB_KEEP_PATH set, the PATH the app was launched with is kept as is: the
+ * e2e tests put a fake `codex` first, and the login shell would reorder it.
  */
 export function useLoginShellPath() {
-  if (process.platform === "win32" || !existsSync("/bin/zsh")) {
+  if (
+    process.platform === "win32" ||
+    process.env.NGB_KEEP_PATH ||
+    !existsSync("/bin/zsh")
+  ) {
     return;
   }
   try {

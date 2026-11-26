@@ -1,0 +1,341 @@
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+
+// A stand-in for `codex app-server`, so the e2e tests drive the ChatGPT engine
+// without an account or the network. It speaks the same JSON-RPC over stdio, one
+// message per line, for the methods the app uses. Shapes follow `codex
+// app-server generate-ts`, trimmed to the fields that matter here. Replies follow
+// a small script keyed on the latest message, like e2e/mock-gateway.ts. Every
+// request the app sends is logged to $CODEX_HOME/requests.jsonl for the tests.
+
+type Params = Record<string, unknown>;
+type Incoming = {
+  id?: number | string;
+  method?: string;
+  params?: Params;
+  result?: unknown;
+  error?: { message?: string };
+};
+type ContentItem =
+  | { type: "inputText"; text: string }
+  | { type: "inputImage"; imageUrl: string };
+type ToolResult = { contentItems: ContentItem[]; success: boolean };
+type TurnStatus = "completed" | "interrupted" | "failed";
+
+/** What the "model" does with a message: maybe call one tool, then reply. */
+type Plan = {
+  tool?: { name: string; arguments: Record<string, unknown> };
+  reply: (toolOutput: string) => string;
+};
+
+const home = process.env.CODEX_HOME;
+if (!home || process.argv[2] !== "app-server") {
+  process.stderr.write("usage: CODEX_HOME=<dir> codex app-server\n");
+  process.exit(2);
+}
+// Real Codex keeps its ChatGPT credentials in $CODEX_HOME/auth.json too.
+const AUTH = join(home, "auth.json");
+const LOG = join(home, "requests.jsonl");
+const ACCOUNT = { email: "sam@example.com", planType: "plus" };
+const MODELS = [
+  { id: "gpt-fake", displayName: "GPT Fake", hidden: false, isDefault: true },
+  {
+    id: "gpt-fake-mini",
+    displayName: "GPT Fake Mini",
+    hidden: false,
+    isDefault: false,
+  },
+  {
+    id: "gpt-fake-internal",
+    displayName: "GPT Fake Internal",
+    hidden: true,
+    isDefault: false,
+  },
+];
+/** How long sign-in takes, like the browser coming back from auth.openai.com. */
+const SIGN_IN_MS = 300;
+/** The gap between streamed words, so a turn can be interrupted mid-reply. */
+const DELTA_MS = 20;
+const AFTER_SPACE = /(?<= )/u;
+
+/** Splits a turn's input to its latest message (the app sends a whole transcript). */
+const latestOf = (text: string) => text.split("\nLatest:\n").at(-1) ?? text;
+
+function script(latest: string): Plan {
+  const text = latest.toLowerCase();
+  if (text.includes("just added to the team")) {
+    return { reply: () => "Hi! What should I start on?" };
+  }
+  if (text.includes("save a note")) {
+    return {
+      tool: {
+        name: "write_file",
+        arguments: { path: "notes/todo.txt", content: "Buy oat milk\n" },
+      },
+      reply: (output) => `Tool said: ${output}`,
+    };
+  }
+  if (text.includes("coffee")) {
+    return { reply: () => "Coffee it is." };
+  }
+  if (text.includes("pick a drink")) {
+    return {
+      tool: {
+        name: "ask_user",
+        arguments: { question: "Which one?", options: ["Tea", "Coffee"] },
+      },
+      // The app ends the turn after ask_user, so this never reaches the chat.
+      reply: () => "Tea, probably.",
+    };
+  }
+  return { reply: () => "Got it." };
+}
+
+const send = (message: object) =>
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+const notify = (method: string, params: object) => send({ method, params });
+
+let counter = 0;
+const nextId = (prefix: string) => `${prefix}-${++counter}`;
+
+/** Requests this server made of the app (dynamic tool calls), by id. */
+const asked = new Map<number, (message: Incoming) => void>();
+let askedId = 0;
+function ask(method: string, params: object) {
+  const id = askedId++;
+  return new Promise<Incoming>((resolve) => {
+    asked.set(id, resolve);
+    send({ id, method, params });
+  });
+}
+
+const isToolResult = (value: unknown): value is ToolResult =>
+  typeof value === "object" &&
+  value !== null &&
+  "contentItems" in value &&
+  Array.isArray(value.contentItems) &&
+  "success" in value &&
+  typeof value.success === "boolean";
+
+async function callTool(
+  at: { threadId: string; turnId: string },
+  tool: NonNullable<Plan["tool"]>
+): Promise<ToolResult> {
+  const item = {
+    type: "dynamicToolCall",
+    id: nextId("call"),
+    namespace: null,
+    tool: tool.name,
+    arguments: tool.arguments,
+    status: "inProgress",
+    contentItems: null,
+    success: null,
+  };
+  notify("item/started", { ...at, item, startedAtMs: Date.now() });
+  const response = await ask("item/tool/call", {
+    ...at,
+    callId: item.id,
+    namespace: null,
+    tool: tool.name,
+    arguments: tool.arguments,
+  });
+  const result: ToolResult = isToolResult(response.result)
+    ? response.result
+    : {
+        contentItems: [
+          {
+            type: "inputText",
+            text: response.error?.message ?? "The tool call failed.",
+          },
+        ],
+        success: false,
+      };
+  notify("item/completed", {
+    ...at,
+    item: {
+      ...item,
+      status: result.success ? "completed" : "failed",
+      contentItems: result.contentItems,
+      success: result.success,
+    },
+    completedAtMs: Date.now(),
+  });
+  return result;
+}
+
+const signedIn = () => existsSync(AUTH);
+const threads = new Set<string>();
+const interrupted = new Set<string>();
+
+/** Plays one turn: an optional tool call, then a streamed reply. */
+async function play(threadId: string, turnId: string, input: string) {
+  const at = { threadId, turnId };
+  const finish = (status: TurnStatus, error: string | null = null) =>
+    notify("turn/completed", {
+      threadId,
+      turn: {
+        id: turnId,
+        items: [],
+        status,
+        error: error ? { message: error } : null,
+      },
+    });
+  notify("turn/started", {
+    threadId,
+    turn: { id: turnId, items: [], status: "inProgress", error: null },
+  });
+  if (!signedIn()) {
+    finish("failed", "You're not signed in to ChatGPT.");
+    return;
+  }
+  const plan = script(latestOf(input));
+  let output = "";
+  if (plan.tool) {
+    const result = await callTool(at, plan.tool);
+    output = result.contentItems
+      .map((part) => (part.type === "inputText" ? part.text : "[image]"))
+      .join("\n");
+  }
+  const reply = plan.reply(output);
+  const item = {
+    type: "agentMessage",
+    id: nextId("msg"),
+    text: "",
+    phase: null,
+  };
+  notify("item/started", { ...at, item, startedAtMs: Date.now() });
+  for (const word of reply.split(AFTER_SPACE)) {
+    // biome-ignore lint/performance/noAwaitInLoops: streams one word at a time.
+    await sleep(DELTA_MS);
+    if (interrupted.has(turnId)) {
+      finish("interrupted");
+      return;
+    }
+    notify("item/agentMessage/delta", { ...at, itemId: item.id, delta: word });
+  }
+  notify("item/completed", {
+    ...at,
+    item: { ...item, text: reply },
+    completedAtMs: Date.now(),
+  });
+  finish("completed");
+}
+
+const inputText = (input: unknown) =>
+  (Array.isArray(input) ? input : [])
+    .map((part: unknown) =>
+      typeof part === "object" &&
+      part !== null &&
+      "text" in part &&
+      typeof part.text === "string"
+        ? part.text
+        : ""
+    )
+    .join("\n");
+
+let initialized = false;
+
+const handlers: Record<string, (params: Params) => unknown> = {
+  initialize: () => {
+    initialized = true;
+    return {
+      userAgent: "fake-codex/0.0.0",
+      codexHome: home,
+      platformFamily: "unix",
+      platformOs: "macos",
+    };
+  },
+  "account/read": () => ({
+    account: signedIn()
+      ? { type: "chatgpt", ...ACCOUNT, workspaceName: null }
+      : null,
+    userId: null,
+    requiresOpenaiAuth: true,
+    workspaceRouting: null,
+  }),
+  "account/login/start": (params) => {
+    if (params.type !== "chatgpt") {
+      throw new Error(
+        `Only ChatGPT sign-in is faked, not ${String(params.type)}.`
+      );
+    }
+    const loginId = nextId("login");
+    setTimeout(() => {
+      writeFileSync(AUTH, JSON.stringify(ACCOUNT));
+      notify("account/login/completed", {
+        loginId,
+        success: true,
+        error: null,
+        onboardingEntrypoint: null,
+      });
+    }, SIGN_IN_MS);
+    return {
+      type: "chatgpt",
+      loginId,
+      authUrl: `https://auth.openai.com/oauth/authorize?state=${loginId}`,
+    };
+  },
+  "model/list": () => ({ data: MODELS, nextCursor: null }),
+  "thread/start": (params) => {
+    const id = nextId("thread");
+    threads.add(id);
+    return {
+      thread: { id, ephemeral: params.ephemeral === true, turns: [] },
+      model: params.model ?? "gpt-fake",
+      modelProvider: "openai",
+      cwd: params.cwd,
+    };
+  },
+  "turn/start": (params) => {
+    const { threadId } = params;
+    if (typeof threadId !== "string" || !threads.has(threadId)) {
+      throw new Error(`No thread ${String(threadId)}.`);
+    }
+    const turn = {
+      id: nextId("turn"),
+      items: [],
+      status: "inProgress",
+      error: null,
+    };
+    // After the response, like the real server.
+    setImmediate(() => void play(threadId, turn.id, inputText(params.input)));
+    return { turn };
+  },
+  "turn/interrupt": (params) => {
+    interrupted.add(String(params.turnId));
+    return {};
+  },
+};
+
+function handle(id: number | string, method: string, params: Params) {
+  appendFileSync(LOG, `${JSON.stringify({ method, params })}\n`);
+  const handler = handlers[method];
+  if (!handler) {
+    send({ id, error: { code: -32_601, message: `Unknown method ${method}` } });
+    return;
+  }
+  if (!initialized && method !== "initialize") {
+    send({ id, error: { code: -32_600, message: "Not initialized" } });
+    return;
+  }
+  try {
+    send({ id, result: handler(params) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    send({ id, error: { code: -32_600, message } });
+  }
+}
+
+createInterface({ input: process.stdin })
+  .on("line", (line) => {
+    const message = JSON.parse(line) as Incoming;
+    if (message.method && message.id !== undefined) {
+      handle(message.id, message.method, message.params ?? {});
+    } else if (!message.method && typeof message.id === "number") {
+      asked.get(message.id)?.(message);
+      asked.delete(message.id);
+    }
+  })
+  .on("close", () => process.exit(0));
