@@ -14,6 +14,7 @@ import {
   createWorktree,
   inspectRepo,
   isMergedLocally,
+  mergeIntoBase,
   openPullRequest,
   pullRequestState,
   removeWorktree,
@@ -119,6 +120,35 @@ test("a task branch ships as a pull request, and its state is read back from gh"
   expect(
     await pullRequestState(shipTree, "https://github.com/acme/ship/pull/7")
   ).toBe("MERGED");
+});
+
+test("merging a task branch locally checks the checkout first and backs out of conflicts", async () => {
+  const local = join(scratch, "local");
+  execFileSync("git", ["init", "-q", "-b", "main", local]);
+  writeFileSync(join(local, "notes.md"), "one\n");
+  git(local, "add", ".");
+  git(local, "commit", "-qm", "init");
+
+  const tree = join(scratch, "worktrees", "edit-notes");
+  const start = await createWorktree(local, "ngb/edit-notes", "main", tree);
+  writeFileSync(join(tree, "notes.md"), "two\n");
+  git(tree, "commit", "-qam", "edit notes");
+
+  writeFileSync(join(local, "notes.md"), "dirty\n");
+  await expect(
+    mergeIntoBase(local, "ngb/edit-notes", "main", "Merge")
+  ).rejects.toThrow("uncommitted changes");
+  git(local, "commit", "-qam", "conflicting edit");
+  await expect(
+    mergeIntoBase(local, "ngb/edit-notes", "main", "Merge")
+  ).rejects.toThrow("conflicts with main in notes.md");
+  expect(git(local, "status", "--porcelain")).toBe("");
+
+  git(local, "reset", "-q", "--hard", "HEAD~1");
+  await mergeIntoBase(local, "ngb/edit-notes", "main", "Merge edit-notes");
+  expect(await isMergedLocally(local, "ngb/edit-notes", "main", start)).toBe(
+    true
+  );
 });
 
 test("taskSlug turns a task into a short branch-safe name", () => {

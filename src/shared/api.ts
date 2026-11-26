@@ -102,6 +102,10 @@ export type Api = {
   /** The human says a task bot's work is merged (or done): it retires. */
   retireTask: (botId: string, outcome: "merged" | "discarded") => Promise<void>;
   checkMerges: () => Promise<void>;
+  /** Merges a task bot's branch into the base branch locally, then retires it. */
+  mergeTask: (botId: string) => Promise<{ ok: true } | { error: string }>;
+  /** Asks the bots in a chat to try their last turn again (after a gateway error). */
+  retry: (conversationId: string) => Promise<void>;
   /** A project bot's work so far, for review. Null for bots outside projects. */
   changes: (botId: string) => Promise<Changes | null>;
   createGroup: (botIds: string[], name: string | null) => Promise<Conversation>;

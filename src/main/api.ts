@@ -11,7 +11,7 @@ import {
   saveApiKey,
   testGateway,
 } from "@/gateway";
-import { changesSince } from "@/git";
+import { changesSince, mergeIntoBase } from "@/git";
 import { isTaskBot } from "@/projects";
 import { nextRun } from "@/scheduler";
 import { search } from "@/search";
@@ -179,6 +179,32 @@ export function createApi(
     },
 
     checkMerges: () => services.projects.checkMerges(),
+
+    mergeTask: async (botId) => {
+      const bot = store.bots.get(botId);
+      const project = bot?.projectId
+        ? store.projects.get(bot.projectId)
+        : undefined;
+      if (!(bot && project && isTaskBot(bot))) {
+        return { error: "That isn't a task bot." };
+      }
+      try {
+        await mergeIntoBase(
+          project.repoPath,
+          bot.task.branch,
+          project.baseBranch,
+          `Merge ${bot.task.branch}: ${bot.name}`
+        );
+      } catch (error) {
+        return {
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+      await services.projects.retire(bot, "merged");
+      return { ok: true };
+    },
+
+    retry: (conversationId) => runner.onUserMessage(conversationId, ""),
 
     changes: (botId) => {
       const bot = store.bots.get(botId);

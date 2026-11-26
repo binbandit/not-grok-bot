@@ -21,11 +21,41 @@ const textOf = (message: Message | undefined) =>
 
 /** The script: what the "model" says given the conversation so far. */
 function reply(messages: Message[]): Reply {
-  const lastMessage = messages.at(-1);
-  if (lastMessage?.role === "tool") {
-    return { text: `Tool said: ${textOf(lastMessage)}` };
-  }
   const last = textOf(messages.findLast((message) => message.role === "user"));
+  // How many tools the model has already called since the latest user turn.
+  const step =
+    messages.length -
+    1 -
+    messages.findLastIndex((message) => message.role === "user");
+  if (last.includes("assigned you this task")) {
+    const plan: Reply[] = [
+      { tool: "write_file", args: { path: "greeting.txt", content: "hi\n" } },
+      { tool: "run_command", args: { command: "git add greeting.txt" } },
+      {
+        tool: "run_command",
+        args: { command: "git commit -m 'Add greeting'" },
+      },
+      {
+        tool: "report_to_chief",
+        args: {
+          status: "done",
+          summary: "Added greeting.txt and committed it.",
+        },
+      },
+    ];
+    return plan[Math.floor(step / 2)] ?? { text: "Done." };
+  }
+  if (last.includes("reported")) {
+    return { text: "add-greeting is ready to merge." };
+  }
+  if (last.toLowerCase().includes("spawn a task bot")) {
+    return step === 0
+      ? {
+          tool: "spawn_task_bot",
+          args: { task: "Add greeting.txt", name: "add-greeting" },
+        }
+      : { text: "Spawned add-greeting." };
+  }
   if (last.includes("Recorded steps")) {
     return {
       text: "Name: Weekly report search\nDescription: Find the weekly report.\n---\n1. Open a new tab\n2. Search for the weekly report",
@@ -45,6 +75,10 @@ function reply(messages: Message[]): Reply {
   }
   if (last.toLowerCase().includes("echo tool")) {
     return { tool: "echo__echo", args: { text: "hello" } };
+  }
+  const lastMessage = messages.at(-1);
+  if (lastMessage?.role === "tool") {
+    return { text: `Tool said: ${textOf(lastMessage)}` };
   }
   return { text: "Got it." };
 }

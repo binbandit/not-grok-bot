@@ -7,6 +7,7 @@ import {
   FolderGit2,
   FolderOpen,
   GitBranch,
+  GitMerge,
   GitPullRequest,
   Loader2,
   Monitor,
@@ -447,8 +448,19 @@ function ModelRow({ bot }: { bot: Bot }) {
 }
 
 /** What a temporary task bot is doing, and the two ways it leaves: merged or discarded. */
-function TaskCard({ bot, task }: { bot: Bot; task: BotTask }) {
+function TaskCard({
+  bot,
+  task,
+  project,
+}: {
+  bot: Bot;
+  task: BotTask;
+  project: Project | undefined;
+}) {
   const [checking, setChecking] = useState(false);
+  const [merging, setMerging] = useState(false);
+  // Without a remote there's no pull request, so the merge happens here.
+  const mergeHere = project && !project.remote;
   return (
     <Group
       caption="It retires on its own once its branch is merged; checked every minute."
@@ -490,6 +502,39 @@ function TaskCard({ bot, task }: { bot: Bot; task: BotTask }) {
         <span className="flex-1">Show worktree in Finder</span>
       </Row>
       <div className="flex flex-col gap-2 p-3">
+        {mergeHere ? (
+          <Button
+            disabled={merging}
+            onClick={async () => {
+              const confirmed = await confirmDialog({
+                title: `Merge ${bot.name} into ${project.baseBranch}?`,
+                message: `Merges ${task.branch} into ${project.baseBranch} in your checkout, then retires the bot.`,
+                confirmLabel: "Merge",
+              });
+              if (!confirmed) {
+                return;
+              }
+              setMerging(true);
+              const result = await api.mergeTask(bot.id);
+              setMerging(false);
+              if ("error" in result) {
+                await confirmDialog({
+                  title: "Couldn't merge",
+                  message: result.error,
+                  cancellable: false,
+                });
+              }
+            }}
+            variant="primary"
+          >
+            {merging ? (
+              <Loader2 className="animate-spin" size={15} />
+            ) : (
+              <GitMerge size={15} />
+            )}{" "}
+            Merge into {project.baseBranch}
+          </Button>
+        ) : null}
         <Button
           onClick={async () => {
             const confirmed = await confirmDialog({
@@ -502,9 +547,10 @@ function TaskCard({ bot, task }: { bot: Bot; task: BotTask }) {
               await api.retireTask(bot.id, "merged");
             }
           }}
-          variant="primary"
+          variant={mergeHere ? "secondary" : "primary"}
         >
-          <CircleCheck size={15} /> Merged, retire it
+          <CircleCheck size={15} />{" "}
+          {mergeHere ? "Already merged, retire it" : "Merged, retire it"}
         </Button>
         <div className="flex gap-2">
           <Button
@@ -666,7 +712,9 @@ function BotDetails({ bot }: { bot: Bot }) {
       <PanelHeader title="Details" />
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8">
         <Identity bot={bot} />
-        {bot.task ? <TaskCard bot={bot} task={bot.task} /> : null}
+        {bot.task ? (
+          <TaskCard bot={bot} project={project} task={bot.task} />
+        ) : null}
         {project?.chiefBotId === bot.id ? (
           <ProjectCard project={project} />
         ) : null}

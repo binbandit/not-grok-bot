@@ -223,3 +223,49 @@ export async function changesSince(
     truncated: patch.length > PATCH_LIMIT,
   };
 }
+
+/**
+ * Merges a task branch into the base branch in the main checkout. Refuses when
+ * the checkout has other work in progress, and backs out cleanly on conflicts.
+ */
+export async function mergeIntoBase(
+  repo: string,
+  branch: string,
+  base: string,
+  message: string
+) {
+  const current = await git(repo, ["branch", "--show-current"]);
+  if (current !== base) {
+    throw new Error(
+      `Your checkout is on ${current || "a detached HEAD"}, not ${base}. Switch to ${base} first.`
+    );
+  }
+  if (await git(repo, ["status", "--porcelain", "--untracked-files=no"])) {
+    throw new Error(
+      "Your checkout has uncommitted changes. Commit or stash them first."
+    );
+  }
+  try {
+    await git(repo, ["merge", "--no-ff", "-m", message, branch]);
+  } catch (error) {
+    const conflicted = await git(repo, [
+      "diff",
+      "--name-only",
+      "--diff-filter=U",
+    ]).catch(() => "");
+    await git(repo, ["merge", "--abort"]).catch(() => undefined);
+    if (conflicted) {
+      throw new Error(
+        `The branch conflicts with ${base} in ${conflicted.split("\n").join(", ")}. Ask the chief to have it rebased.`,
+        {
+          cause: error,
+        }
+      );
+    }
+    const detail =
+      error instanceof Error
+        ? error.message.split("\n").slice(-3).join(" ")
+        : String(error);
+    throw new Error(`The merge didn't go through: ${detail}`, { cause: error });
+  }
+}
