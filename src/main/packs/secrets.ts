@@ -32,8 +32,9 @@ export const REMOVED = "[secret removed]";
 
 /** Shapes of credentials that are secret wherever they turn up. */
 const TOKEN_SHAPES = [
-  // OpenAI, Anthropic, and the many APIs that copied their sk- prefix.
-  /\bsk-[A-Za-z0-9_-]{16,}/gu,
+  // OpenAI, Anthropic, and the many APIs that copied their sk- prefix. Real
+  // ones mix digits and capitals, which keeps CSS names like sk-loading-spinner out.
+  /\bsk-(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{20,}/gu,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/gu,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/gu,
   /\bglpat-[A-Za-z0-9_-]{20,}/gu,

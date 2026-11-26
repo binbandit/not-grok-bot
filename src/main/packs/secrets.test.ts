@@ -48,6 +48,11 @@ test("values that look like tokens, and ones that don't", () => {
   }
 });
 
+test("code that only looks a little like a key stays as it is", () => {
+  const css = ".sk-loading-spinner-container-outer { color: red }";
+  expect(scrubText(css)).toEqual({ text: css, count: 0 });
+});
+
 test("free text loses known token shapes and keeps the rest", () => {
   const scrubbed = scrubText(
     `Use ${GITHUB_TOKEN} for GitHub and ${OPENAI_KEY} for OpenAI. Commit 3f2a9c1 is fine.`

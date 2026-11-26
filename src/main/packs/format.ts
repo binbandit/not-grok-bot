@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { folderError } from "@/mods/definitions";
 import { placeholdersIn, SECRET_ID } from "@/packs/secrets";
+import { nextRun } from "@/scheduler";
 import type { MarkColor } from "@/shared/types";
 import { EFFORTS, MARK_COLORS, MARK_SHAPES, PROVIDERS } from "@/shared/types";
 
@@ -38,9 +39,27 @@ const model = z.strictObject({
   effort: z.enum(EFFORTS).optional(),
 });
 
+/** A schedule the app can run, checked the way saving a routine checks it. */
+const cron = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (value) => {
+      try {
+        nextRun(value);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: "isn't a schedule the app can run (5-field cron)" }
+  );
+
 const routine = z.strictObject({
   name,
-  cron: z.string().trim().min(1).max(200),
+  cron,
   instructions: text,
   enabled: z.boolean(),
   /** What it noted for its next run; only in packs that bring what the bot remembers. */

@@ -170,6 +170,10 @@ export function createPackControls(
       : undefined;
   };
 
+  /** A folder name mods can't load from couldn't be imported either. */
+  const shareableMods = () =>
+    mods.info().mods.filter((mod) => folderError(mod.folder) === null);
+
   const routinesOf = (bot: Bot) =>
     store.routines.all().filter((routine) => routine.botId === bot.id);
 
@@ -395,7 +399,7 @@ export function createPackControls(
           description: skill.description,
           used: mentions(words, skill.name),
         })),
-        mods: mods.info().mods.map((mod) => ({
+        mods: shareableMods().map((mod) => ({
           folder: mod.folder,
           name: mod.name,
           description: mod.description,
@@ -414,9 +418,8 @@ export function createPackControls(
         return { error: "That bot is gone." };
       }
       const modSources = await Promise.all(
-        mods
-          .info()
-          .mods.filter((mod) => request.modFolders.includes(mod.folder))
+        shareableMods()
+          .filter((mod) => request.modFolders.includes(mod.folder))
           .map(async (mod) => ({
             folder: mod.folder,
             name: mod.name,
@@ -443,6 +446,21 @@ export function createPackControls(
         app: app.getVersion(),
         now: new Date(),
       });
+      // Never write a pack the app couldn't read back.
+      const file = serializePack(pack);
+      const check = parsePack(file);
+      if (!check.ok) {
+        log.error(
+          "packs",
+          `Made a pack that doesn't read back: ${check.error}`
+        );
+        return {
+          error: check.error.replace(
+            "This pack is damaged",
+            "This bot can't be shared yet"
+          ),
+        };
+      }
       const picked = await dialog.showSaveDialog({
         title: team ? `Share the ${team.repo} team` : `Share ${first.name}`,
         defaultPath: packFileName(team ? `${team.repo} team` : first.name),
@@ -452,7 +470,7 @@ export function createPackControls(
         return null;
       }
       try {
-        await writeFile(picked.filePath, serializePack(pack));
+        await writeFile(picked.filePath, file);
         log.info(
           "packs",
           `Shared ${bots.length} bot(s), ${pack.mods.length} mod(s); left out ${leftOut.length} item(s)`

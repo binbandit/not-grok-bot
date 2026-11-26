@@ -205,6 +205,25 @@ test("the reader says what's wrong: not JSON, not a pack, too new, damaged", () 
     damaged({ mods: [{ ...pack.mods[0], folder: "Dice Mod" }] })
   ).toStartWith("This pack is damaged: mods[0].folder");
   expect(damaged({ extra: true })).toStartWith("This pack is damaged");
+  expect(
+    damaged({
+      bots: [
+        {
+          ...pack.bots[0],
+          routines: [
+            {
+              name: "Oops",
+              cron: "every day",
+              instructions: "",
+              enabled: true,
+            },
+          ],
+        },
+      ],
+    })
+  ).toBe(
+    "This pack is damaged: bots[0].routines[0].cron isn't a schedule the app can run (5-field cron)."
+  );
 });
 
 test("importing next to what's here: clashes get a suffix, the same things are shared", () => {
