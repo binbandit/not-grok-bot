@@ -1,8 +1,8 @@
 # Not Grok Bot
 
-AI teammates that do real work, on your Claude or ChatGPT plan or any AI gateway you already use.
+AI teammates that do real work, on your Claude, ChatGPT or GitHub Copilot plan or any AI gateway you already use.
 
-Not Grok Bot is a macOS desktop app in the spirit of xAI's Grok Bot, but it isn't Grok Bot. You message bots like coworkers. Each one has a job, a computer of its own (a browser screen, a terminal and a folder), memory, and routines. Bots hand work to each other, and anything risky waits for your approval. It thinks with your Claude subscription (through Claude Code), your ChatGPT subscription (through Codex), or whatever OpenAI-compatible endpoint you point it at.
+Not Grok Bot is a macOS desktop app in the spirit of xAI's Grok Bot, but it isn't Grok Bot. You message bots like coworkers. Each one has a job, a computer of its own (a browser screen, a terminal and a folder), memory, and routines. Bots hand work to each other, and anything risky waits for your approval. It thinks with your Claude subscription (through Claude Code), your ChatGPT subscription (through Codex), your GitHub Copilot plan (through Copilot CLI), or whatever OpenAI-compatible endpoint you point it at.
 
 ## What it does
 
@@ -57,10 +57,11 @@ ngb status                                         # who's working, and what's w
 
 ## Where bots think
 
-Settings → Models picks the team's default; any bot can override it. Claude and ChatGPT models also take an **effort** (Low to Max, only the levels the model offers), for the team and per bot. When a plan's usage limit is reached, the chat says so and when it resets.
+Settings → Models picks the team's default; any bot can override it. Claude, ChatGPT and Copilot models also take an **effort** (Low to Max, only the levels the model offers), for the team and per bot. When a plan's usage limit is reached, the chat says so and when it resets.
 
 - **Claude.** Uses Claude Code on this Mac and the Claude plan it's signed in with, the way t3code does: no API key. **Sign in** opens Terminal on `claude auth login`, and the app checks again when you come back. API keys and base URLs in the environment (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`) are ignored, so bots always use the plan. Claude Code runs the loop through the Agent SDK, and the bot's own tools reach it through an in-process MCP server. Its built-in tools, your settings, `CLAUDE.md` and MCP servers are left out, so bots act only through the app's tools, with the app's approvals and workspace limits.
 - **ChatGPT.** Uses Codex on this Mac with your ChatGPT plan. Codex gets its own home inside the app's data (its shell, plugins and web search off, and none of your `~/.codex` config, MCP servers or `AGENTS.md`), so you sign in once with **Sign in with ChatGPT** (**Sign out** lets another account sign in). The bot's tools are handed to Codex as dynamic tools over `codex app-server`.
+- **GitHub Copilot.** Uses GitHub Copilot CLI on this Mac (`brew install copilot-cli`) with your Copilot plan, driven through GitHub's Copilot SDK. Copilot gets its own home inside the app's data and runs in the SDK's "empty" mode: its built-in tools, sub-agents, skills, memory and GitHub MCP server are off, and none of your `~/.copilot` settings, MCP servers, instructions or `AGENTS.md` reach a bot, so bots act only through the app's tools. It uses the GitHub CLI's account when `gh` is signed in; otherwise **Sign in** opens Terminal on `copilot login` for the app's Copilot. Tokens in the environment (`GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_GITHUB_TOKEN`) are ignored. Models show their premium request multiplier, and when premium requests run out the chat says when they reset.
 - **AI gateway.** A base URL, a key and a model:
 
 | Gateway               | Base URL                                                          |
@@ -99,7 +100,7 @@ bun run e2e        # builds, then drives the real app against a scripted mock ga
 
 - `src/main`: the Electron main process, which is the source of truth.
   - `agent/`: the run loop, history building, instructions, approvals, and the project tools for chiefs and task bots.
-  - `agent/engines/`: where a turn runs: the gateway (AI SDK `streamText`), Claude (Agent SDK) or Codex (`codex app-server`). `bridge.ts` hands the same tools to all three.
+  - `agent/engines/`: where a turn runs: the gateway (AI SDK `streamText`), Claude (Agent SDK), Codex (`codex app-server`) or Copilot (Copilot SDK). `bridge.ts` hands the same tools to all of them.
   - `computer/`: offscreen Chromium screens, the in-page snapshot script, the terminal, and workspaces.
   - `projects.ts` and `git.ts`: repos, worktrees, merge detection and retiring.
   - `store.ts`: everything persists in one SQLite file (`node:sqlite`), as JSON documents plus a chat items table.

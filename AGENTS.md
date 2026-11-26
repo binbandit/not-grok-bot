@@ -33,7 +33,7 @@ their own terms: any model, local data, an app they can hack.
   keep dependencies fresh), speak up when something matters and stay quiet
   when nothing changed.
 - **Hackable and open.** Any model (an AI gateway, a Claude plan, a ChatGPT
-  plan). Mods that can change anything, including the UI. Bots as files
+  plan, a GitHub Copilot plan). Mods that can change anything, including the UI. Bots as files
   people can share. Bots reachable from the terminal, scripts, CI, and other
   agents over MCP. Data stays on the Mac.
 - **The Grok Bot feel.** Messages-like polish, marks with personality, and
@@ -44,18 +44,20 @@ their own terms: any model, local data, an app they can hack.
 ## How we work
 
 - Stack: Electron, React 19, Tailwind 4, Zustand, AI SDK 7, the Claude Agent
-  SDK, `codex app-server`, SQLite (`node:sqlite`). Bun for scripts.
+  SDK, `codex app-server`, the Copilot SDK, SQLite (`node:sqlite`). Bun for
+  scripts.
 - Layout: `src/main` (the main process and the source of truth),
   `src/main/agent` (runner, tools, instructions, approvals),
-  `src/main/agent/engines` (gateway, Claude, Codex), `src/renderer`,
+  `src/main/agent/engines` (gateway, Claude, Codex, Copilot), `src/renderer`,
   and `src/shared` (types and the typed `Api` contract).
 - Gate before any commit: `bun run gate` (lint, types, unit tests, then the
   end-to-end tests). It exits non-zero if anything fails; check that, not grep.
   Fix whatever fails, even if you didn't cause it.
 - Tests: unit tests for pure modules (`src/**/*.test.ts`, no Electron
   imports) and end-to-end specs that drive the real app (`e2e/*.spec.ts`,
-  with the scripted gateway in `e2e/mock-gateway.ts` and the fake Codex in
-  `e2e/fake-codex/`). Reproduce a bug end to end before fixing it.
+  with the scripted gateway in `e2e/mock-gateway.ts` and the fake Codex and
+  Copilot in `e2e/fake-codex/` and `e2e/fake-copilot/`). Reproduce a bug end
+  to end before fixing it.
 - Verify like a user: run the app, take screenshots and look at them. Launch it
   with `NGB_BACKGROUND=1` (the e2e helpers do) so test windows never take focus
   from the person using the Mac.
