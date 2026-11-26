@@ -7,7 +7,7 @@ test("a local MCP connector's tools reach the bot", async () => {
   try {
     await onboard(page, gateway.url);
 
-    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "Settings" }).click();
     await page.getByRole("button", { name: "Connectors" }).click();
     await page.getByRole("button", { name: "Add connector" }).click();
     await page.getByPlaceholder("Google Calendar").fill("Echo");

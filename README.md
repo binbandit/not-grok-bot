@@ -15,11 +15,15 @@ Not Grok Bot is a macOS desktop app in the spirit of xAI's Grok Bot, but it isn'
 
 ### Projects: a chief per repo, with temporary task bots
 
-Add a git repo from **New chat → Add a project**. Each project gets a **Chief** that works in the repo's main checkout. Ask the chief for work and it splits it into focused tasks, then spawns a **task bot** for each one:
+Add a git repo from **New chat → Add a project** (or "Or start with a git repo" during onboarding). Each project gets a **Chief** that works in the repo's main checkout. Ask the chief for work and it splits it into focused tasks, then spawns a **task bot** for each one:
 
-- Each task bot gets its own branch (`ngb/<task>`) and its own git worktree, so they work in parallel without touching your checkout.
-- A task bot reads the code, makes the change, runs your tests and lint, commits, opens a pull request with `gh` (after you approve), and reports back to the chief. If it forgets to report, its last message is passed to the chief anyway.
-- **When the work is merged, the task bot retires.** The app checks every 45 seconds: the PR state via `gh` for GitHub repos, or whether the branch has landed on the base branch for local ones. A retired bot's worktree, branch and chat are removed, and a note stays in the chief's chat. You can also retire or discard a task bot yourself from its details.
+- Each task bot gets its own branch (`ngb/<task>`) and its own git worktree, so several work in parallel without touching your checkout.
+- A task bot reads the code, makes the change, runs your tests and lint, commits, and reports back to the chief. If it forgets to report, its last message goes to the chief anyway. In a repo with a remote it also opens a pull request with `gh` (after you approve).
+- The chief reviews each task bot's diff (`review_task_bot`), sends back fixes if needed, and gives you one summary once everything has reported.
+- Open a task bot's computer and pick **Changes** to read its commits and full diff yourself.
+- **When the work is merged, the task bot retires.** For GitHub repos the app watches the pull request. For local repos, press **Merge into main** in the task bot's details. It only merges into a clean checkout of the base branch, and backs out cleanly if there's a conflict. Either way the worktree, branch and chat go away, and a note stays in the chief's chat.
+- Commands ask first by default. Turn on **Run commands without asking** in the chief's details (or "Allow all commands in <repo>" on any approval) to let a project's bots work uninterrupted. Commands still run on your Mac.
+- Each bot can use its own model on your gateway (Details → Model), for example a stronger one for a chief. Task bots inherit their chief's.
 
 ## Any AI gateway
 

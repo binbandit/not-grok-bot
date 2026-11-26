@@ -422,6 +422,7 @@ export function Sidebar() {
     <aside className="border-line bg-sidebar flex h-full w-[318px] shrink-0 flex-col border-r">
       <header className="drag flex h-[54px] shrink-0 items-center gap-1 pr-3 pl-[86px]">
         <button
+          aria-label="Settings"
           className="rounded-full"
           onClick={() =>
             actions.openModal({ kind: "settings", tab: "general" })

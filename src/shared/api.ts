@@ -195,7 +195,11 @@ export type Events = {
   terminal: TerminalEntry;
   focusConversation: { conversationId: string };
   openComputer: { botId: string };
+  /** A command picked from the app menu (or its shortcut). */
+  menu: { command: MenuCommand };
 };
+
+export type MenuCommand = "new-chat" | "add-project" | "settings" | "search";
 
 /**
  * What main implements: the same methods, except work that doesn't wait can

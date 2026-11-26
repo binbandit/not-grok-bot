@@ -6,11 +6,17 @@ import { DialogHost } from "@/components/dialog";
 import { FileViewer } from "@/components/file-viewer";
 import { MarkGlyph } from "@/components/mark";
 import { MenuHost } from "@/components/menu";
-import { CreateBotModal, NewChatModal } from "@/components/new-chat";
+import {
+  addProject,
+  CreateBotModal,
+  NewChatModal,
+} from "@/components/new-chat";
 import { Onboarding } from "@/components/onboarding";
 import { SettingsModal, SkillModal } from "@/components/settings";
 import { Sidebar } from "@/components/sidebar";
+import { on } from "@/lib/bridge";
 import { actions, useSelectedConversation, useStore } from "@/lib/store";
+import type { MenuCommand } from "@/shared/api";
 
 function Modals() {
   const modal = useStore((state) => state.modal);
@@ -58,25 +64,19 @@ export function App() {
     void actions.init();
   }, []);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!event.metaKey) {
-        return;
-      }
-      const shortcuts: Record<string, () => void> = {
-        n: () => actions.openModal({ kind: "new-chat" }),
-        f: () => actions.setSearching(true),
-        ",": () => actions.openModal({ kind: "settings" }),
-      };
-      const run = shortcuts[event.key.toLowerCase()];
-      if (run) {
-        event.preventDefault();
-        run();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useEffect(
+    () =>
+      on("menu", ({ command }) => {
+        const commands: Record<MenuCommand, () => void> = {
+          "new-chat": () => actions.openModal({ kind: "new-chat" }),
+          "add-project": () => void addProject(),
+          settings: () => actions.openModal({ kind: "settings" }),
+          search: () => actions.setSearching(true),
+        };
+        commands[command]();
+      }),
+    []
+  );
 
   if (!ready) {
     return <div className="drag bg-bg h-full" />;

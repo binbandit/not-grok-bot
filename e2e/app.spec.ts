@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { launchApp, onboard } from "./helpers";
 
 test("onboard, meet a bot, and answer its question", async () => {
-  const { page, gateway, close } = await launchApp();
+  const { app, page, gateway, close } = await launchApp();
   try {
     await onboard(page, gateway.url);
     const timeline = page.getByTestId("timeline");
@@ -17,6 +17,17 @@ test("onboard, meet a bot, and answer its question", async () => {
     await expect(page.locator("[data-conversation]").first()).toContainText(
       "Coffee it is."
     );
+
+    // The native menu drives the app: File → New Chat opens the sheet.
+    await app.evaluate(({ Menu }) => {
+      const file = Menu.getApplicationMenu()?.items.find(
+        (item) => item.label === "File"
+      );
+      file?.submenu?.items.find((item) => item.label === "New Chat")?.click();
+    });
+    await expect(
+      page.getByRole("dialog").getByText("Create new Bot")
+    ).toBeVisible();
   } finally {
     await close();
   }

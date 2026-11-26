@@ -3,6 +3,7 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  Menu,
   Notification,
   nativeImage,
   nativeTheme,
@@ -21,7 +22,7 @@ import { useLoginShellPath } from "@/env";
 import { createProjects } from "@/projects";
 import { createScheduler } from "@/scheduler";
 import type { Emit, Services } from "@/services";
-import type { Handlers } from "@/shared/api";
+import type { Handlers, MenuCommand } from "@/shared/api";
 import type { Bot } from "@/shared/types";
 import type { Store } from "@/store";
 import { openStore } from "@/store";
@@ -103,6 +104,78 @@ function settleUnfinished(store: Store) {
   }
 }
 
+/** The native menu. Its shortcuts are the app's shortcuts; the renderer acts on the commands. */
+function setMenu() {
+  const command = (name: MenuCommand) => () => emit("menu", { command: name });
+  const isMac = process.platform === "darwin";
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(isMac
+        ? [
+            {
+              label: app.name,
+              submenu: [
+                { role: "about" as const },
+                { type: "separator" as const },
+                {
+                  label: "Settings…",
+                  accelerator: "CmdOrCtrl+,",
+                  click: command("settings"),
+                },
+                { type: "separator" as const },
+                { role: "services" as const },
+                { type: "separator" as const },
+                { role: "hide" as const },
+                { role: "hideOthers" as const },
+                { role: "unhide" as const },
+                { type: "separator" as const },
+                { role: "quit" as const },
+              ],
+            },
+          ]
+        : []),
+      {
+        label: "File",
+        submenu: [
+          {
+            label: "New Chat",
+            accelerator: "CmdOrCtrl+N",
+            click: command("new-chat"),
+          },
+          {
+            label: "Add Project…",
+            accelerator: "CmdOrCtrl+Shift+O",
+            click: command("add-project"),
+          },
+          { type: "separator" },
+          isMac ? { role: "close" } : { role: "quit" },
+        ],
+      },
+      { role: "editMenu" },
+      {
+        label: "View",
+        submenu: [
+          {
+            label: "Search",
+            accelerator: "CmdOrCtrl+F",
+            click: command("search"),
+          },
+          { type: "separator" },
+          { role: "togglefullscreen" },
+          ...(app.isPackaged
+            ? []
+            : [
+                { type: "separator" as const },
+                { role: "reload" as const },
+                { role: "toggleDevTools" as const },
+              ]),
+        ],
+      },
+      { role: "windowMenu" },
+    ])
+  );
+}
+
 function notify(conversationId: string, title: string, body: string) {
   if (!Notification.isSupported()) {
     return;
@@ -121,6 +194,7 @@ function notify(conversationId: string, title: string, body: string) {
 
 app.whenReady().then(async () => {
   useLoginShellPath();
+  setMenu();
   if (process.platform === "darwin") {
     app.dock?.setIcon(nativeImage.createFromPath(ICON));
   }
