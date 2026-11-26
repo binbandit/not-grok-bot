@@ -12,14 +12,18 @@ import type { Handlers } from "@/shared/api";
 // Settings → Data and "Export chat…": where the app keeps things, and how to
 // take a chat out or wipe everything.
 
-/** What the app writes to its data folder (see index.ts), apart from the Computer folder. */
+/** What "Delete all data" removes from the data folder, apart from the Computer folder. */
 const APP_DATA = [
+  // The store (see index.ts) with SQLite's side files.
   "not-grok-bot.db",
   "not-grok-bot.db-wal",
   "not-grok-bot.db-shm",
+  // Codex's home, which holds the ChatGPT sign-in.
   "Codex",
   "Worktrees",
   "logs",
+  // The bots' browser profile: whatever clearing it left behind, like visited sites' state.
+  "Partitions",
 ];
 
 type DataHandlers = Pick<

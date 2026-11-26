@@ -12,6 +12,7 @@ Not Grok Bot is a macOS desktop app in the spirit of xAI's Grok Bot, but it isn'
 - **Teamwork.** Bots message each other (`message_bot`), and group chats route by `@mention`. A bot can't bounce work back to someone who is waiting on it.
 - **Memory, routines and skills.** Bots save facts they learn, run cron routines while the app is open, and load skills you cite with `/` in the composer.
 - **Connectors.** Add MCP servers (remote URL or local command) and switch them on per bot.
+- **Your data.** Export any chat as Markdown (right-click it in the sidebar, or **Export chat…** in its details). **Settings → Data** opens the data folder and the logs, and can delete everything: it stops every bot, discards task bots' worktrees and branches, and starts the app over on onboarding (the Computer folder's files stay unless you tick the box).
 
 ### Projects: a chief per repo, with temporary task bots
 
@@ -76,4 +77,4 @@ bun run e2e        # builds, then drives the real app against a scripted mock ga
 - `src/preload`: a two-function bridge (`invoke`, `on`).
 - `src/renderer`: React, Tailwind and Zustand. The UI talks to main through the typed `Api` contract in `src/shared/api.ts`.
 
-Data lives in `~/Library/Application Support/Not Grok Bot` (set `NGB_DATA_DIR` to use another folder). The shared computer folder is `Computer/` inside it, and task worktrees are in `Worktrees/`.
+Data lives in `~/Library/Application Support/Not Grok Bot` (set `NGB_DATA_DIR` to use another folder). The shared computer folder is `Computer/` inside it, and task worktrees are in `Worktrees/`. The main process logs to `logs/main.log` (errors, failed turns and Codex's stderr, never message text or keys), rotating to `main.log.1` at about 5 MB.

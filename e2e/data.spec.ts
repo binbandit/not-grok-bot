@@ -91,6 +91,7 @@ test("delete all data stops the bots, wipes the profile and lands on onboarding"
 
     expect(existsSync(join(dataDir, "not-grok-bot.db"))).toBe(false);
     expect(existsSync(join(dataDir, "logs"))).toBe(false);
+    expect(existsSync(join(dataDir, "Partitions"))).toBe(false);
     expect(readFileSync(kept, "utf8")).toBe("mine");
 
     const fresh = await restart();
