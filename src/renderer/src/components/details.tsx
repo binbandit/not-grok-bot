@@ -438,9 +438,17 @@ function TaskCard({
       </Row>
       <Row>
         <GitBranch className="text-fg-2" size={16} />
-        <code className="selectable min-w-0 flex-1 truncate font-mono text-[12.5px]">
-          {task.branch}
-        </code>
+        <span className="min-w-0 flex-1">
+          <code className="selectable block truncate font-mono text-[12.5px]">
+            {task.branch}
+          </code>
+          {task.behind && project ? (
+            <span className="text-fg-3 block text-[12px]">
+              Behind {project.baseBranch} by {task.behind}{" "}
+              {task.behind === 1 ? "commit" : "commits"}
+            </span>
+          ) : null}
+        </span>
         <Chip>
           {task.status === "review"
             ? task.prUrl
@@ -482,12 +490,22 @@ function TaskCard({
               setMerging(true);
               const result = await api.mergeTask(bot.id);
               setMerging(false);
-              if ("error" in result) {
-                await confirmDialog({
-                  title: "Couldn't merge",
-                  message: result.error,
-                  cancellable: false,
-                });
+              if (!("error" in result)) {
+                return;
+              }
+              // A conflict is the bot's to fix: offer to hand it straight back.
+              const askToUpdate = await confirmDialog({
+                title: "Couldn't merge",
+                message: result.error,
+                ...(result.conflicts
+                  ? {
+                      confirmLabel: `Ask ${bot.name} to update its branch`,
+                      cancelLabel: "Not now",
+                    }
+                  : { cancellable: false }),
+              });
+              if (askToUpdate && result.conflicts) {
+                await api.askToUpdateBranch(bot.id);
               }
             }}
             variant="primary"

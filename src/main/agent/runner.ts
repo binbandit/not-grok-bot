@@ -100,6 +100,16 @@ export function createRunner(services: Services) {
         .map(([id, bots]) => [id, [...bots.keys()]])
     );
 
+  /** Starts a bot's turn in its own chat without anyone waiting on it. */
+  const wake = (botId: string, trigger: string) =>
+    enqueue({
+      botId,
+      conversationId: directConversationId(botId),
+      kind: "wake",
+      trigger,
+      hops: 0,
+    });
+
   function setWorking(conversationId: string, botId: string, delta: 1 | -1) {
     const counts = working.get(conversationId) ?? new Map<string, number>();
     const next = (counts.get(botId) ?? 0) + delta;
@@ -202,14 +212,7 @@ export function createRunner(services: Services) {
       markReported: () => reportedAt.set(bot.id, Date.now()),
       delegate: (to, message) =>
         delegate(bot, to, message, signal, [...chain, bot.id]),
-      wake: (botId, wakeTrigger) =>
-        enqueue({
-          botId,
-          conversationId: directConversationId(botId),
-          kind: "wake",
-          trigger: wakeTrigger,
-          hops: 0,
-        }),
+      wake,
     };
 
     const workspaceDir = services.workspaceFor(bot).root;
@@ -431,12 +434,7 @@ export function createRunner(services: Services) {
       return;
     }
     // Finishing an assignment with work of its own on the branch means it's waiting to be merged.
-    if (
-      bot.task.status === "working" &&
-      (await services.projects.noteWork(bot))
-    ) {
-      services.projects.setTask(bot, { status: "review" });
-    }
+    await services.projects.settle(bot);
     const chiefConversation = directConversationId(bot.task.chiefId);
     const reported = (reportedAt.get(bot.id) ?? 0) >= startedAt;
     if (reported || !store.bots.get(bot.task.chiefId)) {
@@ -512,6 +510,8 @@ export function createRunner(services: Services) {
         });
       }
     },
+
+    wake,
 
     introduce(bot: Bot) {
       enqueue({

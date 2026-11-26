@@ -71,12 +71,14 @@ export type BotTask = {
   description: string;
   branch: string;
   worktreePath: string;
-  /** The commit the branch started from; moving past it means there's work to merge. */
+  /** The commit the branch started from. Reviews fall back to it when git can't tell where the branch last met its base. */
   startCommit: string;
   chiefId: string;
   status: "working" | "review";
   /** Set once the branch has had commits of its own; "merged" only means something after that. */
   hasWork?: boolean;
+  /** How many commits the base branch has that this branch doesn't, as of the last check. */
+  behind?: number;
   prUrl: string | null;
 };
 

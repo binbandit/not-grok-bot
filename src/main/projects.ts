@@ -4,15 +4,20 @@ import { join } from "node:path";
 import { addBot, freshMark, removeBot } from "@/bots";
 import {
   branchTaken,
+  commitsBehind,
   createWorktree,
+  forkPoint,
   hasNewCommits,
   inspectRepo,
   isClean,
   isMergedLocally,
+  MergeConflictError,
+  mergeInProgress,
   mergeIntoBase,
   pullRequestState,
   remoteUrl,
   removeWorktree,
+  updateBranch,
 } from "@/git";
 import type { Services } from "@/services";
 import type { Bot, BotTask, Project } from "@/shared/types";
@@ -80,6 +85,68 @@ export function createProjects(
       return true;
     }
     return bot.task.hasWork === true;
+  }
+
+  /** Notes how far each of a project's task bots has fallen behind its base branch. */
+  async function trackBase(project: Project) {
+    await Promise.all(
+      taskBotsOf(project.id).map(async (bot) => {
+        const behind = await commitsBehind(
+          bot.task.worktreePath,
+          project.baseBranch
+        );
+        if (behind !== (bot.task.behind ?? 0)) {
+          setTask(bot.id, { behind });
+        }
+      })
+    );
+  }
+
+  /**
+   * Catches a task bot's card up after a stretch of its work: how far behind
+   * its base it is, and whether it's waiting to be merged (it has committed
+   * work and isn't partway through a merge).
+   */
+  async function settle(bot: TaskBot) {
+    const project = projectOf(bot);
+    if (!project) {
+      return;
+    }
+    const [hasWork, merging, behind] = await Promise.all([
+      noteWork(bot),
+      mergeInProgress(bot.task.worktreePath),
+      commitsBehind(bot.task.worktreePath, project.baseBranch),
+    ]);
+    setTask(bot.id, {
+      behind,
+      ...(hasWork && !merging ? { status: "review" } : {}),
+    });
+  }
+
+  /** Retires a task bot unless it has uncommitted work its worktree would take with it. */
+  async function checkMerged(project: Project, bot: TaskBot) {
+    const { task } = bot;
+    if (task.prUrl) {
+      const state = await pullRequestState(task.worktreePath, task.prUrl);
+      if (state === "MERGED" && (await isClean(task.worktreePath))) {
+        await retire(bot, "merged");
+      } else if (state === "CLOSED") {
+        closedUnmerged(bot.id);
+      }
+      return;
+    }
+    const hadWork = await noteWork(bot);
+    if (
+      (await isMergedLocally(
+        project.repoPath,
+        task.branch,
+        project.baseBranch,
+        hadWork
+      )) &&
+      (await isClean(task.worktreePath))
+    ) {
+      await retire(bot, "merged");
+    }
   }
 
   /** Retires a task bot: its worktree and branch go, a note stays in the chief's chat. */
@@ -179,6 +246,7 @@ export function createProjects(
     taskBotsOf,
     retire,
     noteWork,
+    settle,
 
     /** Adds a repo (or returns the existing project for it) with a fresh chief. */
     async add(path: string) {
@@ -270,8 +338,22 @@ export function createProjects(
 
     setTask: (bot: TaskBot, patch: Partial<BotTask>) => setTask(bot.id, patch),
 
-    /** Merges a task bot's committed branch into the base branch in the user's checkout, then retires it. */
-    async merge(bot: TaskBot): Promise<{ ok: true } | { error: string }> {
+    /** Where a task bot's own changes start, so a review of them leaves out whatever came in from the base. */
+    async diffBase(bot: TaskBot) {
+      const project = projectOf(bot);
+      const fork =
+        project && (await forkPoint(bot.task.worktreePath, project.baseBranch));
+      return fork || bot.task.startCommit;
+    },
+
+    /**
+     * Merges a task bot's committed branch into the base branch in the user's
+     * checkout, then retires it. On conflicts nothing is merged, and the
+     * conflicted files come back so the bot can be asked to update its branch.
+     */
+    async merge(
+      bot: TaskBot
+    ): Promise<{ ok: true } | { error: string; conflicts?: string[] }> {
       const project = projectOf(bot);
       if (!project) {
         return { error: "That task bot's project is gone." };
@@ -279,7 +361,9 @@ export function createProjects(
       // Retiring removes the worktree, so anything not committed would be lost.
       if (!(await isClean(bot.task.worktreePath))) {
         return {
-          error: `${bot.name} has changes that aren't committed yet. Ask it to commit them first.`,
+          error: (await mergeInProgress(bot.task.worktreePath))
+            ? `${bot.name} is partway through updating its branch. Let it finish the merge and commit first.`
+            : `${bot.name} has changes that aren't committed yet. Ask it to commit them first.`,
         };
       }
       if (!(await noteWork(bot))) {
@@ -295,12 +379,56 @@ export function createProjects(
           `Merge ${bot.task.branch}: ${bot.name}`
         );
       } catch (error) {
+        if (error instanceof MergeConflictError) {
+          const base = project.baseBranch;
+          return {
+            error: `${bot.name}'s branch conflicts with ${base} in ${error.files.join(", ")}, so nothing was merged. It needs to bring in the latest ${base} and resolve the conflicts first.`,
+            conflicts: error.files,
+          };
+        }
         return {
           error: error instanceof Error ? error.message : String(error),
         };
       }
       await retire(bot, "merged");
+      // The base moved on, so the project's other task bots are behind now.
+      await trackBase(project);
       return { ok: true };
+    },
+
+    /** Merges the latest base into a task bot's branch (see updateBranch in git.ts). */
+    async updateBranch(bot: TaskBot) {
+      const project = projectOf(bot);
+      if (!project) {
+        throw new Error("This task's project is gone.");
+      }
+      const update = await updateBranch(
+        bot.task.worktreePath,
+        project.baseBranch
+      );
+      setTask(bot.id, {
+        behind: await commitsBehind(bot.task.worktreePath, project.baseBranch),
+      });
+      return update;
+    },
+
+    /**
+     * The human asked a task bot to bring its branch up to date after a merge
+     * conflicted, so it's back to work. Returns what to wake it with.
+     */
+    requestUpdate(bot: TaskBot) {
+      const base = projectOf(bot)?.baseBranch ?? "the base branch";
+      const human = store.settings().userName || "The human";
+      setTask(bot.id, { status: "working" });
+      chat.post({
+        kind: "event",
+        conversationId: directConversationId(bot.id),
+        // The human's doing, not the bot's, so it reads as a note from outside in its history.
+        botId: null,
+        icon: "git",
+        text: `Asked ${bot.name} to update its branch with ${base}`,
+      });
+      return `[${human} tried to merge your branch into ${base}, but it conflicts. Run update_branch to bring in the latest ${base}, resolve the conflicts, run the tests again, commit, then report_to_chief with status done.]`;
     },
 
     /** Removes a project: its task bots are discarded and its chief removed. The repo itself is untouched. */
@@ -316,37 +444,19 @@ export function createProjects(
     },
 
     /**
-     * Retires every task bot whose work has landed on the base branch. A bot with
-     * uncommitted changes is left alone: removing its worktree would lose them.
+     * Retires every task bot whose work has landed on the base branch, then
+     * notes how far behind the rest are. A bot with uncommitted changes is
+     * left alone: removing its worktree would lose them.
      */
     async checkMerges() {
-      const checks = store.projects.all().flatMap((project) =>
-        taskBotsOf(project.id).map(async (bot) => {
-          const { task } = bot;
-          if (task.prUrl) {
-            const state = await pullRequestState(task.worktreePath, task.prUrl);
-            if (state === "MERGED" && (await isClean(task.worktreePath))) {
-              await retire(bot, "merged");
-            } else if (state === "CLOSED") {
-              closedUnmerged(bot.id);
-            }
-            return;
-          }
-          const hadWork = await noteWork(bot);
-          if (
-            (await isMergedLocally(
-              project.repoPath,
-              task.branch,
-              project.baseBranch,
-              hadWork
-            )) &&
-            (await isClean(task.worktreePath))
-          ) {
-            await retire(bot, "merged");
-          }
+      await Promise.allSettled(
+        store.projects.all().map(async (project) => {
+          await Promise.allSettled(
+            taskBotsOf(project.id).map((bot) => checkMerged(project, bot))
+          );
+          await trackBase(project);
         })
       );
-      await Promise.allSettled(checks);
     },
   };
 }

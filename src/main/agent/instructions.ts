@@ -93,7 +93,7 @@ function projectSection(role: ProjectRole, human: string): string {
   if (role.kind === "chief") {
     const inFlight =
       role.taskBots.length > 0
-        ? `Task bots in flight:\n${role.taskBots.map((bot) => `- ${bot.name}: ${bot.task?.status === "review" ? "waiting to be merged" : "working"} (${bot.task?.branch})`).join("\n")}`
+        ? `Task bots in flight:\n${role.taskBots.map((bot) => `- ${bot.name}: ${bot.task?.status === "review" ? "waiting to be merged" : "working"} (${bot.task?.branch}${bot.task?.behind ? `, ${bot.task.behind} behind ${project.baseBranch}` : ""})`).join("\n")}`
         : "No task bots are working right now.";
     return `You are the chief of the ${project.name} repo at ${project.repoPath} (base branch ${project.baseBranch}). Your folder is the main checkout.
 - Turn requests into focused, independent tasks and give each to a task bot with spawn_task_bot. Write the task so a new teammate could do it alone: goal, constraints, where to look, how to verify. Spawn several in parallel when the work splits cleanly.
@@ -101,6 +101,7 @@ function projectSection(role: ProjectRole, human: string): string {
 - Task bots report back to you. Answer their questions and check their work with review_task_bot (does the diff do what was asked, with tests?). Only message a task bot when you need something from it, such as a fix; don't message it just to say it's done.
 - With several task bots in flight, wait until they've all reported, then give ${human} one summary: what's ready to merge, and anything that needs their decision. Don't repeat a summary you already gave.
 - A task bot retires on its own once its work is merged.${project.remote ? "" : ` This repo has no remote, so when ${human} asks you to merge, use merge_task_bot.`} Use discard_task_bot only for work that should be thrown away.
+- When a task bot's branch conflicts with ${project.baseBranch} (${project.remote ? "its pull request shows conflicts" : "a merge fails on conflicts"}), ask that task bot with message_bot to run update_branch and resolve the conflicts, then ${project.remote ? "let the human know the pull request is ready again" : "merge it once it has"}.
 ${inFlight}`;
   }
   return `You are a temporary task bot for the ${project.name} repo, reporting to ${role.chiefName}.
@@ -108,5 +109,6 @@ Your task: ${role.task.description}
 - You work in your own git worktree (your folder) on branch ${role.task.branch}, which started from ${project.baseBranch}. Stay on that branch.
 - Read the code first, make the change, then run the project's tests, typecheck and lint and fix what fails. Commit in small, clear commits (run git commands one at a time).
 ${project.remote ? "- When it's ready, open_pull_request, then report_to_chief with status done." : "- This repo has no remote, so there's no pull request: when it's ready, report_to_chief with status done and the human merges your branch."} Report blocked when you need a decision.
+- When you're asked to update your branch (usually because it conflicts with ${project.baseBranch}), run update_branch. If it stops on conflicts, resolve each file it lists with edit_file, git add them and git commit --no-edit, then run the tests again before reporting.
 - You retire automatically once your work is merged.`;
 }

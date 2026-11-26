@@ -2,6 +2,7 @@ import type { ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
 import type { Run } from "@/agent/tools";
+import type { BranchUpdate } from "@/git";
 import { changesSince, openPullRequest } from "@/git";
 import { isTaskBot } from "@/projects";
 import type { Services } from "@/services";
@@ -54,9 +55,12 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
                 return "The human didn't approve the merge.";
               }
               const result = await projects.merge(target);
-              return "error" in result
-                ? `Couldn't merge: ${result.error}`
-                : `Merged ${target.task.branch} into ${project.baseBranch}; ${target.name} retired.`;
+              if (!("error" in result)) {
+                return `Merged ${target.task.branch} into ${project.baseBranch}; ${target.name} retired.`;
+              }
+              return result.conflicts
+                ? `Couldn't merge: ${result.error} Ask ${target.name} with message_bot to run update_branch and resolve the conflicts, then merge again once it has.`
+                : `Couldn't merge: ${result.error}`;
             },
           }),
         };
@@ -110,7 +114,7 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
             .map(({ name, task }) =>
               [
                 `- ${name} (${task.status === "review" ? "waiting to be merged" : "working"})`,
-                `  branch ${task.branch}`,
+                `  branch ${task.branch}${task.behind ? `, ${task.behind} commit${task.behind === 1 ? "" : "s"} behind ${project.baseBranch}` : ""}`,
                 task.prUrl ? `  PR ${task.prUrl}` : "",
                 `  task: ${task.description.slice(0, 160)}`,
               ]
@@ -132,7 +136,7 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
           }
           const changes = await changesSince(
             target.task.worktreePath,
-            target.task.startCommit
+            await projects.diffBase(target)
           );
           const commits =
             changes.commits
@@ -196,7 +200,55 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
       targetBotId: bot.id,
     });
 
+  const base = project.baseBranch;
+  /** What update_branch tells the bot. The chat gets a line whenever the branch changed. */
+  const describeUpdate = (update: BranchUpdate) => {
+    if (update.kind === "current") {
+      return `Your branch already has everything on ${base}. Nothing to update.`;
+    }
+    const commits = `${update.commits} new commit${update.commits === 1 ? "" : "s"}`;
+    const conflicted =
+      update.kind === "conflicts" ? update.files.join(", ") : "";
+    chat.post({
+      kind: "event",
+      conversationId,
+      botId: bot.id,
+      icon: "git",
+      text: conflicted
+        ? `Updating its branch with ${base} hit conflicts`
+        : `Updated its branch with ${base}`,
+      detail: conflicted || `Merged ${commits} from ${update.from}`,
+    });
+    // An open pull request only sees the update once it's pushed.
+    const push = bot.task.prUrl
+      ? " Then git push, so the pull request picks it up."
+      : "";
+    if (!conflicted) {
+      return `Merged ${commits} from ${update.from} into ${bot.task.branch} and committed the merge. Run the tests again before you report back.${push}`;
+    }
+    return [
+      `Merging ${commits} from ${update.from} into ${bot.task.branch} stopped on conflicts in ${conflicted}. The merge is still in progress.`,
+      "To finish it:",
+      "1. Read each conflicted file and resolve every <<<<<<< / ======= / >>>>>>> block with edit_file, keeping what both sides meant.",
+      "2. git add each resolved file, then git commit --no-edit (run_command, one command at a time).",
+      `3. Run the tests again before you report back.${push}`,
+      "To back out instead: git merge --abort.",
+    ].join("\n");
+  };
+
   const reporting: ToolSet = {
+    update_branch: tool({
+      description: `Bring your branch up to date by merging the latest ${base} into it${project.remote ? " (fetched from origin)" : ""}. Use it when your chief or the human asks, usually because your branch conflicts with ${base}. Commit your work first.`,
+      inputSchema: z.object({}),
+      execute: async () => {
+        try {
+          return describeUpdate(await projects.updateBranch(bot));
+        } catch (error) {
+          return `Couldn't update: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      },
+    }),
+
     report_to_chief: tool({
       description:
         "Tell your chief where things stand. Use status done when the work is ready to merge (with or without a pull request), blocked when you need a decision, or update for progress.",
@@ -215,12 +267,8 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
         }
         run.markReported();
         // "Done" means ready to merge only when there's committed work to merge.
-        if (
-          status === "done" &&
-          bot.task.status === "working" &&
-          (await projects.noteWork(bot))
-        ) {
-          projects.setTask(bot, { status: "review" });
+        if (status === "done") {
+          await projects.settle(bot);
         }
         chat.post({
           kind: "event",

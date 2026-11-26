@@ -8,11 +8,15 @@ type Request = {
   title: string;
   message?: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   /** Omit the Cancel button for plain notices. */
   cancellable?: boolean;
   danger?: boolean;
   resolve: (confirmed: boolean) => void;
 };
+
+/** About as many characters as fit on one of two side-by-side buttons. */
+const STACK_AFTER_CHARS = 16;
 
 const useDialog = create<{ request: Request | null }>()(() => ({
   request: null,
@@ -53,6 +57,9 @@ export function DialogHost() {
     useDialog.setState({ request: null });
     request.resolve(confirmed);
   };
+  const confirmLabel = request.confirmLabel ?? "OK";
+  // Like an iOS alert, buttons whose labels won't fit side by side stack, the action on top.
+  const stacked = confirmLabel.length > STACK_AFTER_CHARS;
   return (
     <div className="animate-fade fixed inset-0 z-[70] flex items-center justify-center bg-[var(--overlay)]">
       <div
@@ -69,19 +76,23 @@ export function DialogHost() {
             {request.message}
           </p>
         ) : null}
-        <div className="mt-4 flex gap-2">
+        <div className={cx("mt-4 flex gap-2", stacked && "flex-col-reverse")}>
           {request.cancellable ? (
             <button
-              className="bg-surface hover:bg-surface-strong h-9 flex-1 rounded-full text-[13.5px] font-medium"
+              className={cx(
+                "bg-surface hover:bg-surface-strong h-9 rounded-full text-[13.5px] font-medium",
+                stacked ? "w-full" : "flex-1"
+              )}
               onClick={() => answer(false)}
               type="button"
             >
-              Cancel
+              {request.cancelLabel ?? "Cancel"}
             </button>
           ) : null}
           <button
             className={cx(
-              "h-9 flex-1 rounded-full font-medium text-[13.5px]",
+              "h-9 rounded-full px-3 font-medium text-[13.5px]",
+              stacked ? "w-full" : "flex-1",
               request.danger
                 ? "bg-surface text-danger hover:bg-surface-strong"
                 : "bg-accent text-accent-fg hover:opacity-90"
@@ -89,7 +100,7 @@ export function DialogHost() {
             onClick={() => answer(true)}
             type="button"
           >
-            {request.confirmLabel ?? "OK"}
+            {confirmLabel}
           </button>
         </div>
       </div>

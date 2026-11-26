@@ -188,15 +188,25 @@ export function createApi(
         : { error: "That isn't a task bot." };
     },
 
+    askToUpdateBranch: (botId) => {
+      const bot = store.bots.get(botId);
+      if (bot && isTaskBot(bot)) {
+        runner.wake(bot.id, services.projects.requestUpdate(bot));
+      }
+    },
+
     retry: (conversationId) => runner.onUserMessage(conversationId, ""),
 
-    changes: (botId) => {
+    changes: async (botId) => {
       const bot = store.bots.get(botId);
       if (!bot?.projectId) {
         return null;
       }
       const folder = services.workspaceFor(bot).root;
-      return changesSince(folder, bot.task?.startCommit ?? "HEAD");
+      return changesSince(
+        folder,
+        isTaskBot(bot) ? await services.projects.diffBase(bot) : "HEAD"
+      );
     },
 
     createGroup: (botIds, name) =>

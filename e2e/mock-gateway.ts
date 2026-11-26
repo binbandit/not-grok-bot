@@ -7,6 +7,9 @@ import type { AddressInfo } from "node:net";
 
 /** Splits text into words that keep their trailing space, to stream them like tokens. */
 const AFTER_SPACE = /(?<= )/u;
+/** A task that sets a file's contents: Set README.md to "Hello". */
+const SET_FILE = /Set (?<path>\S+) to "(?<content>[^"]*)"/u;
+const REPORTING_BOT = /Task bot (?<name>\S+) reported/u;
 
 type Message = {
   role: string;
@@ -37,31 +40,67 @@ function reply(messages: Message[]): Reply {
   if (last.toLowerCase().includes("take your time")) {
     return { hold: true };
   }
-  if (last.includes("assigned you this task")) {
+  // The human asked a task bot to fix a merge conflict: update, take both lines, commit.
+  if (last.includes("Run update_branch")) {
     const plan: Reply[] = [
-      { tool: "write_file", args: { path: "greeting.txt", content: "hi\n" } },
-      { tool: "run_command", args: { command: "git add greeting.txt" } },
+      { tool: "update_branch", args: {} },
+      {
+        tool: "write_file",
+        args: { path: "README.md", content: "Hello\nHowdy\n" },
+      },
+      { tool: "run_command", args: { command: "git add README.md" } },
+      { tool: "run_command", args: { command: "git commit --no-edit" } },
+      {
+        tool: "report_to_chief",
+        args: {
+          status: "done",
+          summary: "Merged main in and kept both greetings.",
+        },
+      },
+    ];
+    return plan[Math.floor(step / 2)] ?? { text: "Done." };
+  }
+  if (last.includes("assigned you this task")) {
+    const { path = "greeting.txt", content = "hi" } =
+      SET_FILE.exec(last)?.groups ?? {};
+    const plan: Reply[] = [
+      { tool: "write_file", args: { path, content: `${content}\n` } },
+      { tool: "run_command", args: { command: `git add ${path}` } },
       {
         tool: "run_command",
-        args: { command: "git commit -m 'Add greeting'" },
+        args: { command: `git commit -m 'Write ${path}'` },
       },
       {
         tool: "report_to_chief",
         args: {
           status: "done",
-          summary: "Added greeting.txt and committed it.",
+          summary: `Wrote ${path} and committed it.`,
         },
       },
     ];
     return plan[Math.floor(step / 2)] ?? { text: "Done." };
   }
   if (last.includes("reported")) {
-    return { text: "add-greeting is ready to merge." };
+    const { name = "add-greeting" } = REPORTING_BOT.exec(last)?.groups ?? {};
+    return { text: `${name} is ready to merge.` };
   }
   if (last.toLowerCase().includes("merge add-greeting")) {
     return step === 0
       ? { tool: "merge_task_bot", args: { name: "add-greeting" } }
       : { text: "Merged add-greeting." };
+  }
+  if (last.toLowerCase().includes("spawn two task bots")) {
+    const plan: Reply[] = [
+      {
+        tool: "spawn_task_bot",
+        args: { task: 'Set README.md to "Hello"', name: "say-hello" },
+      },
+      {
+        tool: "spawn_task_bot",
+        args: { task: 'Set README.md to "Howdy"', name: "say-howdy" },
+      },
+    ];
+    return plan[Math.floor(step / 2)] ?? { text: "Spawned both." };
   }
   if (last.toLowerCase().includes("spawn a task bot")) {
     return step === 0
