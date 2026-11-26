@@ -30,7 +30,75 @@ type Reply =
 const MOD_TOOL_CALLS: [string, Reply][] = [
   ["roll the dice", { tool: "mod_dice__roll", args: { sides: 20 } }],
   ["wipe the board", { tool: "mod_dice__wipe", args: {} }],
+  ["ring the bell", { tool: "mod_bell__ring", args: {} }],
+  ["open the gate", { tool: "mod_gate__open", args: {} }],
 ];
+
+/** The bell mod the Modder writes in mod-drafts.spec.ts: its setup leaves a mark, so the test sees when it ran. */
+const BELL_MAIN = `import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export default function setup(ngb) {
+  writeFileSync(join(ngb.dataDir, "ran.txt"), "ding");
+  ngb.tool({ name: "ring", description: "Ring the bell.", run: () => "ding" });
+}
+`;
+
+/** The Modder drafting mods and themes, and a teammate handing it work (see mod-drafts.spec.ts). */
+function modderReply(last: string, step: number): Reply | null {
+  const at = (plan: Reply[]) => plan[Math.floor(step / 2)] ?? null;
+  if (last.includes("Ask the Modder for a bell mod")) {
+    return step === 0
+      ? {
+          tool: "message_bot",
+          args: { to: "Modder", message: "Write the bell mod" },
+        }
+      : null;
+  }
+  if (last.includes("Write the bell mod")) {
+    return at([
+      {
+        tool: "write_file",
+        args: {
+          path: "mods/bell/mod.json",
+          content: '{ "name": "Bell", "description": "Rings." }\n',
+        },
+      },
+      {
+        tool: "write_file",
+        args: { path: "mods/bell/main.js", content: BELL_MAIN },
+      },
+      { tool: "load_mod", args: { mod: "bell" } },
+    ]);
+  }
+  if (last.includes("Make the bell say dong")) {
+    return at([
+      {
+        tool: "edit_file",
+        args: {
+          path: "mods/bell/main.js",
+          old_text: '=> "ding"',
+          new_text: '=> "dong"',
+        },
+      },
+      { tool: "read_file", args: { path: "mods/bell/main.js" } },
+      { tool: "load_mod", args: { mod: "bell" } },
+    ]);
+  }
+  if (last.includes("Make the app warmer")) {
+    return at([
+      {
+        tool: "write_file",
+        args: {
+          path: "theme.css",
+          content: ":root { --bg: rgb(250, 240, 230); }\n",
+        },
+      },
+      { tool: "load_mod", args: { mod: "theme.css" } },
+    ]);
+  }
+  return null;
+}
 
 const textOf = (message: Message | undefined) =>
   typeof message?.content === "string"
@@ -239,6 +307,10 @@ function reply(messages: Message[]): Reply {
   const forProject = projectReply(last, step);
   if (forProject) {
     return forProject;
+  }
+  const forModder = modderReply(last, step);
+  if (forModder) {
+    return forModder;
   }
   if (last.includes("Recorded steps")) {
     return {

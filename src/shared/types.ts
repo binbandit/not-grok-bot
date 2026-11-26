@@ -272,6 +272,28 @@ export type ApprovalItem = ItemBase & {
   /** What "Always allow" would save, e.g. `git`. Absent when it can't be generalized. */
   alwaysLabel?: string;
   status: ApprovalStatus;
+  /** Set when a bot asks to load its draft of a mod or theme.css: what would change. */
+  changes?: DraftChanges;
+};
+/** One line of a diff: a hunk header (`@@ -1,3 +1,4 @@`), or a line starting with +, - or a space. */
+export type DiffLine = {
+  kind: "add" | "remove" | "context" | "hunk";
+  text: string;
+};
+/** A bot's draft of a mod (or of theme.css), shown on its approval card before any of it runs. */
+export type DraftChanges = {
+  /** The mod's folder, or "theme.css". */
+  target: string;
+  files: {
+    /** Inside the mod's folder, e.g. `main.js`; `theme.css` for the theme. */
+    path: string;
+    isNew: boolean;
+    added: number;
+    removed: number;
+    lines: DiffLine[];
+  }[];
+  /** Some lines didn't fit on the card; the draft's folder has them all. */
+  truncated: boolean;
 };
 /** The bot needs the human to drive its computer (logins, 2FA, CAPTCHAs). */
 export type TakeoverItem = ItemBase & {

@@ -367,6 +367,7 @@ app.whenReady().then(async () => {
     { store, chat, approvals, emit },
     {
       home,
+      drafts: join(app.getPath("userData"), "Mod drafts"),
       safeMode,
       version: app.getVersion(),
       send: (conversationId, text) => {

@@ -362,6 +362,8 @@ export type Api = {
   setModEnabled: (folder: string, enabled: boolean) => Promise<void>;
   reloadMods: () => Promise<void>;
   openModsFolder: () => Promise<void>;
+  /** Shows a bot's draft of a mod (its folder name) or of theme.css in the Finder. */
+  openModDraft: (target: string) => Promise<void>;
   /** theme.css as saved; empty in safe mode. */
   themeCss: () => Promise<string>;
   /** A panel's Markdown, rendered for the bot whose computer shows it. */

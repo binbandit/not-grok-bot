@@ -165,6 +165,14 @@ Don't edit \`AGENTS.md\` or \`ngb.d.ts\`: the app rewrites them.
 
 ## Changing things safely
 
+- **If you're a bot in the app** (the Modder), what you write under \`mods/\`
+  or to \`theme.css\` is a draft: you can read it back, but none of it runs or
+  shows until the person approves that exact version. When a change is
+  complete, call \`load_mod\` with the mod's folder name (or \`theme.css\`).
+  It shows them what changed, waits for their OK, then loads it and tells
+  you how it went. Until then their last approved version keeps running.
+  Saves from outside the app (the person's editor, an agent in a terminal)
+  apply at once, as below.
 - A save applies at once. A broken mod keeps its last good version running,
   and \`mods/<name>/status.json\` says what went wrong. **Read it after every
   change**; it updates within a second of the save (compare \`loadedAt\`).
@@ -228,7 +236,8 @@ mods/<name>/
   new setup. Files it imports (\`./lib.js\`) reload with it. If the new
   version fails to import or its setup throws, the old version comes back.
 - \`main.js\` runs in the app's main process on Node ${context.node}: \`node:\`
-  built-ins and \`fetch\` work. Packages need a \`node_modules\` in the mod's folder.
+  built-ins and \`fetch\` work. It can only import files inside \`mods/\`, so
+  packages need a \`node_modules\` in the mod's folder.
   Keep state in \`ngb.dataDir\`: writing files inside \`mods/\` reloads the mod.
 - Every API is typed in \`ngb.d.ts\` (\`Ngb\` for \`main.js\`, \`NgbUi\` for
   \`ui.js\`). Start a file with the JSDoc line in the examples and editors

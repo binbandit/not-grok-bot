@@ -31,6 +31,8 @@ export type Run = {
 };
 
 const COMMAND_TIMEOUT_MS = 120_000;
+const DRAFT_NOTE =
+  " It's a draft: nothing of it runs or shows until the human approves it. When the change is complete, call load_mod.";
 const TAKEOVER_TTL_MS = 15 * 60_000;
 const FILE_READ_LIMIT = 30_000;
 
@@ -57,7 +59,8 @@ const clip = (text: string, limit: number) =>
 export function createTools(services: Services, run: Run): ToolSet {
   const { store, chat, screens } = services;
   const { bot, conversationId, signal } = run;
-  const workspace = services.workspaceFor(bot);
+  // Mod code and theme.css are drafts here (or off limits), so no bot can change what runs without the human.
+  const workspace = services.mods.filesFor(services.workspaceFor(bot));
 
   const event = (
     icon: EventIcon,
@@ -219,8 +222,11 @@ export function createTools(services: Services, run: Run): ToolSet {
       inputSchema: z.object({ path: z.string(), content: z.string() }),
       execute: async ({ path, content }) => {
         const file = await workspace.write(path, content);
-        event("file", `Saved ${shown(file.path)}`);
-        return `Saved ${shown(file.path)} (${file.size} bytes).`;
+        event(
+          "file",
+          `${file.draft ? "Drafted" : "Saved"} ${shown(file.path)}`
+        );
+        return `${file.draft ? "Drafted" : "Saved"} ${shown(file.path)} (${file.size} bytes).${file.draft ? DRAFT_NOTE : ""}`;
       },
     }),
     edit_file: tool({
@@ -236,8 +242,11 @@ export function createTools(services: Services, run: Run): ToolSet {
         if (!result.ok) {
           return result.reason;
         }
-        event("file", `Edited ${shown(result.file.path)}`);
-        return `Edited ${shown(result.file.path)}.`;
+        event(
+          "file",
+          `${result.file.draft ? "Drafted" : "Edited"} ${shown(result.file.path)}`
+        );
+        return `Edited ${shown(result.file.path)}.${result.file.draft ? DRAFT_NOTE : ""}`;
       },
     }),
     send_file: tool({

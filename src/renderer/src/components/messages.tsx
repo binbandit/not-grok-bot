@@ -25,6 +25,7 @@ import {
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { DraftChangesView } from "@/components/draft-changes";
 import { BotAvatar, MarkGlyph } from "@/components/mark";
 import { Markdown } from "@/components/markdown";
 import type { MenuEntry } from "@/components/menu";
@@ -429,15 +430,27 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
     return state.projects.find(({ id }) => id === projectId);
   });
   const pending = item.status === "pending";
+  // A draft of a mod or theme.css shows its diff, which needs the room.
+  const { changes } = item;
   return (
-    <div className="bg-bubble w-[min(440px,78%)] rounded-[19px] p-3.5">
+    <div
+      className={cx(
+        "bg-bubble rounded-[19px] p-3.5",
+        changes ? "w-[min(560px,86%)]" : "w-[min(440px,78%)]"
+      )}
+      data-testid={changes ? "mod-changes" : undefined}
+    >
       <div className="flex items-center gap-2 text-[14px] font-medium">
         <ShieldCheck className="text-fg-2" size={16} />
         Allow {bot?.name ?? "this bot"} to {item.title}?
       </div>
-      <pre className="selectable bg-raised ring-line mt-2.5 max-h-48 overflow-auto rounded-xl px-3 py-2 font-mono text-[12.5px] break-all whitespace-pre-wrap ring-1">
-        {item.detail}
-      </pre>
+      {changes ? (
+        <DraftChangesView changes={changes} pending={pending} />
+      ) : (
+        <pre className="selectable bg-raised ring-line mt-2.5 max-h-48 overflow-auto rounded-xl px-3 py-2 font-mono text-[12.5px] break-all whitespace-pre-wrap ring-1">
+          {item.detail}
+        </pre>
+      )}
       {pending ? (
         <div className="mt-3 flex flex-wrap gap-2">
           <Button
@@ -445,7 +458,7 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
             size="sm"
             variant="primary"
           >
-            Allow once
+            {changes ? "Allow" : "Allow once"}
           </Button>
           {item.alwaysLabel ? (
             <Button

@@ -1,4 +1,6 @@
 import { shell } from "electron";
+import { folderError } from "@/mods/definitions";
+import { THEME } from "@/mods/drafts";
 import type { Mods } from "@/mods/runtime";
 import type { Handlers } from "@/shared/api";
 
@@ -10,6 +12,7 @@ type ModHandlers = Pick<
   | "setModEnabled"
   | "reloadMods"
   | "openModsFolder"
+  | "openModDraft"
   | "themeCss"
   | "renderModPanel"
   | "runModCommand"
@@ -23,6 +26,14 @@ export const createModControls = (mods: Mods): ModHandlers => ({
   reloadMods: () => mods.reload(),
   openModsFolder: async () => {
     await shell.openPath(mods.modsDir);
+  },
+  openModDraft: async (target) => {
+    if (target === THEME) {
+      shell.showItemInFolder(mods.draftPath(THEME));
+    } else if (!folderError(target)) {
+      // A folder, so the Finder shows it; a draft's files are never opened, which could run them.
+      await shell.openPath(mods.draftPath(target));
+    }
   },
   themeCss: () => mods.themeCss(),
   renderModPanel: (mod, id, botId) => mods.renderPanel(mod, id, botId),

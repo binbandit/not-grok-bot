@@ -1,11 +1,14 @@
-import { existsSync, realpathSync, watch } from "node:fs";
+import { existsSync, readdirSync, realpathSync, watch } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { JSONSchema7, ToolSet } from "ai";
 import { jsonSchema, tool } from "ai";
+import { z } from "zod";
 import type { Run } from "@/agent/tools";
+import { waitFor } from "@/agent/waiters";
+import type { Workspace } from "@/computer/workspace";
 import { log } from "@/logs";
 import type { Manifest } from "@/mods/definitions";
 import {
@@ -17,6 +20,9 @@ import {
   toolError,
   toolName,
 } from "@/mods/definitions";
+import { diffLines } from "@/mods/diff";
+import type { Draft } from "@/mods/drafts";
+import { createDrafts, THEME } from "@/mods/drafts";
 import type { Deliver } from "@/mods/events";
 import { createEventFeed } from "@/mods/events";
 import { MOD_EVENTS } from "@/mods/guide";
@@ -24,6 +30,7 @@ import { prepareHome } from "@/mods/home";
 import {
   carryVersion,
   syntaxErrorAt,
+  syntaxErrorIn,
   timeout,
   VERSION_PARAM,
 } from "@/mods/modules";
@@ -43,6 +50,7 @@ import type {
   Setup,
   ToolContext,
 } from "@/shared/ngb";
+import type { ApprovalItem, DraftChanges } from "@/shared/types";
 import { directConversationId } from "@/store";
 
 // Mods are folders of JavaScript in ~/.config/not-grok-bot/mods, run in the
@@ -56,6 +64,18 @@ const CLEANUP_TIMEOUT_MS = 2000;
 /** How long a command or a panel's render may take. */
 const CALL_TIMEOUT_MS = 30_000;
 const DISABLED_STATE = "mods.disabled";
+/** How long the human has to answer a card asking to load a draft, like any approval. */
+const LOAD_APPROVAL_TTL_MS = 10 * 60_000;
+/** A load is reported once the watcher has reloaded the mod; past this, it's reloaded directly. */
+const LOAD_SYNC_MS = 2000;
+/** How long a load waits for the window to say whether the new ui.js loaded. */
+const UI_REPORT_MS = 5000;
+/** Diff lines a card shows before it points to the draft's folder for the rest. */
+const CARD_LINES = 400;
+const SCRIPT = /\.m?js$/u;
+/** load_mod takes the folder's name; a bot may well write it as a path. */
+const MODS_PREFIX = /^mods\//u;
+const TRAILING_SLASH = /\/$/u;
 /** A watcher event without a file name means "something changed somewhere". */
 const EVERYTHING = "";
 
@@ -105,6 +125,8 @@ type Deps = Pick<Services, "store" | "chat" | "approvals" | "emit">;
 
 type Hooks = {
   home: string;
+  /** Where bots' drafts of mods and theme.css wait for the human's OK (outside every bot's folder). */
+  drafts: string;
   /** Load no mods and no theme.css. */
   safeMode: boolean;
   version: string;
@@ -133,6 +155,16 @@ export function createMods(deps: Deps, hooks: Hooks) {
   let statusWrites = 0;
   let themeCss = "";
   let feed: ReturnType<typeof createEventFeed> | null = null;
+  const drafts = createDrafts({ home, dir: hooks.drafts });
+  /** Loads that wait for the watcher to reload their mod: a reload that starts after `after` settles one. */
+  let syncsStarted = 0;
+  const syncWaiters = new Set<{
+    folder: string;
+    after: number;
+    done: () => void;
+  }>();
+  /** Called after anything about mods changes, for a load waiting on the window's report. */
+  const changeWaiters = new Set<() => void>();
 
   const folderUrl = (folder: string) => `${modsUrl}${folder}`;
   const disabled = () => new Set(store.readState<string[]>(DISABLED_STATE));
@@ -178,6 +210,9 @@ export function createMods(deps: Deps, hooks: Hooks) {
   const changed = () => {
     emit("mods", info());
     hooks.changed();
+    for (const waiter of changeWaiters) {
+      waiter();
+    }
   };
 
   async function writeStatus(mod: Mod) {
@@ -498,8 +533,23 @@ export function createMods(deps: Deps, hooks: Hooks) {
         }
       : null;
 
-  /** Brings one mod in line with its folder: loaded, reloaded, stopped or gone. */
+  /** Brings one mod in line with its folder, then settles loads that were waiting on it. */
   async function sync(folder: string) {
+    syncsStarted += 1;
+    const started = syncsStarted;
+    try {
+      await syncFolder(folder);
+    } finally {
+      for (const waiter of syncWaiters) {
+        if (waiter.folder === folder && waiter.after < started) {
+          waiter.done();
+        }
+      }
+    }
+  }
+
+  /** Brings one mod in line with its folder: loaded, reloaded, stopped or gone. */
+  async function syncFolder(folder: string) {
     const dir = join(modsDir, folder);
     const mod: Mod = mods.get(folder) ?? {
       folder,
@@ -698,6 +748,261 @@ export function createMods(deps: Deps, hooks: Hooks) {
     return output ?? "Done.";
   }
 
+  /** File URLs mod code may load from: mods/, and wherever a mod folder that's a link really is. */
+  function modRoots(): string[] {
+    try {
+      const linked = readdirSync(modsDir, { withFileTypes: true })
+        .filter((entry) => entry.isSymbolicLink())
+        .flatMap((entry) => {
+          try {
+            return [
+              pathToFileURL(`${realpathSync(join(modsDir, entry.name))}${sep}`)
+                .href,
+            ];
+          } catch {
+            return [];
+          }
+        });
+      return [modsUrl, ...linked];
+    } catch {
+      return [modsUrl];
+    }
+  }
+
+  /** The card's view of a draft: each file's diff, cut off past CARD_LINES lines in all. */
+  function describeDraft(draft: Draft): DraftChanges {
+    let room = CARD_LINES;
+    let truncated = false;
+    const files = draft.files.map((file) => {
+      const { lines, added, removed } = diffLines(file.before, file.text);
+      const shown = lines.slice(0, Math.max(0, room));
+      room -= shown.length;
+      truncated ||= shown.length < lines.length;
+      return {
+        path: file.path,
+        isNew: file.before === null,
+        added,
+        removed,
+        lines: shown,
+      };
+    });
+    return { target: draft.target, files, truncated };
+  }
+
+  /** "mods/bell: mod.json (new), main.js (+2 -1)": the card's line in history and exports. */
+  const summaryOf = (changes: DraftChanges) => {
+    const files = changes.files
+      .map(
+        (file) =>
+          `${file.path} (${file.isNew ? "new" : `+${file.added} -${file.removed}`})`
+      )
+      .join(", ");
+    return changes.target === THEME
+      ? files
+      : `mods/${changes.target}: ${files}`;
+  };
+
+  /**
+   * Whether a mod's draft is worth showing the human: it has a mod.json that
+   * reads, code to run and no syntax errors (Node parses each file without
+   * running it). Its name, or what to fix first.
+   */
+  async function checkDraft(
+    draft: Draft
+  ): Promise<{ name: string } | { error: string }> {
+    const drafted = (path: string) =>
+      draft.files.find((file) => file.path === path);
+    const live = join(modsDir, draft.target);
+    const manifest =
+      drafted("mod.json")?.text ??
+      (await readFile(join(live, "mod.json"), "utf8").catch(() => null));
+    if (manifest === null) {
+      return {
+        error:
+          'There\'s no mod.json. Add one like { "name": "Dice", "description": "Gives bots a dice roller." }',
+      };
+    }
+    const parsed = parseManifest(manifest);
+    if (!parsed.ok) {
+      return { error: parsed.error };
+    }
+    if (
+      !["main.js", "ui.js"].some(
+        (entry) => drafted(entry) || existsSync(join(live, entry))
+      )
+    ) {
+      return {
+        error:
+          "There's no main.js or ui.js. Add one whose default export is setup(ngb).",
+      };
+    }
+    for (const file of draft.files.filter((each) => SCRIPT.test(each.path))) {
+      // biome-ignore lint/performance/noAwaitInLoops: the first broken file is the answer.
+      const error = await syntaxErrorIn(
+        join(drafts.pathOf(draft.target), file.path),
+        file.path
+      );
+      if (error) {
+        return { error };
+      }
+    }
+    return { name: parsed.manifest.name };
+  }
+
+  /** Shows the human what a draft changes and waits: "allow", "deny", or null if it expired or the turn stopped. */
+  async function askToLoad(run: Run, title: string, changes: DraftChanges) {
+    const item = chat.post({
+      kind: "approval",
+      conversationId: run.conversationId,
+      botId: run.bot.id,
+      tool: "load_mod",
+      title,
+      detail: summaryOf(changes),
+      changes,
+      status: "pending",
+    } satisfies Omit<ApprovalItem, "id" | "createdAt">);
+    const outcome = await waitFor<"once" | "always" | "deny">(item.id, {
+      timeoutMs: LOAD_APPROVAL_TTL_MS,
+      signal: run.signal,
+    });
+    const decision =
+      outcome.status === "resolved"
+        ? outcome.value === "deny"
+          ? "deny"
+          : "allow"
+        : null;
+    chat.update({
+      ...item,
+      status:
+        decision === "allow"
+          ? "allowed"
+          : decision === "deny"
+            ? "denied"
+            : "expired",
+    });
+    return decision;
+  }
+
+  /** Resolves once a reload of `folder` that starts from now on has finished, or reloads it if none comes. */
+  const nextSync = (folder: string) =>
+    new Promise<void>((resolve) => {
+      let timer: NodeJS.Timeout | undefined;
+      const waiter = {
+        folder,
+        after: syncsStarted,
+        done: () => {
+          clearTimeout(timer);
+          syncWaiters.delete(waiter);
+          resolve();
+        },
+      };
+      syncWaiters.add(waiter);
+      timer = setTimeout(() => {
+        syncWaiters.delete(waiter);
+        void syncOne(folder).then(resolve);
+      }, LOAD_SYNC_MS);
+    });
+
+  /** Resolves once the window has said whether a mod's new ui.js loaded, or a few seconds pass. */
+  const uiReported = (folder: string) =>
+    new Promise<void>((resolve) => {
+      let timer: NodeJS.Timeout | undefined;
+      const finish = () => {
+        clearTimeout(timer);
+        changeWaiters.delete(check);
+        resolve();
+      };
+      const check = () => {
+        if (mods.get(folder)?.ui?.ok !== null) {
+          finish();
+        }
+      };
+      timer = setTimeout(finish, UI_REPORT_MS);
+      changeWaiters.add(check);
+      check();
+    });
+
+  /** How a freshly approved version went, the way status.json would put it. */
+  function loadReport(folder: string, name: string): string {
+    const mod = mods.get(folder);
+    if (safeMode) {
+      return `Saved ${name}, but safe mode is on, so it loads once the app opens normally.`;
+    }
+    if (!mod) {
+      return `${name} isn't in mods/ any more.`;
+    }
+    if (!isEnabled(folder)) {
+      return `Saved ${name}, but it's turned off in Settings → Mods, so it isn't running.`;
+    }
+    const fix = "Fix it in your draft and call load_mod again.";
+    if (mod.error) {
+      return `${name} didn't load: ${mod.error}${mod.running ? " The previous version keeps running." : ""} ${fix}`;
+    }
+    const { running } = mod;
+    const added = [
+      ["tools", [...(running?.tools.keys() ?? [])]],
+      ["commands", [...(running?.commands.keys() ?? [])]],
+      ["panels", [...(running?.panels.keys() ?? [])]],
+      [
+        "window places",
+        [...(mod.ui?.slots ?? []), ...(mod.ui?.replaces ?? [])],
+      ],
+    ] as const;
+    const parts = added
+      .filter(([, names]) => names.length > 0)
+      .map(([what, names]) => `${what} ${names.join(", ")}`);
+    const window =
+      mod.ui?.ok === false
+        ? ` But its ui.js didn't load: ${mod.ui.error}. ${fix}`
+        : mod.ui?.ok === null
+          ? " The window hasn't loaded its ui.js yet; read status.json in a moment."
+          : "";
+    return `Loaded ${name}${parts.length > 0 ? ` (${parts.join("; ")})` : ""}.${window}`;
+  }
+
+  /** load_mod: shows the human a draft, and on their OK writes exactly that version and loads it. */
+  async function loadDraft(run: Run, requested: string): Promise<string> {
+    const target = requested
+      .trim()
+      .replace(MODS_PREFIX, "")
+      .replace(TRAILING_SLASH, "");
+    const named = target === THEME ? null : folderError(target);
+    if (named) {
+      return named;
+    }
+    const where = target === THEME ? THEME : `mods/${target}`;
+    const draft = await drafts.read(target);
+    if (draft.files.length === 0) {
+      return `There's nothing to load: you have no changes to ${where} waiting. What you write there stays a draft until load_mod loads it.`;
+    }
+    const checked =
+      target === THEME ? { name: THEME } : await checkDraft(draft);
+    if ("error" in checked) {
+      return `${checked.error}\nFix it in your draft, then call load_mod again. The human hasn't been asked yet.`;
+    }
+    const title =
+      target === THEME
+        ? "change the app's theme"
+        : `${existsSync(join(modsDir, target)) ? "change" : "add"} the ${checked.name} mod`;
+    const decision = await askToLoad(run, title, describeDraft(draft));
+    if (decision === "deny") {
+      await drafts.discard(draft);
+      return "The human didn't approve this version, so nothing changed and your draft of it is gone. Ask them what they'd like instead.";
+    }
+    if (decision === null) {
+      return "Nothing changed: the human didn't answer before the card expired or the turn stopped. Your draft is kept; call load_mod again when they're ready.";
+    }
+    await drafts.promote(draft);
+    if (target === THEME) {
+      return safeMode
+        ? "Saved theme.css, but safe mode is on, so it shows once the app opens normally."
+        : "Applied theme.css.";
+    }
+    await nextSync(target);
+    await uiReported(target);
+    return loadReport(target, checked.name);
+  }
+
   return {
     /** Writes the guide and types, reads theme.css, then loads the mods and watches for saves. */
     async start() {
@@ -711,7 +1016,7 @@ export function createMods(deps: Deps, hooks: Hooks) {
       serveModFiles(modsDir, (folder) => Boolean(mods.get(folder)?.ui));
       if (!safeMode) {
         themeCss = await readTheme(home);
-        carryVersion(modsUrl);
+        carryVersion(modRoots);
         feed = createEventFeed(store, deliver);
         watchTheme(home, (css) => {
           if (css !== themeCss) {
@@ -736,6 +1041,19 @@ export function createMods(deps: Deps, hooks: Hooks) {
     /** Every running mod's tools, for one bot's turn. */
     toolsFor(run: Run): ToolSet {
       const tools: ToolSet = {};
+      // The bot that works in the home folder drafts mods and theme.css, and loads them through the human.
+      if (run.bot.workspace === "home") {
+        tools.load_mod = tool({
+          description:
+            "Load your changes to a mod, or to theme.css, once the human approves them. What you write under mods/ or to theme.css is a draft: you can read it back, but none of it runs or shows until this. It shows the human exactly what changed, waits for their OK, then loads it and tells you how that went (what status.json says). Until then the version they last approved keeps running. Call it once a change is complete; if they deny it, your draft is dropped.",
+          inputSchema: z.object({
+            mod: z
+              .string()
+              .describe('The mod\'s folder name, e.g. "dice", or "theme.css"'),
+          }),
+          execute: ({ mod }) => loadDraft(run, mod),
+        });
+      }
       for (const mod of mods.values()) {
         for (const [name, definition] of mod.running?.tools ?? []) {
           tools[name] = tool({
@@ -893,6 +1211,10 @@ export function createMods(deps: Deps, hooks: Hooks) {
     },
 
     reload: () => syncAll(),
+    /** What a bot's file tools work with: drafts in place of the mod code and theme.css it writes. */
+    filesFor: (workspace: Workspace) => drafts.view(workspace),
+    /** A draft's folder (or theme.css), for "Show files" on its card. */
+    draftPath: (target: string) => drafts.pathOf(target),
     info,
     themeCss: () => themeCss,
     modsDir,

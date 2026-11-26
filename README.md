@@ -26,6 +26,7 @@ The home folder (`~/.config/not-grok-bot`, or `NGB_HOME`) is the app's interface
 - A broken save keeps the last good version running, and `mods/<name>/status.json` says what failed and where. A mod component that throws shows a small error in its place instead of breaking the app.
 - **Settings → Mods** lists mods with their status and turns them on and off. Hold Option while opening the app (or set `NGB_SAFE_MODE=1`) to start without any mods or `theme.css`.
 - Mods run with full access to your Mac, so only add ones you trust. The **Modder** bot works in the home folder: ask it for a change and it writes the mod and checks its status.
+- **A bot's changes wait for your OK.** What the Modder writes under `mods/` or to `theme.css` is a draft, wherever the request came from (you, another bot, `ngb` or an agent over MCP). Nothing of it runs or shows until you approve that exact version on a card in its chat: the mod's name, each file's diff, and **Show files** to read the draft in the Finder. Until then the version you last approved keeps running; **Deny** drops the draft. Other bots can't write mods or `theme.css` at all, and a mod's `main.js` can only import files inside `mods/`. Your own edits (in your editor, or an agent in a terminal) still apply as you save.
 
 ### Bot packs: share teammates as files
 
