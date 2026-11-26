@@ -12,6 +12,7 @@ import { changesSince } from "@/git";
 import { createDeveloperControls } from "@/local-api/developer";
 import { createModControls } from "@/mods/api";
 import { isTaskBot } from "@/projects";
+import { studyTrigger } from "@/repo-knowledge";
 import { nextRun } from "@/scheduler";
 import { search } from "@/search";
 import type { Services } from "@/services";
@@ -150,12 +151,17 @@ export function createApi(
         return null;
       }
       try {
-        const { chief, isNew } = await services.projects.add(folder);
+        const added = await services.projects.add(folder);
+        const { chief } = added;
         if (!chief) {
           return { error: "This project's chief is missing." };
         }
-        if (isNew) {
-          runner.introduce(chief);
+        if (added.isNew) {
+          // A new chief studies its repo before it says hello.
+          runner.introduce(
+            chief,
+            studyTrigger(added.project.name, added.facts)
+          );
         }
         return { conversationId: directConversationId(chief.id) };
       } catch (error) {
@@ -184,10 +190,9 @@ export function createApi(
       }
     },
 
-    updateProject: (id, patch) => {
-      const project = store.projects.get(id);
-      if (project) {
-        store.projects.put({ ...project, ...patch });
+    updateProject: async (id, patch) => {
+      if (services.projects.patchProject(id, () => patch)) {
+        await services.projects.policyChanged(id);
       }
     },
 

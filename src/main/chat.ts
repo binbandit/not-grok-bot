@@ -64,7 +64,8 @@ export function createChat(store: Store, hooks: Hooks) {
   /** Bots whose posts in a chat are held back from unread, previews and notifications. */
   const holds = new Map<string, string[]>();
 
-  function touch(item: Item) {
+  /** `silent` updates the preview without marking the chat unread or notifying. */
+  function touch(item: Item, silent = false) {
     const held =
       "botId" in item && item.botId
         ? holds.get(holdKey(item.conversationId, item.botId))
@@ -83,6 +84,7 @@ export function createChat(store: Store, hooks: Hooks) {
       return;
     }
     const attention =
+      !silent &&
       item.kind !== "user" &&
       wantsAttention(item) &&
       !hooks.isViewing(item.conversationId) &&
@@ -108,10 +110,17 @@ export function createChat(store: Store, hooks: Hooks) {
   }
 
   return {
-    post<T extends NewItem>(item: T): T & Pick<Item, "id" | "createdAt"> {
+    /**
+     * Adds an item. A `silent` one (work between bots, not meant for the
+     * human) shows up without marking the chat unread or notifying.
+     */
+    post<T extends NewItem>(
+      item: T,
+      options: { silent?: boolean } = {}
+    ): T & Pick<Item, "id" | "createdAt"> {
       const full = { ...item, id: randomUUID(), createdAt: Date.now() };
       store.items.put(full as Item);
-      touch(full as Item);
+      touch(full as Item, options.silent);
       return full;
     },
 
@@ -147,13 +156,13 @@ export function createChat(store: Store, hooks: Hooks) {
     },
 
     /** Saves a changed item; pass `quiet` for streaming updates that shouldn't hit disk. */
-    update(item: Item, options: { quiet?: boolean } = {}) {
+    update(item: Item, options: { quiet?: boolean; silent?: boolean } = {}) {
       if (options.quiet) {
         store.items.broadcast(item);
         return;
       }
       store.items.put(item);
-      touch(item);
+      touch(item, options.silent);
     },
   };
 }

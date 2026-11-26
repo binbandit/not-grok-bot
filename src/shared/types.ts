@@ -60,23 +60,100 @@ export type Project = {
   /** Where `origin` points. Without one, work is merged locally instead of through pull requests. */
   remote?: string | null;
   chiefBotId: string;
-  /** "allow" lets this project's bots run commands without asking. */
-  commandPolicy?: "ask" | "allow";
+  /** How this project's bots run commands; unset asks every time. */
+  commandPolicy?: CommandPolicy;
+  /** Who merges finished work; unset means the human merges each one. */
+  mergePolicy?: MergePolicy;
+  /** Auto-merge only low-risk changes. High-risk ones always wait for the human. */
+  lowRiskOnly?: boolean;
+  /** How many task bots may work at once; more wait in the queue. */
+  maxTaskBots?: number;
+  /** Whether the chief sends a daily standup; unset means yes. */
+  standup?: boolean;
+  /** Tasks the chief has taken on that no task bot has picked up yet, first up first. */
+  queue?: QueuedTask[];
+  /** The chief's notes on working in this repo, which every task bot reads. */
+  notes?: string;
+  /** How to test, lint, typecheck and build, as found in the repo. */
+  commands?: RepoCommands;
+  /** What merged in the last few days, for digests and standups. */
+  shipped?: ShippedTask[];
+  /** When the chief last sent the human a digest of finished work. */
+  digestedAt?: number;
+  /** When the chief last sent its daily standup. */
+  standupAt?: number;
   createdAt: number;
 };
 
+/** How much could break if a change is wrong, as the chief judges it in review. */
+export const RISKS = ["low", "medium", "high"] as const;
+export type Risk = (typeof RISKS)[number];
+
+/**
+ * Who merges a task bot's finished work: the human each time, or the app once
+ * the chief approves it ("checks" also waits for its checks to pass).
+ */
+export const MERGE_POLICIES = ["human", "checks", "approved"] as const;
+export type MergePolicy = (typeof MERGE_POLICIES)[number];
+
+/** A project's commands: ask each time, run routine dev commands without asking, or run everything. */
+export const COMMAND_POLICIES = ["ask", "routine", "allow"] as const;
+export type CommandPolicy = (typeof COMMAND_POLICIES)[number];
+
+/** Work a chief took on, waiting for a free task bot slot. */
+export type QueuedTask = {
+  id: string;
+  /** A short line for lists and digests. */
+  title: string;
+  /** Everything the task bot needs, as it would get from spawn_task_bot. */
+  description: string;
+  /** The name its task bot should get. */
+  name?: string;
+  queuedAt: number;
+};
+
+/** Work that landed on the base branch, kept a few days for digests and standups. */
+export type ShippedTask = {
+  name: string;
+  title: string;
+  url?: string;
+  risk?: Risk;
+  /** "policy" when the app merged it under the project's merge policy. */
+  by: "policy" | "human";
+  at: number;
+};
+
+/** A repo's own commands for the everyday checks, e.g. `{ test: "bun run test" }`. */
+export type RepoCommands = Partial<
+  Record<"test" | "lint" | "typecheck" | "build", string>
+>;
+
+/** The chief's verdict on a task bot's latest work. */
+export type TaskReview = { risk: Risk; reason: string; at: number };
+
 /**
  * A temporary bot's assignment. It works on its own branch in its own worktree;
- * "review" means a pull request is open (or the branch is waiting to be merged).
+ * "review" means its work is done and waiting to be merged (through a pull
+ * request when there's a remote), and "blocked" that it needs a decision.
  */
 export type BotTask = {
   description: string;
+  /** A short line for lists and digests; the description's first line when unset. */
+  title?: string;
   branch: string;
   worktreePath: string;
   /** The commit the branch started from. Reviews fall back to it when git can't tell where the branch last met its base. */
   startCommit: string;
   chiefId: string;
-  status: "working" | "review";
+  status: "working" | "review" | "blocked";
+  /** The chief's review of the work as it stands; cleared when the bot goes back to work. */
+  review?: TaskReview;
+  /** Set while the app merges approved work under the project's policy, or waits for its checks first. */
+  autoMerge?: "checks" | "merging";
+  /** When it last stopped working (done or blocked), so a digest knows what's new. */
+  settledAt?: number;
+  /** What it's blocked on, in its own words. */
+  blocker?: string;
   /** Set once the branch has had commits of its own; "merged" only means something after that. */
   hasWork?: boolean;
   /** How many commits the base branch has that this branch doesn't, as of the last check. */

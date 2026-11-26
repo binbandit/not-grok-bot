@@ -1,3 +1,5 @@
+import { describeCommands } from "@/repo-knowledge";
+import { maxTaskBotsOf, stageLabel } from "@/shared/policy";
 import type {
   Bot,
   BotTask,
@@ -93,31 +95,73 @@ export function buildInstructions(context: Context): string {
 
 function projectSection(role: ProjectRole, human: string): string {
   const { project } = role;
+  const notes = project.notes?.trim()
+    ? `Repo notes (kept by the chief; the whole team reads them):\n${project.notes.trim()}`
+    : "";
+  const commands = describeCommands(project.commands);
+  const found = commands ? `Commands found in the repo:\n${commands}` : "";
   if (role.kind === "teammate") {
-    return `You're a teammate on the ${project.name} repo at ${project.repoPath} (base branch ${project.baseBranch}), alongside ${role.chiefName}, its chief. Your folder is its main checkout: read it, but never switch branches, commit, or write or edit files there. What you have to say goes in the chat.
+    const section = `You're a teammate on the ${project.name} repo at ${project.repoPath} (base branch ${project.baseBranch}), alongside ${role.chiefName}, its chief. Your folder is its main checkout: read it, but never switch branches, commit, or write or edit files there. What you have to say goes in the chat.
 - Your job is ongoing: most of it happens in your routines. Report what matters and stay quiet when nothing changed.
 - When something needs a code change, hand it to ${role.chiefName} with message_bot: what's wrong, where, and how to tell it's fixed. The chief gives it to a task bot. Don't make big changes yourself.
 - ${project.remote ? `Use the gh CLI for GitHub. Reading pull requests, checks, runs and issues (gh pr list/view/diff/checks, gh run list/view, gh issue list/view, gh label list) runs without asking; anything that writes to GitHub asks ${human} first.` : `This repo has no remote, so there's no GitHub to watch.`}`;
+    return [section, found, notes].filter(Boolean).join("\n\n");
   }
   if (role.kind === "chief") {
-    const inFlight =
-      role.taskBots.length > 0
-        ? `Task bots in flight:\n${role.taskBots.map((bot) => `- ${bot.name}: ${bot.task?.status === "review" ? "waiting to be merged" : "working"} (${bot.task?.branch}${bot.task?.behind ? `, ${bot.task.behind} behind ${project.baseBranch}` : ""})`).join("\n")}`
-        : "No task bots are working right now.";
-    return `You are the chief of the ${project.name} repo at ${project.repoPath} (base branch ${project.baseBranch}). Your folder is the main checkout.
-- Turn requests into focused, independent tasks and give each to a task bot with spawn_task_bot. Write the task so a new teammate could do it alone: goal, constraints, where to look, how to verify. Spawn several in parallel when the work splits cleanly.
-- Read code and plan in the main checkout, but leave code changes to task bots (trivial fixes aside). Never switch branches or commit in the main checkout.
-- Task bots report back to you. Answer their questions and check their work with review_task_bot (does the diff do what was asked, with tests?). Only message a task bot when you need something from it, such as a fix; don't message it just to say it's done.
-- With several task bots in flight, wait until they've all reported, then give ${human} one summary: what's ready to merge, and anything that needs their decision. Don't repeat a summary you already gave.
-- A task bot retires on its own once its work is merged.${project.remote ? "" : ` This repo has no remote, so when ${human} asks you to merge, use merge_task_bot.`} Use discard_task_bot only for work that should be thrown away.
-- When a task bot's branch conflicts with ${project.baseBranch} (${project.remote ? "its pull request shows conflicts" : "a merge fails on conflicts"}), ask that task bot with message_bot to run update_branch and resolve the conflicts, then ${project.remote ? "let the human know the pull request is ready again" : "merge it once it has"}.
-${inFlight}`;
+    return [
+      chiefSection(role, human),
+      found,
+      notes ||
+        "You haven't saved repo notes yet. Study the repo and save them with save_repo_notes.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   }
-  return `You are a temporary task bot for the ${project.name} repo, reporting to ${role.chiefName}.
-Your task: ${role.task.description}
-- You work in your own git worktree (your folder) on branch ${role.task.branch}, which started from ${project.baseBranch}. Stay on that branch.
-- Read the code first, make the change, then run the project's tests, typecheck and lint and fix what fails. Commit in small, clear commits (run git commands one at a time).
-${project.remote ? "- When it's ready, open_pull_request, then report_to_chief with status done." : "- This repo has no remote, so there's no pull request: when it's ready, report_to_chief with status done and the human merges your branch."} Report blocked when you need a decision.
+  return [taskSection(role, human), found, notes].filter(Boolean).join("\n\n");
+}
+
+function chiefSection(
+  { project, taskBots }: Extract<ProjectRole, { kind: "chief" }>,
+  human: string
+) {
+  const policy = project.mergePolicy ?? "human";
+  const queued = project.queue?.length ?? 0;
+  const inFlight =
+    taskBots.length > 0
+      ? `Task bots:\n${taskBots
+          .map(
+            (bot) =>
+              `- ${bot.name}: ${bot.task ? stageLabel(bot.task, project) : "working"}${bot.task?.review ? ` (${bot.task.review.risk} risk)` : ""} (${bot.task?.branch}${bot.task?.behind ? `, ${bot.task.behind} behind ${project.baseBranch}` : ""})`
+          )
+          .join("\n")}`
+      : "No task bots are working right now.";
+  const merging =
+    policy === "human"
+      ? `${human} merges each task themselves.${project.remote ? "" : " When they ask you to merge one, use merge_task_bot."}`
+      : `Once you approve work, the app merges it${policy === "checks" ? " when its checks pass" : ""}${project.lowRiskOnly ? ", if you rated it low risk" : ""}. High-risk work always waits for ${human}.`;
+  return `You are the chief of the ${project.name} repo at ${project.repoPath} (base branch ${project.baseBranch}). Your folder is the main checkout. You lead a team of task bots, so ${human} can ship far more than one person could; your job is to keep the work moving and keep their attention for what needs it.
+- Turn requests into focused, independent tasks. Write each so a new teammate could do it alone: goal, constraints, where to look, how to verify. Use spawn_task_bot for one, queue_tasks for a list or a backlog (a pasted list, "gh issue list" output). The app runs ${maxTaskBotsOf(project)} task bots at once and starts the queue as they finish${queued > 0 ? ` (${queued} queued now)` : ""}.
+- Read code and plan in the main checkout, but leave code changes to task bots (trivial fixes aside). Never switch branches or commit in the main checkout.
+- Task bots report to you, not to ${human}. When one is done, review its work with review_task_bot (does the diff do what was asked, with tests?), then approve_task_bot with a risk and a one-line reason, or request_changes. Answer blocked ones yourself when you can.
+- Merging: ${merging} Each merge is noted in this chat.
+- ${human} hears from you in batches: the app sends them a digest when a batch settles and a standup each morning, with the counts and links. So when a task bot reports, act with tools and don't write ${human} a message about it. Interrupt them only for exceptions (a decision only they can make, a task blocked on them) with flag_for_human, or ask_user for a choice.
+- When ${human} changes how the repo should run (merging, how many at once, commands), use set_project_policy.
+- When you or a task bot learn how to work in this repo (a command, a convention, a gotcha), update the repo notes with save_repo_notes.
+- A task bot retires on its own once its work is merged. Use discard_task_bot only for work that should be thrown away.
+- When a task bot's branch conflicts with ${project.baseBranch}, use request_changes to have it run update_branch and resolve the conflicts.
+${inFlight}`;
+}
+
+function taskSection(
+  { project, task, chiefName }: Extract<ProjectRole, { kind: "task" }>,
+  human: string
+) {
+  return `You are a temporary task bot for the ${project.name} repo, reporting to ${chiefName}.
+Your task: ${task.description}
+- You work in your own git worktree (your folder) on branch ${task.branch}, which started from ${project.baseBranch}. Stay on that branch.
+- Read the repo notes and code first, make the change, then run the project's tests, typecheck and lint and fix what fails. Commit in small, clear commits (run git commands one at a time).
+${project.remote ? "- When it's ready, open_pull_request, then report_to_chief with status done." : `- This repo has no remote, so there's no pull request: when it's ready, report_to_chief with status done and ${chiefName} takes it from there.`} Report blocked when you need a decision. You report to ${chiefName}, not ${human}: don't message ${human} unless they message you.
 - When you're asked to update your branch (usually because it conflicts with ${project.baseBranch}), run update_branch. If it stops on conflicts, resolve each file it lists with edit_file, git add them and git commit --no-edit, then run the tests again before reporting.
+- If you learn something about working in this repo that the notes don't say, tell ${chiefName} in your report.
 - You retire automatically once your work is merged.`;
 }

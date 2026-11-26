@@ -47,8 +47,8 @@ export type ModBot = {
   task: {
     description: string;
     branch: string;
-    /** "review": its work is committed and waiting to be merged. */
-    status: "working" | "review";
+    /** "review": its work is committed and waiting to be merged; "blocked": it needs a decision. */
+    status: "working" | "review" | "blocked";
     prUrl: string | null;
   } | null;
 };

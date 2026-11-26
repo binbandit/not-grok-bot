@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { waitFor } from "@/agent/waiters";
 import type { Chat } from "@/chat";
+import { readScripts, sameBuildFiles } from "@/repo-knowledge";
 import { readsOnly, ruleAllows } from "@/shared/approval-rules";
+import { isRoutineDevCommand } from "@/shared/dev-commands";
 import type { ApprovalItem } from "@/shared/types";
 import type { Store } from "@/store";
 
@@ -23,14 +25,33 @@ export function createApprovals(store: Store, chat: Chat) {
   /** Rules and project settings apply per project; bots outside projects share one scope. */
   const scopeOf = (botId: string) => store.bots.get(botId)?.projectId ?? null;
 
-  /** Commands run without asking when the human said so for everything, or for this bot's project. */
-  const commandsAllowed = (botId: string) => {
-    const projectId = scopeOf(botId);
-    const project = projectId ? store.projects.get(projectId) : undefined;
-    return (
+  /**
+   * Commands run without asking when the human said so for everything, or for
+   * this bot's project, or when the project allows routine dev commands and
+   * this is one: the repo's own checks, run from where the bot works.
+   */
+  const commandsAllowed = (botId: string, command: string) => {
+    const bot = store.bots.get(botId);
+    const project = bot?.projectId
+      ? store.projects.get(bot.projectId)
+      : undefined;
+    if (
       store.settings().commandPolicy === "allow" ||
       project?.commandPolicy === "allow"
-    );
+    ) {
+      return true;
+    }
+    if (!(bot && project?.commandPolicy === "routine")) {
+      return false;
+    }
+    const folder = bot.task?.worktreePath ?? project.repoPath;
+    return isRoutineDevCommand(command, {
+      scripts: readScripts(folder),
+      trustedScripts: readScripts(project.repoPath),
+      buildFilesTrusted: sameBuildFiles(folder, project.repoPath),
+      branch: bot.task?.branch ?? null,
+      baseBranch: project.baseBranch,
+    });
   };
 
   return {
@@ -38,7 +59,8 @@ export function createApprovals(store: Store, chat: Chat) {
     async request(request: ApprovalRequest): Promise<boolean> {
       if (
         request.tool === "run_command" &&
-        (readsOnly(request.detail) || commandsAllowed(request.botId))
+        (readsOnly(request.detail) ||
+          commandsAllowed(request.botId, request.detail))
       ) {
         return true;
       }

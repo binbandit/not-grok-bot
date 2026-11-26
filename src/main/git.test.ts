@@ -22,7 +22,9 @@ import {
   MergeConflictError,
   mergeInProgress,
   mergeIntoBase,
+  mergePullRequest,
   openPullRequest,
+  pullRequestChecks,
   pullRequestState,
   removeWorktree,
   updateBranch,
@@ -301,4 +303,43 @@ test("taskSlug turns a task into a short branch-safe name", () => {
     "fix-the-login-redirect"
   );
   expect(taskSlug("   ")).toBe("task");
+});
+
+test("an approved pull request merges the repo's way, and its checks are read from gh", async () => {
+  // A stand-in for the GitHub CLI: the repo allows squash and rebase (the viewer's default, merge, isn't
+  // allowed), "pr merge" records how it was called, and "pr checks" answers from checks.txt.
+  const bin = join(scratch, "bin-merge");
+  mkdirSync(bin);
+  const calls = join(bin, "calls.txt");
+  const checks = join(bin, "checks.txt");
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/bin/sh
+case "$1 $2" in
+  "repo view") echo '{"viewerDefaultMergeMethod":"MERGE","squashMergeAllowed":true,"mergeCommitAllowed":false,"rebaseMergeAllowed":true}' ;;
+  "pr merge") echo "$@" >> "${calls}" ;;
+  "pr checks") if [ -s "${checks}" ]; then cat "${checks}"; else echo "no checks reported on the 'x' branch" >&2; exit 1; fi ;;
+esac
+`
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    const url = "https://github.com/acme/ship/pull/9";
+    expect(await mergePullRequest(scratch, url)).toBe("squash");
+    expect(readFileSync(calls, "utf8").trim()).toBe(`pr merge ${url} --squash`);
+
+    // No checks at all passes, as on GitHub.
+    writeFileSync(checks, "");
+    expect(await pullRequestChecks(scratch, url)).toBe("pass");
+    writeFileSync(checks, '[{"bucket":"pass"},{"bucket":"pending"}]');
+    expect(await pullRequestChecks(scratch, url)).toBe("pending");
+    writeFileSync(checks, '[{"bucket":"pass"},{"bucket":"fail"}]');
+    expect(await pullRequestChecks(scratch, url)).toBe("fail");
+    writeFileSync(checks, '[{"bucket":"pass"},{"bucket":"skipping"}]');
+    expect(await pullRequestChecks(scratch, url)).toBe("pass");
+  } finally {
+    process.env.PATH = path;
+  }
 });

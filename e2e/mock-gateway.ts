@@ -66,23 +66,23 @@ function pipedOutput(last: string): Reply | null {
   };
 }
 
-/** The script: what the "model" says given the conversation so far. */
-function reply(messages: Message[]): Reply {
-  const last = textOf(messages.findLast((message) => message.role === "user"));
-  // How many tools the model has already called since the latest user turn.
-  const step =
-    messages.length -
-    1 -
-    messages.findLastIndex((message) => message.role === "user");
-  if (last.includes("The app closed while you were in the middle")) {
-    return { text: "Back on it." };
-  }
-  if (last.toLowerCase().includes("take your time")) {
-    return { hold: true };
-  }
-  const check = routineCheck(last, step);
-  if (check) {
-    return check;
+/** The script for repo work: chiefs studying, queueing, reviewing and merging, and task bots doing the tasks. */
+function projectReply(last: string, step: number): Reply | undefined {
+  // A new chief studies its repo, saves notes on it, then says hi.
+  if (
+    last.includes("just added to the team") &&
+    last.includes("save_repo_notes")
+  ) {
+    const plan: Reply[] = [
+      { tool: "read_file", args: { path: "README.md" } },
+      {
+        tool: "save_repo_notes",
+        args: { notes: "A demo repo. Commit with plain messages." },
+      },
+    ];
+    return (
+      plan[Math.floor(step / 2)] ?? { text: "Hi! What should I start on?" }
+    );
   }
   // The human asked a task bot to fix a merge conflict: update, take both lines, commit.
   if (last.includes("Run update_branch")) {
@@ -104,10 +104,18 @@ function reply(messages: Message[]): Reply {
     ];
     return plan[Math.floor(step / 2)] ?? { text: "Done." };
   }
+  // A slow task keeps its task bot working (and its slot taken) for the whole test.
+  if (last.includes("assigned you this task") && last.includes("slowly")) {
+    return { hold: true };
+  }
   if (last.includes("assigned you this task")) {
     const { path = "greeting.txt", content = "hi" } =
       SET_FILE.exec(last)?.groups ?? {};
     const plan: Reply[] = [
+      // A careful task looks around first, with a command that isn't routine dev work.
+      ...(last.includes("carefully")
+        ? [{ tool: "run_command", args: { command: "ls" } }]
+        : []),
       { tool: "write_file", args: { path, content: `${content}\n` } },
       { tool: "run_command", args: { command: `git add ${path}` } },
       {
@@ -124,9 +132,20 @@ function reply(messages: Message[]): Reply {
     ];
     return plan[Math.floor(step / 2)] ?? { text: "Done." };
   }
+  // A chief reviews what a task bot reports, rates it low risk and approves it.
   if (last.includes("reported")) {
     const { name = "add-greeting" } = REPORTING_BOT.exec(last)?.groups ?? {};
-    return { text: `${name} is ready to merge.` };
+    return step === 0
+      ? {
+          tool: "approve_task_bot",
+          args: { name, risk: "low", reason: "Small, contained change" },
+        }
+      : { text: `${name} is ready to merge.` };
+  }
+  if (last.startsWith("Queue these tasks")) {
+    return step === 0
+      ? { tool: "queue_tasks", args: { list: last } }
+      : { text: "Queued them." };
   }
   if (last.toLowerCase().includes("merge add-greeting")) {
     return step === 0
@@ -153,6 +172,30 @@ function reply(messages: Message[]): Reply {
           args: { task: "Add greeting.txt", name: "add-greeting" },
         }
       : { text: "Spawned add-greeting." };
+  }
+}
+
+/** The script: what the "model" says given the conversation so far. */
+function reply(messages: Message[]): Reply {
+  const last = textOf(messages.findLast((message) => message.role === "user"));
+  // How many tools the model has already called since the latest user turn.
+  const step =
+    messages.length -
+    1 -
+    messages.findLastIndex((message) => message.role === "user");
+  if (last.includes("The app closed while you were in the middle")) {
+    return { text: "Back on it." };
+  }
+  if (last.toLowerCase().includes("take your time")) {
+    return { hold: true };
+  }
+  const check = routineCheck(last, step);
+  if (check) {
+    return check;
+  }
+  const forProject = projectReply(last, step);
+  if (forProject) {
+    return forProject;
   }
   if (last.includes("Recorded steps")) {
     return {

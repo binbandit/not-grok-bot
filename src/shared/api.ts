@@ -1,3 +1,4 @@
+import type { ProjectPolicy } from "@/shared/policy";
 import type { TeammateTemplateId } from "@/shared/teammate-templates";
 import type {
   Bot,
@@ -205,9 +206,10 @@ export type Api = {
     projectId: string,
     templateId: TeammateTemplateId
   ) => Promise<{ conversationId: string } | { error: string }>;
+  /** Changes how a project runs (its policies) or its repo notes. */
   updateProject: (
     id: string,
-    patch: Partial<Pick<Project, "commandPolicy">>
+    patch: Partial<ProjectPolicy & Pick<Project, "notes">>
   ) => Promise<void>;
   /** The human says a task bot's work is merged (or done): it retires. */
   retireTask: (botId: string, outcome: "merged" | "discarded") => Promise<void>;

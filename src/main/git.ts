@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { promisify } from "node:util";
+import type { ChecksState } from "@/shared/policy";
 import type { Changes } from "@/shared/types";
 
 // Thin wrappers over git and the GitHub CLI for repos and task worktrees.
@@ -285,6 +286,112 @@ export async function pullRequestState(cwd: string, url: string) {
   } catch {
     return null;
   }
+}
+
+const gh = async (cwd: string, args: string[], timeout = 30_000) =>
+  (await run("gh", args, { cwd, timeout })).stdout.trim();
+
+type MergeMethod = "squash" | "merge" | "rebase";
+const MERGE_METHODS: readonly MergeMethod[] = ["squash", "merge", "rebase"];
+
+/**
+ * How the repo merges pull requests: the method GitHub offers the viewer by
+ * default when the repo allows it, otherwise the first one it allows.
+ */
+export async function repoMergeMethod(cwd: string): Promise<MergeMethod> {
+  try {
+    const info = JSON.parse(
+      await gh(cwd, [
+        "repo",
+        "view",
+        "--json",
+        "viewerDefaultMergeMethod,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed",
+      ])
+    ) as {
+      viewerDefaultMergeMethod?: string;
+      squashMergeAllowed?: boolean;
+      mergeCommitAllowed?: boolean;
+      rebaseMergeAllowed?: boolean;
+    };
+    const allowed: Record<MergeMethod, boolean> = {
+      squash: info.squashMergeAllowed !== false,
+      merge: info.mergeCommitAllowed !== false,
+      rebase: info.rebaseMergeAllowed !== false,
+    };
+    const preferred = MERGE_METHODS.find(
+      (method) => method === info.viewerDefaultMergeMethod?.toLowerCase()
+    );
+    return preferred && allowed[preferred]
+      ? preferred
+      : (MERGE_METHODS.find((method) => allowed[method]) ?? "merge");
+  } catch {
+    return "merge";
+  }
+}
+
+/** Merges a pull request on GitHub the way the repo merges. Returns the method used. */
+export async function mergePullRequest(cwd: string, url: string) {
+  const method = await repoMergeMethod(cwd);
+  try {
+    await gh(cwd, ["pr", "merge", url, `--${method}`], 120_000);
+    return method;
+  } catch (error) {
+    throw new Error(`gh couldn't merge the pull request: ${failure(error)}`, {
+      cause: error,
+    });
+  }
+}
+
+const NO_CHECKS = /no checks reported/iu;
+
+/**
+ * Where a pull request's checks stand. A pull request without any checks
+ * passes, as it would on GitHub. Null when gh can't tell.
+ */
+export async function pullRequestChecks(
+  cwd: string,
+  url: string
+): Promise<ChecksState | null> {
+  let output: string;
+  try {
+    output = await gh(cwd, ["pr", "checks", url, "--json", "bucket"]);
+  } catch (error) {
+    // gh exits non-zero while checks are pending or failing, but still prints them.
+    const { stdout = "", stderr = "" } = error as {
+      stdout?: string;
+      stderr?: string;
+    };
+    if (NO_CHECKS.test(stderr)) {
+      return "pass";
+    }
+    output = stdout;
+  }
+  try {
+    const buckets = (JSON.parse(output) as { bucket?: string }[]).map(
+      (check) => check.bucket
+    );
+    if (buckets.some((bucket) => bucket === "fail" || bucket === "cancel")) {
+      return "fail";
+    }
+    return buckets.includes("pending") ? "pending" : "pass";
+  } catch {
+    return null;
+  }
+}
+
+/** Whether GitHub says a pull request conflicts with its base. */
+export function pullRequestConflicts(cwd: string, url: string) {
+  return gh(cwd, [
+    "pr",
+    "view",
+    url,
+    "--json",
+    "mergeable",
+    "--jq",
+    ".mergeable",
+  ])
+    .then((state) => state === "CONFLICTING")
+    .catch(() => false);
 }
 
 /** Pushes the task branch and opens a pull request into the base branch. Returns its URL. */

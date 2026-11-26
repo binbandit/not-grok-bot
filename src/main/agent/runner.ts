@@ -48,8 +48,16 @@ function partition<T>(items: T[], matches: (item: T) => boolean) {
   return [yes, no] as const;
 }
 
-/** Each text segment of a run becomes its own chat bubble, streamed as it's written. */
-function createBubbles(chat: Chat, conversationId: string, botId: string) {
+/**
+ * Each text segment of a run becomes its own chat bubble, streamed as it's
+ * written. `silent` bubbles don't mark the chat unread or notify.
+ */
+function createBubbles(
+  chat: Chat,
+  conversationId: string,
+  botId: string,
+  silent: boolean
+) {
   const texts: string[] = [];
   let current: BotItem | null = null;
   let flushedAt = 0;
@@ -60,13 +68,16 @@ function createBubbles(chat: Chat, conversationId: string, botId: string) {
         if (!text.trim()) {
           return;
         }
-        current = chat.post({
-          kind: "bot",
-          conversationId,
-          botId,
-          text: "",
-          streaming: true,
-        });
+        current = chat.post(
+          {
+            kind: "bot",
+            conversationId,
+            botId,
+            text: "",
+            streaming: true,
+          },
+          { silent }
+        );
       }
       current.text += text;
       if (Date.now() - flushedAt > STREAM_FLUSH_MS) {
@@ -78,7 +89,7 @@ function createBubbles(chat: Chat, conversationId: string, botId: string) {
       if (current) {
         current.text = current.text.trim();
         current.streaming = false;
-        chat.update(current);
+        chat.update(current, { silent });
         texts.push(current.text);
         current = null;
       }
@@ -282,16 +293,21 @@ export function createRunner(services: Services) {
     return { engine: services.engines[provider], request };
   }
 
-  /** Runs one bot turn and returns everything it said. */
+  /**
+   * Runs one bot turn and returns everything it said. A turn the human didn't
+   * start is silent for a project's bots: task bots and chiefs talking among
+   * themselves shouldn't buzz the human once per task.
+   */
   async function execute(
     bot: Bot,
     conversationId: string,
     trigger: string | null,
     signal: AbortSignal,
     chain: string[],
-    routineRun?: RoutineRun
+    routineRun?: RoutineRun,
+    silent = false
   ) {
-    const bubbles = createBubbles(chat, conversationId, bot.id);
+    const bubbles = createBubbles(chat, conversationId, bot.id, silent);
     const thoughts = createThoughts(chat, conversationId, bot.id);
     setWorking(conversationId, bot.id, 1);
     try {
@@ -390,7 +406,11 @@ export function createRunner(services: Services) {
       text: `Message from ${from.name}`,
       targetBotId: from.id,
     });
-    chat.post({ kind: "bot", conversationId, botId: from.id, text: message });
+    // Between a project's bots, messages are their business, not the human's.
+    chat.post(
+      { kind: "bot", conversationId, botId: from.id, text: message },
+      { silent: to.projectId !== undefined }
+    );
     // One bot never runs twice at once (two runs would trip over the same files and
     // screen). A busy bot gets the message queued and answers when it's free.
     if (busy.has(to.id)) {
@@ -412,7 +432,15 @@ export function createRunner(services: Services) {
     signal.addEventListener("abort", () => controller.abort(), { once: true });
     busy.add(to.id);
     running.set(to.id, { conversationId, controller });
-    return execute(to, conversationId, trigger, controller.signal, chain)
+    return execute(
+      to,
+      conversationId,
+      trigger,
+      controller.signal,
+      chain,
+      undefined,
+      to.projectId !== undefined
+    )
       .then((reply): Delegated => ({ status: "replied", reply }))
       .finally(() => {
         running.delete(to.id);
@@ -452,7 +480,9 @@ export function createRunner(services: Services) {
           [check?.trigger, job.trigger].filter(Boolean).join("\n\n") || null,
           controller.signal,
           [],
-          check?.run
+          check?.run,
+          bot.projectId !== undefined &&
+            (job.kind === "wake" || job.kind === "message")
         );
         check?.finish(controller.signal.aborted);
         running.delete(botId);
@@ -475,6 +505,7 @@ export function createRunner(services: Services) {
     } finally {
       busy.delete(botId);
     }
+    services.projects.wentIdle(botId);
   }
 
   /** Queues a job and returns the one that will handle it (a pending turn may already cover it). */
@@ -553,17 +584,20 @@ export function createRunner(services: Services) {
       text: `Message from ${bot.name}`,
       targetBotId: bot.id,
     });
-    chat.post({
-      kind: "bot",
-      conversationId: chiefConversation,
-      botId: bot.id,
-      text: reply || `${bot.name} finished its turn without saying anything.`,
-    });
+    chat.post(
+      {
+        kind: "bot",
+        conversationId: chiefConversation,
+        botId: bot.id,
+        text: reply || `${bot.name} finished its turn without saying anything.`,
+      },
+      { silent: true }
+    );
     enqueue({
       botId: bot.task.chiefId,
       conversationId: chiefConversation,
       kind: "wake",
-      trigger: `[Task bot ${bot.name} finished its turn (above). Decide what's next. If the work needs the human's review, a merge, or a decision, tell them plainly.]`,
+      trigger: `[Task bot ${bot.name} finished its turn (above) without reporting. Decide what's next: if it's done, review it and approve_task_bot or request_changes. The human hears about finished work in your digest, so don't message them about it.]`,
       hops: 0,
     });
   }
@@ -605,7 +639,8 @@ export function createRunner(services: Services) {
 
     wake,
 
-    introduce(bot: Bot) {
+    /** A new bot's first turn: a hello, or whatever `trigger` asks first (a chief studies its repo). */
+    introduce(bot: Bot, trigger?: string) {
       // A bot hired with routines already knows its job, so it says what it'll watch.
       const hasRoutines = store.routines
         .all()
@@ -614,9 +649,11 @@ export function createRunner(services: Services) {
         botId: bot.id,
         conversationId: directConversationId(bot.id),
         kind: "intro",
-        trigger: hasRoutines
-          ? "[You were just added to the team. Say hi in one short message: what you'll keep an eye on and how often. Don't use tools.]"
-          : "[You were just added to the team. Say hi in one short message and ask what to start on. Don't use tools.]",
+        trigger:
+          trigger ??
+          (hasRoutines
+            ? "[You were just added to the team. Say hi in one short message: what you'll keep an eye on and how often. Don't use tools.]"
+            : "[You were just added to the team. Say hi in one short message and ask what to start on. Don't use tools.]"),
         hops: 0,
       });
     },
@@ -712,6 +749,9 @@ export function createRunner(services: Services) {
     },
 
     working: workingSnapshot,
+
+    /** Whether a bot has no turn running or waiting. */
+    isIdle: (botId: string) => !(busy.has(botId) || queues.get(botId)?.length),
   };
 }
 

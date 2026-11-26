@@ -387,6 +387,7 @@ app.whenReady().then(async () => {
     return created;
   };
 
+  const terminal = createTerminal((entry) => emit("terminal", entry));
   const services: Services = {
     store,
     chat,
@@ -396,7 +397,7 @@ app.whenReady().then(async () => {
     },
     workspace,
     screens,
-    terminal: createTerminal((entry) => emit("terminal", entry)),
+    terminal,
     connectors: createConnectors(store),
     approvals,
     mods,
@@ -411,9 +412,13 @@ app.whenReady().then(async () => {
     syncRoutines,
     workspaceFor,
     projects: createProjects(
-      { store, chat, screens, syncRoutines },
+      { store, chat, screens, syncRoutines, terminal },
       join(app.getPath("userData"), "Worktrees"),
-      (botId) => runner.stopBot(botId)
+      {
+        stopBot: (botId) => runner.stopBot(botId),
+        wake: (botId, trigger) => runner.wake(botId, trigger),
+        isIdle: (botId) => runner.isIdle(botId),
+      }
     ),
   };
   const runner = createRunner(services);
