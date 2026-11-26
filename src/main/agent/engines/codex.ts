@@ -1,0 +1,329 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { shell } from "electron";
+import type { ToolPart } from "@/agent/engines/bridge";
+import {
+  descriptionOf,
+  inputJsonSchema,
+  runTool,
+  transcript,
+} from "@/agent/engines/bridge";
+import type { CodexServer, Notification } from "@/agent/engines/codex-server";
+import { startCodexServer } from "@/agent/engines/codex-server";
+import type {
+  SubscriptionEngine,
+  TurnPart,
+  TurnRequest,
+} from "@/agent/engines/types";
+import { findExecutable } from "@/env";
+import { describeError } from "@/errors";
+
+// A ChatGPT subscription, through the Codex app on this Mac (like t3code). Codex
+// runs the loop; the bot's own tools are handed over as dynamic tools. Codex
+// gets a home of its own inside the app's data, with its shell, plugins and web
+// search off and none of the user's MCP servers or AGENTS.md. What Codex can't
+// switch off (its sub-agents, a read-only apply_patch) runs in a read-only
+// sandbox, and the bot is told not to use it. Signing in happens once.
+
+const NOT_INSTALLED =
+  "Codex isn't installed. Install it with `brew install codex` (or `npm i -g @openai/codex`), then come back here to sign in.";
+const SIGN_IN_HINT = "Sign in with your ChatGPT account to use your plan.";
+const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
+
+const CONFIG = `# Written by Not Grok Bot. Bots act only through the app's own tools.
+web_search = "disabled"
+
+[features]
+shell_tool = false
+multi_agent = false
+image_generation = false
+goals = false
+plugins = false
+remote_plugin = false
+apps = false
+browser_use = false
+computer_use = false
+in_app_browser = false
+skill_search = false
+memories = false
+`;
+
+/** Added to every bot's instructions: Codex still offers a few tools of its own. */
+const CODEX_RULES =
+  "Act only through the tools you're given here. Don't spawn sub-agents or use apply_patch: write files with write_file or edit_file, and run commands with run_command.";
+
+const codexContent = (part: ToolPart) =>
+  part.type === "text"
+    ? { type: "inputText" as const, text: part.text }
+    : {
+        type: "inputImage" as const,
+        imageUrl: `data:${part.mediaType};base64,${part.base64}`,
+      };
+
+/** A queue that a turn reads as notifications arrive. */
+function channel<T>() {
+  const queue: T[] = [];
+  let ended: Error | true | null = null;
+  // Settled whenever something arrives; replaced once the reader has caught up.
+  let arrived = Promise.withResolvers<void>();
+  return {
+    push(value: T) {
+      queue.push(value);
+      arrived.resolve();
+    },
+    end(error?: Error) {
+      ended ??= error ?? true;
+      arrived.resolve();
+    },
+    async *[Symbol.asyncIterator]() {
+      while (queue.length > 0 || !ended) {
+        const next = queue.shift();
+        if (next === undefined) {
+          // biome-ignore lint/performance/noAwaitInLoops: waits for the next notification.
+          await arrived.promise;
+          arrived = Promise.withResolvers<void>();
+        } else {
+          yield next;
+        }
+      }
+      if (ended instanceof Error) {
+        throw ended;
+      }
+    },
+  };
+}
+
+const record = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+
+export function createCodexEngine(home: string, version: string) {
+  let server: CodexServer | null = null;
+  let starting: Promise<CodexServer> | null = null;
+
+  /** The running app-server, started (and its home written) on first use. */
+  function connect(): Promise<CodexServer> {
+    if (server && !server.exited) {
+      return Promise.resolve(server);
+    }
+    starting ??= (async () => {
+      const command = findExecutable("codex");
+      if (!command) {
+        throw new Error(NOT_INSTALLED);
+      }
+      mkdirSync(home, { recursive: true });
+      writeFileSync(join(home, "config.toml"), CONFIG);
+      const started = startCodexServer(command, home);
+      await started.request("initialize", {
+        clientInfo: { name: "not_grok_bot", title: "Not Grok Bot", version },
+        capabilities: { experimentalApi: true },
+      });
+      started.notify("initialized");
+      server = started;
+      return started;
+    })().finally(() => {
+      starting = null;
+    });
+    return starting;
+  }
+
+  async function* stream(request: TurnRequest): AsyncGenerator<TurnPart> {
+    const codex = await connect();
+    const dynamicTools = await Promise.all(
+      Object.entries(request.tools).map(async ([name, botTool]) => ({
+        type: "function" as const,
+        name,
+        description: descriptionOf(botTool, name),
+        inputSchema: await inputJsonSchema(botTool),
+      }))
+    );
+    const { thread } = await codex.request("thread/start", {
+      model: request.model || null,
+      cwd: request.cwd,
+      approvalPolicy: "never",
+      sandbox: "read-only",
+      baseInstructions: `${request.instructions}\n\n${CODEX_RULES}`,
+      ephemeral: true,
+      dynamicTools,
+    });
+    // After ask_user the bot waits for the human, so whatever it starts next is cut off.
+    let waitingOnHuman = false;
+    const events = channel<Notification>();
+    const detach = codex.attach(thread.id, {
+      notify: (notification) => events.push(notification),
+      fail: (error) => events.end(error),
+      call: async (call) => {
+        const botTool = request.tools[call.tool];
+        const outcome = botTool
+          ? await runTool(botTool, call.arguments, call.callId, request.signal)
+          : {
+              parts: [
+                { type: "text" as const, text: `No tool named ${call.tool}.` },
+              ],
+              isError: true,
+            };
+        waitingOnHuman ||= request.endsTurn.includes(call.tool);
+        return {
+          contentItems: outcome.parts.map(codexContent),
+          success: !outcome.isError,
+        };
+      },
+    });
+    const { turn } = await codex.request("turn/start", {
+      threadId: thread.id,
+      input: [
+        { type: "text", text: transcript(request.messages), text_elements: [] },
+      ],
+    });
+    const interrupt = () => {
+      void codex
+        .request("turn/interrupt", { threadId: thread.id, turnId: turn.id })
+        .catch(() => undefined);
+      events.end();
+    };
+    request.signal.addEventListener("abort", interrupt, { once: true });
+    try {
+      for await (const { method, params } of events) {
+        if (waitingOnHuman && method === "item/started") {
+          interrupt();
+          break;
+        }
+        const item = record(params.item);
+        if (
+          method === "item/agentMessage/delta" &&
+          typeof params.delta === "string"
+        ) {
+          yield { type: "text-delta", text: params.delta };
+        } else if (
+          method === "item/completed" &&
+          item.type === "agentMessage"
+        ) {
+          yield { type: "text-end" };
+        } else if (method === "error" && params.willRetry === false) {
+          throw new Error(
+            `Codex: ${String(record(params.error).message ?? "something went wrong")}`
+          );
+        } else if (method === "turn/completed") {
+          const done = record(params.turn);
+          if (done.status === "failed") {
+            throw new Error(
+              `Codex: ${String(record(done.error).message ?? "the turn failed")}`
+            );
+          }
+          return;
+        }
+      }
+    } finally {
+      request.signal.removeEventListener("abort", interrupt);
+      detach();
+    }
+  }
+
+  const engine: SubscriptionEngine = {
+    stream,
+
+    async complete({ model, instructions, prompt }) {
+      // The final message is the answer; any before it were progress notes.
+      const messages = [""];
+      for await (const part of stream({
+        model,
+        instructions,
+        messages: [{ role: "user", content: prompt }],
+        tools: {},
+        endsTurn: [],
+        maxSteps: 1,
+        cwd: home,
+        signal: new AbortController().signal,
+      })) {
+        if (part.type === "text-delta") {
+          messages.push(`${messages.pop() ?? ""}${part.text}`);
+        } else {
+          messages.push("");
+        }
+      }
+      return messages.filter(Boolean).at(-1) ?? "";
+    },
+
+    async status() {
+      if (!findExecutable("codex")) {
+        return { state: "missing", hint: NOT_INSTALLED };
+      }
+      try {
+        const codex = await connect();
+        const { account } = await codex.request("account/read", {
+          refreshToken: false,
+        });
+        if (!account) {
+          return { state: "signed-out", hint: SIGN_IN_HINT };
+        }
+        const { data } = await codex.request("model/list", {});
+        return {
+          state: "ready",
+          account:
+            account.type === "chatgpt"
+              ? [account.email, account.planType].filter(Boolean).join(" · ")
+              : null,
+          models: data
+            .filter((model) => !model.hidden)
+            .map((model) => ({
+              id: model.id,
+              label: model.isDefault
+                ? `${model.displayName} (default)`
+                : model.displayName,
+            })),
+        };
+      } catch (error) {
+        return { state: "error", error: describeError(error) };
+      }
+    },
+  };
+
+  return {
+    ...engine,
+
+    /** Opens ChatGPT's sign-in page and waits for Codex to hear back. */
+    async signIn(): Promise<{ ok: true } | { error: string }> {
+      try {
+        const codex = await connect();
+        const login = await codex.request("account/login/start", {
+          type: "chatgpt",
+        });
+        const finished = new Promise<{ ok: true } | { error: string }>(
+          (resolve) => {
+            const timer = setTimeout(() => {
+              stop();
+              resolve({ error: "Sign-in timed out. Try again." });
+            }, SIGN_IN_TIMEOUT_MS);
+            const stop = codex.listen(({ method, params }) => {
+              if (
+                method === "account/login/completed" &&
+                params.loginId === login.loginId
+              ) {
+                clearTimeout(timer);
+                stop();
+                resolve(
+                  params.success === true
+                    ? { ok: true }
+                    : {
+                        error: String(params.error ?? "Sign-in didn't finish."),
+                      }
+                );
+              }
+            });
+          }
+        );
+        await shell.openExternal(login.authUrl);
+        return await finished;
+      } catch (error) {
+        return { error: describeError(error) };
+      }
+    },
+
+    close() {
+      server?.close();
+    },
+  };
+}
+
+export type CodexEngine = ReturnType<typeof createCodexEngine>;

@@ -5,7 +5,7 @@ import { api } from "@/lib/bridge";
 import { useStore } from "@/lib/store";
 import type { GatewayDraft, GatewayTest } from "@/shared/api";
 import type { GatewayPresetId } from "@/shared/types";
-import { GATEWAY_PRESETS } from "@/shared/types";
+import { GATEWAY_PRESETS, gatewayPreset } from "@/shared/types";
 
 /** Connect any OpenAI-compatible gateway. `onSaved` runs after a successful save. */
 export function GatewayForm({
@@ -37,9 +37,8 @@ export function GatewayForm({
   const listId = useId();
 
   const draft: GatewayDraft = { preset, baseURL, model, vision, apiKey };
-  const needsKey =
-    GATEWAY_PRESETS.find((candidate) => candidate.id === preset)?.needsKey ??
-    false;
+  const chosen = gatewayPreset(preset);
+  const needsKey = chosen?.needsKey ?? false;
 
   // Most gateways list their models; offer them as suggestions.
   useEffect(() => {
@@ -49,14 +48,14 @@ export function GatewayForm({
     let live = true;
     const timer = setTimeout(() => {
       void api
-        .listModels({ baseURL, apiKey })
+        .listModels({ baseURL, apiKey, preset })
         .then((found) => live && setModels(found));
     }, 400);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [baseURL, apiKey]);
+  }, [baseURL, apiKey, preset]);
 
   const runTest = async () => {
     setTest("running");
@@ -72,7 +71,7 @@ export function GatewayForm({
 
   return (
     <div>
-      <div className="grid grid-cols-4 gap-1.5">
+      <div className="grid grid-cols-3 gap-1.5">
         {GATEWAY_PRESETS.map((candidate) => (
           <button
             className={cx(
@@ -120,7 +119,13 @@ export function GatewayForm({
             className={`${inputClass} font-mono text-[12.5px]`}
             id={id}
             onChange={(event) => edited(setApiKey)(event.target.value)}
-            placeholder={saved.hasApiKey ? "•••••••• saved" : "sk-…"}
+            placeholder={
+              saved.hasApiKey
+                ? "•••••••• saved"
+                : chosen?.keyHeader
+                  ? `Your ${chosen.name} API key`
+                  : "sk-…"
+            }
             spellCheck={false}
             type="password"
             value={apiKey ?? ""}
@@ -143,7 +148,7 @@ export function GatewayForm({
               id={id}
               list={listId}
               onChange={(event) => edited(setModel)(event.target.value)}
-              placeholder="e.g. gpt-5.4-mini, anthropic/claude-sonnet-5.5"
+              placeholder={`e.g. ${chosen?.modelHint ?? "gpt-5.4-mini, anthropic/claude-sonnet-5.5"}`}
               spellCheck={false}
               value={model}
             />

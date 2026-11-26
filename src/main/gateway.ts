@@ -4,10 +4,12 @@ import { generateText } from "ai";
 import { safeStorage } from "electron";
 import { describeError } from "@/errors";
 import type { GatewayDraft, GatewayTest } from "@/shared/api";
+import type { GatewayPresetId } from "@/shared/types";
+import { gatewayPreset } from "@/shared/types";
 import type { Store } from "@/store";
 
-// Any OpenAI-compatible endpoint works: OpenAI, OpenRouter, Vercel AI Gateway,
-// Cloudflare AI Gateway, LiteLLM, Ollama, LM Studio, or your own proxy.
+// Any OpenAI-compatible endpoint works: OpenAI, OpenRouter, Portkey, Vercel AI
+// Gateway, Cloudflare AI Gateway, LiteLLM, Ollama, LM Studio, or your own proxy.
 
 const API_KEY = "gatewayApiKey";
 
@@ -34,35 +36,41 @@ export function saveApiKey(store: Store, apiKey: string) {
 const TRAILING_SLASHES = /\/+$/u;
 const trimSlash = (url: string) => url.trim().replace(TRAILING_SLASHES, "");
 
+type Endpoint = Pick<GatewayDraft, "baseURL" | "preset">;
+
+/** How the key is sent: as a bearer token, or in the header the gateway asks for (Portkey). */
+function authHeaders(preset: GatewayPresetId, apiKey: string) {
+  if (!apiKey) {
+    return {};
+  }
+  const header = gatewayPreset(preset)?.keyHeader;
+  return header ? { [header]: apiKey } : { Authorization: `Bearer ${apiKey}` };
+}
+
 export function createModel(
-  baseURL: string,
+  endpoint: Endpoint,
   apiKey: string,
   model: string
 ): LanguageModel {
   const provider = createOpenAICompatible({
     name: "gateway",
-    baseURL: trimSlash(baseURL),
-    apiKey: apiKey || undefined,
+    baseURL: trimSlash(endpoint.baseURL),
+    headers: authHeaders(endpoint.preset, apiKey),
     includeUsage: true,
   });
   return provider.chatModel(model);
 }
 
-/** The model configured in settings, or an explanation of what is missing. */
-/** The gateway model, or a bot's own choice of model on the same gateway. */
-export function configuredModel(
-  store: Store,
-  override?: string
-): { model: LanguageModel } | { error: string } {
+/** A model on the saved gateway; an empty ID means the gateway's default model. */
+export function gatewayModel(store: Store, model: string): LanguageModel {
   const { gateway } = store.settings();
-  const model = override?.trim() || gateway.model;
-  if (!(gateway.baseURL && model)) {
-    return {
-      error:
-        "No AI gateway is set up yet. Open Settings → AI Gateway to connect one.",
-    };
+  const id = model.trim() || gateway.model;
+  if (!(gateway.baseURL && id)) {
+    throw new Error(
+      "No AI gateway is set up yet. Open Settings → Models to connect one."
+    );
   }
-  return { model: createModel(gateway.baseURL, readApiKey(store), model) };
+  return createModel(gateway, readApiKey(store), id);
 }
 
 /** Drafts may omit the key to mean "use the saved one". */
@@ -71,11 +79,10 @@ const draftKey = (store: Store, draft: Pick<GatewayDraft, "apiKey">) =>
 
 export async function listModels(
   store: Store,
-  draft: Pick<GatewayDraft, "baseURL" | "apiKey">
+  draft: Pick<GatewayDraft, "baseURL" | "apiKey" | "preset">
 ): Promise<string[]> {
-  const apiKey = draftKey(store, draft);
   const response = await fetch(`${trimSlash(draft.baseURL)}/models`, {
-    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    headers: authHeaders(draft.preset, draftKey(store, draft)),
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
@@ -98,7 +105,7 @@ export async function testGateway(
   const started = Date.now();
   try {
     const { text } = await generateText({
-      model: createModel(draft.baseURL, draftKey(store, draft), draft.model),
+      model: createModel(draft, draftKey(store, draft), draft.model),
       prompt: "Reply with the single word: ready",
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(45_000),

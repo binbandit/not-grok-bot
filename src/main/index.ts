@@ -10,6 +10,7 @@ import {
   shell,
 } from "electron";
 import { createApprovals } from "@/agent/approvals";
+import { createEngines } from "@/agent/engines";
 import { createRunner } from "@/agent/runner";
 import { createApi } from "@/api";
 import { createChat } from "@/chat";
@@ -100,6 +101,19 @@ function settleUnfinished(store: Store) {
       store.items.put({ ...item, status: "expired" });
     } else if (item.kind === "bot") {
       store.items.put({ ...item, streaming: false });
+    }
+  }
+}
+
+/** Bots saved before subscriptions named their gateway model as a plain string. */
+function migrateBotModels(store: Store) {
+  for (const bot of store.bots.all()) {
+    const saved: unknown = bot.model;
+    if (typeof saved === "string") {
+      store.bots.put({
+        ...bot,
+        model: saved ? { provider: "gateway", model: saved } : undefined,
+      });
     }
   }
 }
@@ -248,6 +262,11 @@ app.whenReady().then(async () => {
     terminal: createTerminal((entry) => emit("terminal", entry)),
     connectors: createConnectors(store),
     approvals: createApprovals(store, chat),
+    engines: createEngines(
+      store,
+      join(app.getPath("userData"), "Codex"),
+      app.getVersion()
+    ),
     syncRoutines,
     workspaceFor,
     projects: createProjects(
@@ -263,6 +282,7 @@ app.whenReady().then(async () => {
   );
   scheduler.sync();
   settleUnfinished(store);
+  migrateBotModels(store);
   runner.resumeUnfinished();
 
   const api = createApi(services, runner, {
@@ -287,6 +307,7 @@ app.whenReady().then(async () => {
     services.screens.closeAll();
     services.terminal.killAll();
     void services.connectors.closeAll();
+    services.engines.codex.close();
   });
   // Bots keep working with the window closed; clicking the dock icon brings it back.
   app.on("activate", () => {

@@ -40,8 +40,8 @@ export type Bot = {
   /** Connectors this bot may use. */
   connectorIds: string[];
   createdAt: number;
-  /** A model on the same gateway to use instead of the default, e.g. a stronger one for a chief. */
-  model?: string;
+  /** A model to think with instead of the team's default, e.g. a stronger one for a chief. */
+  model?: ModelRef;
   /** Set for a repo's chief and its task bots. */
   projectId?: string;
   /** Set only for temporary task bots, which retire once their work is merged. */
@@ -246,6 +246,27 @@ export type ApprovalRule = {
   createdAt: number;
 };
 
+/**
+ * Where bots do their thinking: any OpenAI-compatible AI gateway, or a Claude or
+ * ChatGPT subscription through the Claude Code or Codex app on this Mac.
+ */
+export const PROVIDERS = ["gateway", "claude", "codex"] as const;
+export type ProviderId = (typeof PROVIDERS)[number];
+
+/** A model on a provider, e.g. `{ provider: "claude", model: "opus" }`. */
+export type ModelRef = { provider: ProviderId; model: string };
+
+type GatewayPreset = {
+  id: string;
+  name: string;
+  baseURL: string;
+  needsKey: boolean;
+  /** The header the key goes in, when it isn't `Authorization: Bearer`. */
+  keyHeader?: string;
+  /** What a model ID looks like on this gateway. */
+  modelHint?: string;
+};
+
 export const GATEWAY_PRESETS = [
   {
     id: "openai",
@@ -258,6 +279,14 @@ export const GATEWAY_PRESETS = [
     name: "OpenRouter",
     baseURL: "https://openrouter.ai/api/v1",
     needsKey: true,
+  },
+  {
+    id: "portkey",
+    name: "Portkey",
+    baseURL: "https://api.portkey.ai/v1",
+    needsKey: true,
+    keyHeader: "x-portkey-api-key",
+    modelHint: "@openai-prod/gpt-5.4-mini",
   },
   {
     id: "vercel",
@@ -291,8 +320,11 @@ export const GATEWAY_PRESETS = [
     needsKey: false,
   },
   { id: "custom", name: "Custom", baseURL: "", needsKey: false },
-] as const;
+] as const satisfies readonly GatewayPreset[];
 export type GatewayPresetId = (typeof GATEWAY_PRESETS)[number]["id"];
+
+export const gatewayPreset = (id: GatewayPresetId): GatewayPreset | undefined =>
+  GATEWAY_PRESETS.find((preset) => preset.id === id);
 
 export type GatewaySettings = {
   preset: GatewayPresetId;
@@ -308,7 +340,13 @@ export type Settings = {
   onboarded: boolean;
   userName: string;
   theme: "system" | "light" | "dark";
+  /** Which provider bots think with unless they have a model of their own. */
+  provider: ProviderId;
   gateway: GatewaySettings;
+  /** "default" lets Claude Code pick the recommended model for the plan. */
+  claude: { model: string };
+  /** Empty lets Codex pick its default model. */
+  codex: { model: string };
   /** Running shell commands on this Mac: ask every time, or just do it. */
   commandPolicy: "ask" | "allow";
 };

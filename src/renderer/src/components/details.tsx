@@ -2,7 +2,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
-  Cpu,
   FileText,
   FolderGit2,
   FolderOpen,
@@ -18,10 +17,11 @@ import {
   X,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
+import { BotModelRows } from "@/components/models";
 import { conversationTitle } from "@/components/sidebar";
 import {
   Button,
@@ -412,41 +412,6 @@ function RoutineRow({
 }
 
 /** Which model this bot thinks with. Empty means the gateway's default. */
-function ModelRow({ bot }: { bot: Bot }) {
-  const gateway = useStore((state) => state.settings.gateway);
-  const [value, setValue] = useState(bot.model ?? "");
-  const [models, setModels] = useState<string[]>([]);
-  const listId = useId();
-  useEffect(() => setValue(bot.model ?? ""), [bot.model]);
-  useEffect(() => {
-    void api.listModels({ baseURL: gateway.baseURL }).then(setModels);
-  }, [gateway.baseURL]);
-  return (
-    <Row>
-      <Cpu className="text-fg-2" size={16} />
-      <span className="shrink-0">Model</span>
-      <input
-        aria-label="Model"
-        className="selectable placeholder:text-fg-3 min-w-0 flex-1 bg-transparent text-right font-mono text-[12.5px] outline-none"
-        list={listId}
-        onBlur={() =>
-          value.trim() !== (bot.model ?? "") &&
-          void api.updateBot(bot.id, { model: value.trim() || undefined })
-        }
-        onChange={(event) => setValue(event.target.value)}
-        placeholder={gateway.model ? `Default (${gateway.model})` : "Default"}
-        spellCheck={false}
-        value={value}
-      />
-      <datalist id={listId}>
-        {models.map((model) => (
-          <option key={model} value={model} />
-        ))}
-      </datalist>
-    </Row>
-  );
-}
-
 /** What a temporary task bot is doing, and the two ways it leaves: merged or discarded. */
 function TaskCard({
   bot,
@@ -725,7 +690,7 @@ function BotDetails({ bot }: { bot: Bot }) {
             <span className="flex-1">Instructions</span>
             <ChevronRight className="text-fg-3" size={16} />
           </Row>
-          <ModelRow bot={bot} />
+          <BotModelRows bot={bot} />
           <Row onClick={() => actions.openComputer(bot.id)}>
             <Monitor className="text-fg-2" size={16} />
             <span className="flex-1">Open computer</span>

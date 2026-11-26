@@ -11,7 +11,7 @@ export type Modal =
 
 export type SettingsTab =
   | "general"
-  | "gateway"
+  | "models"
   | "permissions"
   | "connectors"
   | "skills";
@@ -46,6 +46,9 @@ export const useStore = create<State>()(() => ({
       vision: true,
       hasApiKey: false,
     },
+    provider: "gateway",
+    claude: { model: "default" },
+    codex: { model: "" },
     commandPolicy: "ask",
   },
   bots: [],

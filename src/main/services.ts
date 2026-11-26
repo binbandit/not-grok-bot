@@ -1,4 +1,5 @@
 import type { Approvals } from "@/agent/approvals";
+import type { Engines } from "@/agent/engines";
 import type { Chat } from "@/chat";
 import type { Screens } from "@/computer/screens";
 import type { Terminal } from "@/computer/terminal";
@@ -24,6 +25,8 @@ export type Services = {
   terminal: Terminal;
   connectors: Connectors;
   approvals: Approvals;
+  /** Where bots think: the AI gateway, or a Claude or ChatGPT subscription. */
+  engines: Engines;
   /** Re-reads routines and reschedules them. */
   syncRoutines: () => void;
   /** The folder a bot works in: its task worktree, its project's repo, or the shared computer. */

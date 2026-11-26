@@ -1,5 +1,3 @@
-import type { LanguageModel } from "ai";
-import { generateText } from "ai";
 import { describeError } from "@/errors";
 
 const NAME_LINE = /^\s*name:\s*(?<value>.+)$/imu;
@@ -16,15 +14,20 @@ export function parseSkillDraft(text: string): SkillSketch | null {
   return name && description && body ? { name, description, body } : null;
 }
 
+/** Asks the team's model for one answer, with no tools. */
+type Complete = (request: {
+  instructions: string;
+  prompt: string;
+}) => Promise<string>;
+
 /** Turns a recorded demonstration into a draft skill the human reviews before saving. */
 export async function draftSkill(
-  model: LanguageModel,
+  complete: Complete,
   goal: string,
   steps: string[]
 ): Promise<SkillSketch | { error: string }> {
   try {
-    const { text } = await generateText({
-      model,
+    const text = await complete({
       instructions:
         "You turn a recorded browser demonstration into a reusable skill for an AI teammate who drives a browser with snapshot refs. Generalize from the single example: name what varies, add decision rules, failure handling, and when to ask the human for approval.",
       prompt: `Goal, in the human's words: ${goal || "(not given)"}

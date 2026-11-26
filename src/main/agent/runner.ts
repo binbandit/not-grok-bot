@@ -1,5 +1,5 @@
-import { hasToolCall, isStepCount, streamText } from "ai";
-import { buildHistory, compactOldPages, withTrigger } from "@/agent/history";
+import type { Engine, TurnRequest } from "@/agent/engines/types";
+import { buildHistory, withTrigger } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
 import { buildInstructions } from "@/agent/instructions";
 import { createProjectTools } from "@/agent/project-tools";
@@ -9,10 +9,10 @@ import type { Job, LoggedJob } from "@/agent/turns";
 import { createTurnLog } from "@/agent/turns";
 import type { Chat } from "@/chat";
 import { describeError } from "@/errors";
-import { configuredModel } from "@/gateway";
 import { isTaskBot } from "@/projects";
 import type { Services } from "@/services";
 import { findMentions } from "@/shared/mentions";
+import { modelFor } from "@/shared/models";
 import type { Bot, BotItem, Routine } from "@/shared/types";
 import { directConversationId } from "@/store";
 
@@ -157,12 +157,11 @@ export function createRunner(services: Services) {
     trigger: string | null,
     signal: AbortSignal,
     chain: string[]
-  ): Promise<Parameters<typeof streamText>[0] | { error: string }> {
-    const configured = configuredModel(store, bot.model);
-    if ("error" in configured) {
-      return configured;
-    }
+  ): Promise<{ engine: Engine; request: TurnRequest }> {
     const settings = store.settings();
+    const { provider, model } = modelFor(settings, bot);
+    // Claude and ChatGPT models always see images; a gateway model only if it says so.
+    const vision = provider !== "gateway" || settings.gateway.vision;
     const bots = store.bots.all();
     const byId = new Map(bots.map((other) => [other.id, other]));
     const conversation = store.conversations.get(conversationId);
@@ -198,7 +197,7 @@ export function createRunner(services: Services) {
       bot,
       conversationId,
       signal,
-      vision: settings.gateway.vision,
+      vision,
       waitingOnMe: chain,
       markReported: () => reportedAt.set(bot.id, Date.now()),
       delegate: (to, message) =>
@@ -213,8 +212,9 @@ export function createRunner(services: Services) {
         }),
     };
 
-    return {
-      model: configured.model,
+    const workspaceDir = services.workspaceFor(bot).root;
+    const request: TurnRequest = {
+      model,
       instructions: buildInstructions({
         bot,
         teammates: teammatesOf(bot, bots),
@@ -227,11 +227,11 @@ export function createRunner(services: Services) {
           .filter((routine) => routine.botId === bot.id),
         skills: store.skills.all(),
         userName: settings.userName,
-        workspaceDir: services.workspaceFor(bot).root,
+        workspaceDir,
         sharedDir: services.workspace.root,
         project: projectRole(bot),
         connectorNames: connected.names,
-        vision: settings.gateway.vision,
+        vision,
         now: new Date(),
       }),
       messages,
@@ -240,13 +240,12 @@ export function createRunner(services: Services) {
         ...createProjectTools(services, run),
         ...connected.tools,
       },
-      stopWhen: [isStepCount(MAX_STEPS), hasToolCall("ask_user")],
-      abortSignal: signal,
-      prepareStep: ({ messages: stepMessages }) => {
-        const compacted = compactOldPages(stepMessages);
-        return compacted ? { messages: compacted } : undefined;
-      },
+      endsTurn: ["ask_user"],
+      maxSteps: MAX_STEPS,
+      cwd: workspaceDir,
+      signal,
     };
+    return { engine: services.engines[provider], request };
   }
 
   /** Runs one bot turn and returns everything it said. */
@@ -260,29 +259,18 @@ export function createRunner(services: Services) {
     const bubbles = createBubbles(chat, conversationId, bot.id);
     setWorking(conversationId, bot.id, 1);
     try {
-      const prepared = await prepare(
+      const { engine, request } = await prepare(
         bot,
         conversationId,
         trigger,
         signal,
         chain
       );
-      if ("error" in prepared) {
-        chat.post({
-          kind: "error",
-          conversationId,
-          botId: bot.id,
-          text: prepared.error,
-        });
-        return "";
-      }
-      for await (const part of streamText(prepared).stream) {
+      for await (const part of engine.stream(request)) {
         if (part.type === "text-delta") {
           bubbles.append(part.text);
-        } else if (part.type === "text-end") {
+        } else {
           bubbles.finish();
-        } else if (part.type === "error") {
-          throw part.error;
         }
       }
     } catch (error) {

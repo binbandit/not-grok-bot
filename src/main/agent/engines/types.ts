@@ -1,0 +1,37 @@
+import type { ModelMessage, ToolSet } from "ai";
+import type { ProviderStatus } from "@/shared/api";
+
+/** One bot turn, in terms every engine understands. */
+export type TurnRequest = {
+  /** The provider's model ID; empty means the provider's default. */
+  model: string;
+  instructions: string;
+  messages: ModelMessage[];
+  tools: ToolSet;
+  /** Tools after which the turn ends, because the bot waits on the human (ask_user). */
+  endsTurn: readonly string[];
+  maxSteps: number;
+  /** The bot's workspace. */
+  cwd: string;
+  signal: AbortSignal;
+};
+
+/** What a turn streams back: text as it's written, and where each bubble ends. */
+export type TurnPart =
+  | { type: "text-delta"; text: string }
+  | { type: "text-end" };
+
+export type Engine = {
+  stream: (request: TurnRequest) => AsyncIterable<TurnPart>;
+  /** A single answer with no tools, for small jobs like drafting a skill. */
+  complete: (request: {
+    model: string;
+    instructions: string;
+    prompt: string;
+  }) => Promise<string>;
+};
+
+/** An engine that runs on a subscription through an app on this Mac. */
+export type SubscriptionEngine = Engine & {
+  status: () => Promise<ProviderStatus>;
+};

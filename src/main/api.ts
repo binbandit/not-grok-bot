@@ -1,22 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { dialog, shell } from "electron";
+
 import type { Runner } from "@/agent/runner";
 import { draftSkill } from "@/agent/teach";
 import { settleWaiter } from "@/agent/waiters";
 import { addBot, freshMark, removeBot } from "@/bots";
-import {
-  configuredModel,
-  listModels,
-  saveApiKey,
-  testGateway,
-} from "@/gateway";
+import { listModels, saveApiKey, testGateway } from "@/gateway";
 import { changesSince } from "@/git";
 import { isTaskBot } from "@/projects";
 import { nextRun } from "@/scheduler";
 import { search } from "@/search";
 import type { Services } from "@/services";
 import type { Handlers } from "@/shared/api";
+import { modelFor } from "@/shared/models";
 import type { Item } from "@/shared/types";
 import { directConversationId } from "@/store";
 
@@ -96,6 +93,8 @@ export function createApi(
     },
 
     testGateway: (draft) => testGateway(store, draft),
+    providerStatus: (provider) => services.engines[provider].status(),
+    signInCodex: () => services.engines.codex.signIn(),
     listModels: (draft) => listModels(store, draft).catch(() => []),
 
     createBot: (draft) => {
@@ -426,11 +425,12 @@ export function createApi(
             "Nothing was recorded. Do the task on the screen while recording.",
         };
       }
-      const configured = configuredModel(store);
-      if ("error" in configured) {
-        return configured;
-      }
-      const draft = await draftSkill(configured.model, goal, steps);
+      const { provider, model } = modelFor(store.settings());
+      const draft = await draftSkill(
+        (request) => services.engines[provider].complete({ model, ...request }),
+        goal,
+        steps
+      );
       if ("error" in draft) {
         return draft;
       }

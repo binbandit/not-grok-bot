@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
 
 /**
  * Apps opened from Finder get a bare PATH, so git, gh and MCP servers installed
@@ -20,4 +21,18 @@ export function useLoginShellPath() {
   } catch {
     // Keep the PATH we were given.
   }
+}
+
+/** Where a program is on the PATH, such as the Claude Code or Codex app; null when it isn't installed. */
+export function findExecutable(name: string): string | null {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    const candidate = join(dir, name);
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Not in this folder.
+    }
+  }
+  return null;
 }

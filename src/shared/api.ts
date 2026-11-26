@@ -42,6 +42,17 @@ export type GatewayTest =
   | { ok: true; reply: string; ms: number }
   | { ok: false; error: string };
 
+export type ProviderModel = { id: string; label: string };
+
+/** Whether a subscription can be used from this Mac, and with which models. */
+export type ProviderStatus =
+  | { state: "missing"; hint: string }
+  | { state: "signed-out"; hint: string }
+  | { state: "ready"; account: string | null; models: ProviderModel[] }
+  | { state: "error"; error: string };
+
+export type SubscriptionId = "claude" | "codex";
+
 /** Pointer and keyboard input forwarded from the computer view into a bot's screen. */
 export type ScreenInput =
   | {
@@ -70,13 +81,25 @@ export type Api = {
 
   saveSettings: (
     patch: Partial<
-      Pick<Settings, "userName" | "theme" | "commandPolicy" | "onboarded">
+      Pick<
+        Settings,
+        | "userName"
+        | "theme"
+        | "commandPolicy"
+        | "onboarded"
+        | "provider"
+        | "claude"
+        | "codex"
+      >
     >
   ) => Promise<void>;
   saveGateway: (draft: GatewayDraft) => Promise<void>;
+  providerStatus: (provider: SubscriptionId) => Promise<ProviderStatus>;
+  /** Signs in to ChatGPT for Codex in the browser; resolves once it's done. */
+  signInCodex: () => Promise<{ ok: true } | { error: string }>;
   testGateway: (draft: GatewayDraft) => Promise<GatewayTest>;
   listModels: (
-    draft: Pick<GatewayDraft, "baseURL" | "apiKey">
+    draft: Pick<GatewayDraft, "baseURL" | "apiKey" | "preset">
   ) => Promise<string[]>;
 
   createBot: (

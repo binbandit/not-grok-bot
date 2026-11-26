@@ -1,8 +1,8 @@
 # Not Grok Bot
 
-AI teammates that do real work, on any AI gateway you already use.
+AI teammates that do real work, on your Claude or ChatGPT plan or any AI gateway you already use.
 
-Not Grok Bot is a macOS desktop app in the spirit of xAI's Grok Bot, but it isn't Grok Bot. You message bots like coworkers. Each one has a job, a computer of its own (a browser screen, a terminal and a folder), memory, and routines. Bots hand work to each other, and anything risky waits for your approval. It runs on whatever OpenAI-compatible endpoint you point it at.
+Not Grok Bot is a macOS desktop app in the spirit of xAI's Grok Bot, but it isn't Grok Bot. You message bots like coworkers. Each one has a job, a computer of its own (a browser screen, a terminal and a folder), memory, and routines. Bots hand work to each other, and anything risky waits for your approval. It thinks with your Claude subscription (through Claude Code), your ChatGPT subscription (through Codex), or whatever OpenAI-compatible endpoint you point it at.
 
 ## What it does
 
@@ -23,23 +23,28 @@ Add a git repo from **New chat → Add a project** (or "Or start with a git repo
 - Open a task bot's computer and pick **Changes** to read its commits and full diff yourself.
 - **When the work is merged, the task bot retires.** For GitHub repos the app watches the pull request. For local repos, press **Merge into main** in the task bot's details, or ask the chief to merge it. It only merges into a clean checkout of the base branch, and backs out cleanly if there's a conflict. Either way the worktree, branch and chat go away, and a note stays in the chief's chat.
 - Commands ask first by default. Turn on **Run commands without asking** in the chief's details (or "Allow all commands in <repo>" on any approval) to let a project's bots work uninterrupted. Commands still run on your Mac.
-- Each bot can use its own model on your gateway (Details → Model), for example a stronger one for a chief. Task bots inherit their chief's.
+- Each bot can think with its own provider and model (Details → Thinks with), for example Opus for a chief and a faster model for its task bots. Task bots inherit their chief's.
 
-## Any AI gateway
+## Where bots think
 
-Settings → AI Gateway takes a base URL, a key and a model. Presets:
+Settings → Models picks the team's default; any bot can override it.
+
+- **Claude.** Uses Claude Code on this Mac and the Claude plan it's signed in with (`claude auth login`), the way t3code does: no API key. Claude Code runs the loop through the Agent SDK, and the bot's own tools reach it through an in-process MCP server. Its built-in tools, your settings, `CLAUDE.md` and MCP servers are left out, so bots act only through the app's tools, with the app's approvals and workspace limits.
+- **ChatGPT.** Uses Codex on this Mac with your ChatGPT plan. Codex gets its own home inside the app's data (its shell, plugins and web search off, and none of your `~/.codex` config, MCP servers or `AGENTS.md`), so you sign in once with **Sign in with ChatGPT**. The bot's tools are handed to Codex as dynamic tools over `codex app-server`.
+- **AI gateway.** A base URL, a key and a model:
 
 | Gateway               | Base URL                                                          |
 | --------------------- | ----------------------------------------------------------------- |
 | OpenAI                | `https://api.openai.com/v1`                                       |
 | OpenRouter            | `https://openrouter.ai/api/v1`                                    |
+| Portkey               | `https://api.portkey.ai/v1`                                       |
 | Vercel AI Gateway     | `https://ai-gateway.vercel.sh/v1`                                 |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat` |
 | LiteLLM               | `http://localhost:4000/v1`                                        |
 | Ollama                | `http://localhost:11434/v1`                                       |
 | LM Studio             | `http://localhost:1234/v1`                                        |
 
-Anything else that speaks the Chat Completions API works with **Custom**. The model needs tool calling. "Model can see images" lets bots look at screenshots of their screen. The key is encrypted with the macOS keychain (Electron `safeStorage`).
+Portkey takes your Portkey API key (sent as `x-portkey-api-key`) and a Model Catalog model such as `@openai-prod/gpt-5.4-mini`. Anything else that speaks the Chat Completions API works with **Custom**. The model needs tool calling. "Model can see images" lets bots look at screenshots of their screen. The key is encrypted with the macOS keychain (Electron `safeStorage`).
 
 ## Running it
 
@@ -63,7 +68,8 @@ bun run e2e        # builds, then drives the real app against a scripted mock ga
 ### How it's put together
 
 - `src/main`: the Electron main process, which is the source of truth.
-  - `agent/`: the run loop (AI SDK `streamText` with tools), history building, instructions, approvals, and the project tools for chiefs and task bots.
+  - `agent/`: the run loop, history building, instructions, approvals, and the project tools for chiefs and task bots.
+  - `agent/engines/`: where a turn runs: the gateway (AI SDK `streamText`), Claude (Agent SDK) or Codex (`codex app-server`). `bridge.ts` hands the same tools to all three.
   - `computer/`: offscreen Chromium screens, the in-page snapshot script, the terminal, and workspaces.
   - `projects.ts` and `git.ts`: repos, worktrees, merge detection and retiring.
   - `store.ts`: everything persists in one SQLite file (`node:sqlite`), as JSON documents plus a chat items table.

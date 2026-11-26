@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { GatewayForm } from "@/components/gateway-form";
+import { ModelsSetup } from "@/components/models";
 import {
   Button,
   cx,
@@ -36,7 +36,7 @@ const WHITESPACE = /\s+/u;
 
 const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: "general", label: "General", icon: <User size={15} /> },
-  { id: "gateway", label: "AI Gateway", icon: <BotIcon size={15} /> },
+  { id: "models", label: "Models", icon: <BotIcon size={15} /> },
   { id: "permissions", label: "Permissions", icon: <ShieldCheck size={15} /> },
   { id: "connectors", label: "Connectors", icon: <Cable size={15} /> },
   { id: "skills", label: "Skills", icon: <Sparkles size={15} /> },
@@ -479,7 +479,7 @@ export function SettingsModal({
             {TABS.find((entry) => entry.id === tab)?.label}
           </h2>
           {tab === "general" && <General />}
-          {tab === "gateway" && <GatewayForm submitLabel="Save" />}
+          {tab === "models" && <ModelsSetup submitLabel="Save" />}
           {tab === "permissions" && <Permissions />}
           {tab === "connectors" && <Connectors />}
           {tab === "skills" && <Skills />}

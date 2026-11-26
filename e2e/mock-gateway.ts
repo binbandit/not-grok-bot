@@ -1,4 +1,4 @@
-import type { IncomingMessage, Server } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage, Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -118,9 +118,13 @@ export async function startMockGateway(): Promise<{
   server: Server;
   /** The model each chat request asked for, in order. */
   models: string[];
+  /** Each request's headers, in order. */
+  headers: IncomingHttpHeaders[];
 }> {
   const models: string[] = [];
+  const headers: IncomingHttpHeaders[] = [];
   const server = createServer(async (request, response) => {
+    headers.push(request.headers);
     if (request.url?.endsWith("/models")) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ data: [{ id: "mock-model" }] }));
@@ -185,5 +189,6 @@ export async function startMockGateway(): Promise<{
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
     server,
     models,
+    headers,
   };
 }

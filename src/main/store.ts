@@ -43,6 +43,9 @@ export const DEFAULT_SETTINGS: Settings = {
     vision: true,
     hasApiKey: false,
   },
+  provider: "gateway",
+  claude: { model: "default" },
+  codex: { model: "" },
   commandPolicy: "ask",
 };
 
@@ -164,6 +167,8 @@ export function openStore(file: string, emit: Emit) {
         ...DEFAULT_SETTINGS,
         ...saved,
         gateway: { ...DEFAULT_SETTINGS.gateway, ...saved.gateway },
+        claude: { ...DEFAULT_SETTINGS.claude, ...saved.claude },
+        codex: { ...DEFAULT_SETTINGS.codex, ...saved.codex },
       };
     },
     saveSettings(settings: Settings) {
