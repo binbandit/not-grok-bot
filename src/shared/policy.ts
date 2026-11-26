@@ -199,12 +199,29 @@ export const describeCounts = (counts: TaskCounts) =>
 
 const FIRST_LINE = /^[^\n]*/u;
 const TITLE_LIMIT = 90;
+/** Em dashes, en dashes and their kin, which titles show as a plain dash. */
+const LONG_DASHES = /[\u2012-\u2015\u2212]/gu;
+/** A dash standing between words (not one inside a word), and the space around it. */
+const DASH_GAP = /\s+-(?:\s+-)*(?:\s+|$)|^-(?:\s+-)*\s+/gu;
+const EDGE_SEPARATORS = /^[\s:-]+|[\s:-]+$/gu;
+
+/**
+ * A title as the app shows it: plain dashes only, and no empty parts, so a
+ * trailing em dash goes, and two em dashes with nothing between read as one "-".
+ */
+export function tidyTitle(text: string) {
+  return text
+    .replace(/\s+/gu, " ")
+    .replace(LONG_DASHES, "-")
+    .replace(DASH_GAP, " - ")
+    .replace(EDGE_SEPARATORS, "");
+}
 
 /** A task's short line: its title, or the start of its description. */
 export function taskTitle(task: Pick<BotTask, "title" | "description">) {
-  const line = (task.title || FIRST_LINE.exec(task.description.trim())?.[0])
-    ?.trim()
-    .replace(/\s+/gu, " ");
+  const line =
+    tidyTitle(task.title ?? "") ||
+    tidyTitle(FIRST_LINE.exec(task.description.trim())?.[0] ?? "");
   if (!line) {
     return "Untitled task";
   }

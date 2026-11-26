@@ -142,3 +142,26 @@ test("a task's title is its own, or the first line of its description", () => {
   );
   expect(taskTitle({ description: "x".repeat(200) })).toHaveLength(90);
 });
+
+test("a task's title never shows an em dash or an empty part", () => {
+  // From the soak: an issue title the digest printed with an em dash and nothing after it.
+  expect(taskTitle({ title: "Add slugify \u2014", description: "" })).toBe(
+    "Add slugify"
+  );
+  expect(
+    taskTitle({
+      title: "Add slugify \u2014 \u2014 handle unicode",
+      description: "",
+    })
+  ).toBe("Add slugify - handle unicode");
+  expect(taskTitle({ title: "\u2014 Add clamp \u2013", description: "" })).toBe(
+    "Add clamp"
+  );
+  expect(taskTitle({ title: "\u2014", description: "Write docs" })).toBe(
+    "Write docs"
+  );
+  // Hyphens inside words are the title's own.
+  expect(taskTitle({ title: "Add kebab-case", description: "" })).toBe(
+    "Add kebab-case"
+  );
+});

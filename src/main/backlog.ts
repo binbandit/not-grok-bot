@@ -1,3 +1,5 @@
+import { tidyTitle } from "@/shared/policy";
+
 // Turns whatever the human hands the chief ("work through these", a pasted
 // list, `gh issue list` output, issue links, or JSON from `gh issue list
 // --json`) into tasks, so a backlog of thirty arrives as thirty tasks without
@@ -26,12 +28,9 @@ const ISSUE_URL =
 const LIST_MARKER = /^(?:[-*+•]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?/u;
 /** "#12 Fix it", "#12: Fix it", "#12 - Fix it". */
 const ISSUE_PREFIX = /^#(?<issue>\d+)\b[\s:.-]*/u;
-const SEPARATORS = /^[\s:–-]+|[\s:–-]+$/gu;
-const SPACES = /\s+/gu;
 const TITLE_LIMIT = 200;
 
-const clean = (text: string) =>
-  text.replace(SPACES, " ").replace(SEPARATORS, "").slice(0, TITLE_LIMIT);
+const clean = (text: string) => tidyTitle(text).slice(0, TITLE_LIMIT);
 
 type JsonIssue = {
   title?: unknown;

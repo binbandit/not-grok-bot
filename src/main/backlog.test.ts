@@ -101,3 +101,11 @@ test("a task bot gets the item, its detail, the issue to close and the shared co
     'Fix the login redirect\n\nOnly on Safari.\n\nThis is issue #123. Read it first with `gh issue view 123`, and put "Fixes #123" in your pull request.\n\nKeep changes small.'
   );
 });
+
+test("titles lose em dashes and empty parts on the way in", () => {
+  expect(
+    parseBacklog(
+      "- #3 Add slugify \u2014\n- #4 Add clamp \u2014 keep it pure \u2014"
+    ).map((item) => item.title)
+  ).toEqual(["Add slugify", "Add clamp - keep it pure"]);
+});
