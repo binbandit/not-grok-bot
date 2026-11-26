@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { launchApp, onboard } from "./helpers";
@@ -191,5 +192,55 @@ test("a bot message can be read aloud as plain text, and stopped", async () => {
     ).toBeVisible();
   } finally {
     await close();
+  }
+});
+
+test("only web links leave the window, and a file never opens from it", async () => {
+  const { app, page, close } = await launchApp();
+  const folder = mkdtempSync(join(tmpdir(), "ngb-links-"));
+  try {
+    // During onboarding too, before any chat is there to catch a click.
+    await expect(
+      page.getByRole("button", { name: "Get started" })
+    ).toBeVisible();
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      Object.assign(globalThis, { opened });
+      shell.openExternal = (url) => {
+        opened.push(url);
+        return Promise.resolve();
+      };
+    });
+    const home = page.url();
+    // A script a bot could link to: opened from the app, Terminal would run it.
+    const script = join(folder, "run.command");
+    writeFileSync(script, "#!/bin/sh\ntouch ran\n", { mode: 0o755 });
+    const file = JSON.stringify(pathToFileURL(script).href);
+    await page.evaluate(`window.open(${file})`);
+    await page.evaluate(`location.href = ${file}`);
+    await page.evaluate(`window.open("https://example.com/docs")`);
+    await page.evaluate(`location.href = "https://example.com/pricing"`);
+    await expect
+      .poll(() =>
+        app.evaluate(() => (globalThis as { opened?: string[] }).opened)
+      )
+      .toEqual(["https://example.com/docs", "https://example.com/pricing"]);
+    // Asked of the window itself: Playwright keeps waiting on a navigation the
+    // app cancelled.
+    const shown = await app.evaluate(async ({ BrowserWindow }) => {
+      const [win] = BrowserWindow.getAllWindows();
+      return {
+        url: win?.webContents.getURL(),
+        loading: win?.webContents.isLoading(),
+        text: await win?.webContents.executeJavaScript(
+          "document.body.innerText"
+        ),
+      };
+    });
+    expect(shown).toMatchObject({ url: home, loading: false });
+    expect(shown.text).toContain("Get started");
+  } finally {
+    await close();
+    rmSync(folder, { recursive: true, force: true });
   }
 });

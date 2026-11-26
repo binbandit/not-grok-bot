@@ -97,6 +97,19 @@ const emit: Emit = (event, payload) => {
   }
 };
 
+/** What a link may open outside the app. A file or another app's scheme could run something (a .command opens Terminal), so they open nothing. */
+const LINK_PROTOCOLS = new Set(["https:", "http:", "mailto:"]);
+
+function openLink(url: string) {
+  if (URL.canParse(url) && LINK_PROTOCOLS.has(new URL(url).protocol)) {
+    void shell.openExternal(url);
+  }
+}
+
+/** The same page, give or take its #fragment (a reload, or the app's own routing). */
+const sameDocument = (url: string, page: string) =>
+  url.split("#")[0] === page.split("#")[0];
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1320,
@@ -127,15 +140,16 @@ function createWindow() {
       app.quit();
     }
   });
-  // Links in chat open in the user's browser, never inside the app.
+  // The window only ever shows the app's own page. Links in chat open in the
+  // user's browser, never inside the app.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    openLink(url);
     return { action: "deny" };
   });
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (url !== mainWindow?.webContents.getURL()) {
+    if (!sameDocument(url, mainWindow?.webContents.getURL() ?? "")) {
       event.preventDefault();
-      void shell.openExternal(url);
+      openLink(url);
     }
   });
 
