@@ -61,8 +61,12 @@ const holdKey = (conversationId: string, botId: string) =>
   `${conversationId}\n${botId}`;
 
 export function createChat(store: Store, hooks: Hooks) {
-  /** Bots whose posts in a chat are held back from unread, previews and notifications. */
-  const holds = new Map<string, string[]>();
+  /**
+   * Bots whose posts in a chat are held back from unread, previews and
+   * notifications: everything they posted, and what went through anyway
+   * because it needed the human.
+   */
+  const holds = new Map<string, { ids: string[]; surfaced: Set<string> }>();
 
   /** `silent` updates the preview without marking the chat unread or notifying. */
   function touch(item: Item, silent = false) {
@@ -71,12 +75,13 @@ export function createChat(store: Store, hooks: Hooks) {
         ? holds.get(holdKey(item.conversationId, item.botId))
         : undefined;
     if (held) {
-      if (!held.includes(item.id)) {
-        held.push(item.id);
+      if (!held.ids.includes(item.id)) {
+        held.ids.push(item.id);
       }
       if (!needsHumanNow(item)) {
         return;
       }
+      held.surfaced.add(item.id);
     }
     const conversation = store.conversations.get(item.conversationId);
     const preview = previewOf(item);
@@ -128,27 +133,28 @@ export function createChat(store: Store, hooks: Hooks) {
      * Holds back what a bot posts in one chat (approvals and questions aside)
      * from marking it unread, changing its preview or notifying. A routine run
      * holds its bot's posts until it knows whether it found anything: `release`
-     * with `speak` then lets its last message through as if just posted.
+     * with `speak` then lets its last message through as if just posted,
+     * unless that's a question or approval the human already heard about.
      */
     hold(conversationId: string, botId: string) {
       const key = holdKey(conversationId, botId);
-      const ids: string[] = [];
-      holds.set(key, ids);
+      const held = { ids: [] as string[], surfaced: new Set<string>() };
+      holds.set(key, held);
       return {
         /** Everything the bot posted here while held, oldest first. */
-        ids: () => [...ids],
+        ids: () => [...held.ids],
         release(speak: boolean) {
-          if (holds.get(key) === ids) {
+          if (holds.get(key) === held) {
             holds.delete(key);
           }
           const last = speak
-            ? ids
+            ? held.ids
                 .flatMap((id) => store.items.get(id) ?? [])
                 .findLast(
                   (item) => wantsAttention(item) && previewOf(item) !== null
                 )
             : undefined;
-          if (last) {
+          if (last && !held.surfaced.has(last.id)) {
             touch(last);
           }
         },
