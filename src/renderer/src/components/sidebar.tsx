@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { PausedBanner } from "@/components/always-on";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar } from "@/components/mark";
@@ -26,8 +26,8 @@ import { UserPhoto } from "@/components/user-photo";
 import { api } from "@/lib/bridge";
 import type { ProjectChats } from "@/lib/chat-order";
 import { isCompact, sidebarChats } from "@/lib/chat-order";
-import { listTime } from "@/lib/format";
-import { actions, useStore } from "@/lib/store";
+import { listTime, startOfDay } from "@/lib/format";
+import { actions, findBot, useStore } from "@/lib/store";
 import { modConversation } from "@/shared/mod-views";
 import { stageLabel } from "@/shared/policy";
 import type { Bot, Conversation, Project, SearchResult } from "@/shared/types";
@@ -40,9 +40,24 @@ export function conversationTitle(conversation: Conversation, bots: Bot[]) {
     return conversation.name;
   }
   return conversation.botIds
-    .map((id) => bots.find((bot) => bot.id === id)?.name ?? "Bot")
+    .map((id) => findBot(bots, id)?.name ?? "Bot")
     .join(", ");
 }
+
+/**
+ * Whether a chat's row shows the same as before. Every change to any chat
+ * brings them all anew, so rows compare what they show instead of the object.
+ */
+const sameChat = (before: Conversation, after: Conversation) =>
+  before.id === after.id &&
+  before.kind === after.kind &&
+  before.name === after.name &&
+  before.pinned === after.pinned &&
+  before.unread === after.unread &&
+  before.preview === after.preview &&
+  before.updatedAt === after.updatedAt &&
+  before.botIds.length === after.botIds.length &&
+  before.botIds.every((id, i) => id === after.botIds[i]);
 
 /** Saves a chat as Markdown. Success is the file landing where it was saved; only a failure needs saying. */
 export async function exportChat(conversationId: string) {
@@ -130,23 +145,25 @@ function openChatMenu(
   ]);
 }
 
-function BuiltInConversationRow({
-  conversation,
-  selected,
-  nested = false,
-}: {
+type RowProps = {
   conversation: Conversation;
   selected: boolean;
   /** Task bots sit indented under their chief. */
   nested?: boolean;
-}) {
+  /** The day it is, so a time becomes "Yesterday" overnight. */
+  today: number;
+};
+
+function BuiltInConversationRow({
+  conversation,
+  selected,
+  nested = false,
+}: RowProps) {
   const bots = useStore((state) => state.bots);
   const working = useStore(
     (state) => (state.working[conversation.id]?.length ?? 0) > 0
   );
-  const members = conversation.botIds.flatMap(
-    (id) => bots.find((bot) => bot.id === id) ?? []
-  );
+  const members = conversation.botIds.flatMap((id) => findBot(bots, id) ?? []);
   const [first] = members;
   const title = conversationTitle(conversation, bots);
   const project = useStore((state) =>
@@ -235,13 +252,21 @@ function BuiltInConversationRow({
   );
 }
 
-const ConversationRow = replaceable(
-  "sidebar.row",
-  BuiltInConversationRow,
-  ({ conversation, selected }, { bots }) => ({
-    conversation: modConversation(conversation, bots),
-    selected,
-  })
+/** A row only renders again when what it shows changed: there are dozens, and chats change all the time. */
+const ConversationRow = memo(
+  replaceable(
+    "sidebar.row",
+    BuiltInConversationRow,
+    ({ conversation, selected }, { bots }) => ({
+      conversation: modConversation(conversation, bots),
+      selected,
+    })
+  ),
+  (before, after) =>
+    sameChat(before.conversation, after.conversation) &&
+    before.selected === after.selected &&
+    before.nested === after.nested &&
+    before.today === after.today
 );
 
 /** A pinned chat: a big mark with its name underneath, in a row of three at the top. */
@@ -256,9 +281,7 @@ function BuiltInPinnedChat({
   const working = useStore(
     (state) => (state.working[conversation.id]?.length ?? 0) > 0
   );
-  const members = conversation.botIds.flatMap(
-    (id) => bots.find((bot) => bot.id === id) ?? []
-  );
+  const members = conversation.botIds.flatMap((id) => findBot(bots, id) ?? []);
   const [first] = members;
   const title = conversationTitle(conversation, bots);
 
@@ -306,13 +329,18 @@ function BuiltInPinnedChat({
   );
 }
 
-const PinnedChat = replaceable(
-  "sidebar.pin",
-  BuiltInPinnedChat,
-  ({ conversation, selected }, { bots }) => ({
-    conversation: modConversation(conversation, bots),
-    selected,
-  })
+const PinnedChat = memo(
+  replaceable(
+    "sidebar.pin",
+    BuiltInPinnedChat,
+    ({ conversation, selected }, { bots }) => ({
+      conversation: modConversation(conversation, bots),
+      selected,
+    })
+  ),
+  (before, after) =>
+    sameChat(before.conversation, after.conversation) &&
+    before.selected === after.selected
 );
 
 const KIND_LABEL: Record<SearchResult["kind"], string> = {
@@ -421,9 +449,11 @@ function SearchPanel() {
 function ProjectSection({
   chats,
   selectedId,
+  today,
 }: {
   chats: ProjectChats;
   selectedId: string | null;
+  today: number;
 }) {
   const { project, chief } = chats;
   // Folding lives in the store: ⌘1 to ⌘9 skip chats that are out of sight.
@@ -486,6 +516,7 @@ function ProjectSection({
             <ConversationRow
               conversation={chief}
               selected={chief.id === selectedId}
+              today={today}
             />
           ) : null}
           <ProjectTasks
@@ -496,6 +527,7 @@ function ProjectSection({
                 key={conversation.id}
                 nested
                 selected={conversation.id === selectedId}
+                today={today}
               />
             )}
           />
@@ -504,6 +536,7 @@ function ProjectSection({
               conversation={conversation}
               key={conversation.id}
               selected={conversation.id === selectedId}
+              today={today}
             />
           ))}
         </>
@@ -524,6 +557,7 @@ export function Sidebar() {
     () => sidebarChats({ conversations, bots, projects }),
     [conversations, bots, projects]
   );
+  const today = startOfDay(Date.now());
 
   return (
     <aside className="border-line bg-sidebar flex h-full w-[318px] shrink-0 flex-col border-r">
@@ -574,6 +608,7 @@ export function Sidebar() {
               chats={chats}
               key={chats.project.id}
               selectedId={selectedId}
+              today={today}
             />
           ))}
           {projects.length > 0 && lists.chats.length > 0 ? (
@@ -586,6 +621,7 @@ export function Sidebar() {
               conversation={conversation}
               key={conversation.id}
               selected={conversation.id === selectedId}
+              today={today}
             />
           ))}
         </nav>

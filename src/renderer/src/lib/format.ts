@@ -2,7 +2,8 @@ const DAY = 86_400_000;
 const WHITESPACE = /\s+/u;
 const DIGITS = /^\d+$/u;
 
-const startOfDay = (time: number) => {
+/** Midnight of the day `time` falls on. Times shown as "Today" or "Yesterday" change with it. */
+export const startOfDay = (time: number) => {
   const date = new Date(time);
   date.setHours(0, 0, 0, 0);
   return date.getTime();

@@ -355,7 +355,8 @@ async function measureSwitching(
       return ms;
     });
   const firstVisits = await visit();
-  const revisits = await visit();
+  const revisiting = await underLoad(page, cdp, visit);
+  const revisits = revisiting.result;
   const [atlas, nova] = profile.longChats;
   const [small] = hops;
   if (!(atlas && nova && small)) {
@@ -378,6 +379,7 @@ async function measureSwitching(
     longChatFirstVisitMs: Math.round(longFirstVisit),
     longChatRevisitMs: stats(hopping.result.map(({ back }) => back)),
     awayFromLongChatMs: stats(hopping.result.map(({ away }) => away)),
+    smallChatRevisits: { ...revisiting, result: undefined, frameMs: undefined },
     longChatHops: { ...hopping, result: undefined, frameMs: undefined },
   };
 }

@@ -20,7 +20,7 @@ import { replaceable, Slot } from "@/components/mod-ui";
 import { QuietRunLine } from "@/components/quiet-run";
 import { conversationTitle } from "@/components/sidebar";
 import { cx, IconButton } from "@/components/ui";
-import { separatorTime } from "@/lib/format";
+import { separatorTime, startOfDay } from "@/lib/format";
 import { useSlot } from "@/lib/mod-ui";
 import { actions, useAuthor, useStore } from "@/lib/store";
 import { modConversation, modMessage } from "@/shared/mod-views";
@@ -371,6 +371,8 @@ type RowProps = {
   quoted: Item | undefined;
   /** Whether a mod adds a footer under each message. */
   footers: boolean;
+  /** The day it is, so a separator's "Today" becomes "Yesterday" overnight. */
+  today: number;
 };
 
 /**
@@ -423,7 +425,8 @@ const TimelineRow = memo(
     before.nextAuthor === after.nextAuthor &&
     before.directBotId === after.directBotId &&
     before.quoted === after.quoted &&
-    before.footers === after.footers
+    before.footers === after.footers &&
+    before.today === after.today
 );
 
 export function ConversationView({
@@ -497,6 +500,7 @@ export function ConversationView({
   });
   const directBotId =
     conversation.kind === "direct" ? (conversation.botIds[0] ?? null) : null;
+  const today = startOfDay(Date.now());
 
   return (
     <section className="bg-bg flex min-w-0 flex-1 flex-col">
@@ -543,6 +547,7 @@ export function ConversationView({
                   : undefined
               }
               row={row}
+              today={today}
             />
           ))}
           {typing.map((botId) => (
