@@ -97,6 +97,51 @@ async function startProfile(cdp: CDPSession) {
   };
 }
 
+/** The same for the main process, through its own inspector. */
+async function startMainProfile(app: ElectronApplication) {
+  type Node = {
+    id: number;
+    callFrame: { functionName: string; url: string; lineNumber: number };
+  };
+  type Profile = { nodes: Node[]; samples?: number[]; timeDeltas?: number[] };
+  await app.evaluate(() => {
+    const { Session } = process.getBuiltinModule("node:inspector");
+    const session = new Session();
+    session.connect();
+    session.post("Profiler.enable");
+    session.post("Profiler.setSamplingInterval", { interval: 200 });
+    session.post("Profiler.start");
+    Object.assign(globalThis, { __benchProfiler: session });
+  });
+  return async () => {
+    const profile: Profile = await app.evaluate(
+      () =>
+        new Promise((done) => {
+          const { __benchProfiler: session } = globalThis as unknown as {
+            __benchProfiler: import("node:inspector").Session;
+          };
+          session.post("Profiler.stop", (_error, result) => {
+            session.disconnect();
+            done(result.profile);
+          });
+        })
+    );
+    const byNode = new Map(profile.nodes.map((node) => [node.id, node]));
+    const self: Record<string, number> = {};
+    for (const [i, id] of (profile.samples ?? []).entries()) {
+      const frame = byNode.get(id)?.callFrame;
+      const where = frame
+        ? `${frame.functionName || "(anonymous)"} ${frame.url.split("/").slice(-2).join("/")}:${frame.lineNumber}`
+        : "?";
+      self[where] = (self[where] ?? 0) + (profile.timeDeltas?.[i] ?? 0) / 1000;
+    }
+    return Object.entries(self)
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, 25)
+      .map(([name, ms]) => `${Math.round(ms)}ms ${name}`);
+  };
+}
+
 /** A trace until the returned function is called: the renderer main thread's time by kind of work. */
 async function startTrace(cdp: CDPSession) {
   type TraceEvent = {
@@ -151,11 +196,26 @@ async function startTrace(cdp: CDPSession) {
 type FrameMeter = { frames: number[]; on: boolean; start: number };
 
 /** Frame times, long tasks and frames, React commits and main-thread work while `run` goes. */
-async function underLoad<T>(
-  page: Page,
-  cdp: CDPSession,
-  run: () => Promise<T>
-) {
+/** The app being measured: its main process, its window, and a DevTools session on the window. */
+type Bench = { app: ElectronApplication; page: Page; cdp: CDPSession };
+
+/** CPU time each kind of process has used so far, in milliseconds. */
+async function cpuTime(app: ElectronApplication) {
+  const processes = await app.evaluate(({ app: electronApp }) =>
+    electronApp
+      .getAppMetrics()
+      .map(({ type, cpu }) => ({ type, seconds: cpu.cumulativeCPUUsage ?? 0 }))
+  );
+  const total = (type: string) =>
+    Math.round(
+      processes
+        .filter((process) => process.type === type)
+        .reduce((sum, { seconds }) => sum + seconds * 1000, 0)
+    );
+  return { main: total("Browser"), window: total("Tab"), gpu: total("GPU") };
+}
+
+async function underLoad<T>({ app, page, cdp }: Bench, run: () => Promise<T>) {
   const from = await page.evaluate(() => {
     const meter: FrameMeter = {
       frames: [],
@@ -180,10 +240,15 @@ async function underLoad<T>(
     };
   });
   const before = await cdpMetrics(cdp);
+  const cpuBefore = await cpuTime(app);
   const tracing = process.env.BENCH_TRACE ? await startTrace(cdp) : null;
   const profiling = process.env.BENCH_PROFILE ? await startProfile(cdp) : null;
+  const profilingMain = process.env.BENCH_PROFILE
+    ? await startMainProfile(app)
+    : null;
   const result = await run();
   const after = await cdpMetrics(cdp);
+  const cpuAfter = await cpuTime(app);
   const measured = await page.evaluate((start) => {
     window.__bench.flush();
     const { __meter: meter } = window as unknown as { __meter: FrameMeter };
@@ -212,8 +277,15 @@ async function underLoad<T>(
     },
     longFrames: measured.longFrames.slice(0, 8),
     work: workBetween(before, after),
+    /** CPU time used meanwhile by the main process, the window and the GPU process. */
+    cpuMs: {
+      main: cpuAfter.main - cpuBefore.main,
+      window: cpuAfter.window - cpuBefore.window,
+      gpu: cpuAfter.gpu - cpuBefore.gpu,
+    },
     ...(tracing ? { trace: await tracing() } : {}),
     ...(profiling ? { profile: await profiling() } : {}),
+    ...(profilingMain ? { mainProfile: await profilingMain() } : {}),
   };
 }
 
@@ -348,11 +420,8 @@ async function measureLaunches(
 }
 
 /** Hopping between chats: first visits load their messages, revisits don't; then the long chats. */
-async function measureSwitching(
-  page: Page,
-  cdp: CDPSession,
-  profile: BenchProfile
-) {
+async function measureSwitching(bench: Bench, profile: BenchProfile) {
+  const { page } = bench;
   const hops = profile.chats.slice(0, SWITCHES);
   const visit = () =>
     repeat(hops.length, async (i) => {
@@ -361,7 +430,7 @@ async function measureSwitching(
       return ms;
     });
   const firstVisits = await visit();
-  const revisiting = await underLoad(page, cdp, visit);
+  const revisiting = await underLoad(bench, visit);
   const revisits = revisiting.result;
   const [atlas, nova] = profile.longChats;
   const [small] = hops;
@@ -370,7 +439,7 @@ async function measureSwitching(
   }
   const longFirstVisit = await switchTo(page, nova);
   await settle(page);
-  const hopping = await underLoad(page, cdp, () =>
+  const hopping = await underLoad(bench, () =>
     repeat(OPENS, async () => {
       const away = await switchTo(page, small);
       await settle(page);
@@ -405,12 +474,9 @@ async function typeAndClear(page: Page, delay: number) {
 }
 
 /** Six bots streaming at once while the long chat is open, typing meanwhile; then again counting renders. */
-async function measureStreaming(
-  page: Page,
-  cdp: CDPSession,
-  profile: BenchProfile
-) {
-  const timed = await underLoad(page, cdp, async () => {
+async function measureStreaming(bench: Bench, profile: BenchProfile) {
+  const { page } = bench;
+  const timed = await underLoad(bench, async () => {
     const done = streamAll(page, profile);
     await settle(page, 1500);
     const keys = await typeAndClear(page, 60);
@@ -419,7 +485,7 @@ async function measureStreaming(
   await settle(page, 1000);
   // Counting what each commit rendered slows it, so it's timed apart.
   await page.evaluate(() => window.__bench.count(true));
-  const counted = await underLoad(page, cdp, () => streamAll(page, profile));
+  const counted = await underLoad(bench, () => streamAll(page, profile));
   const renders = await page.evaluate(() => {
     const tally = {
       total: window.__bench.renders,
@@ -452,8 +518,9 @@ async function measureStreaming(
 }
 
 /** Opening the details panel and Settings over the long chat. */
-async function measurePanels(page: Page, cdp: CDPSession) {
-  const panels = await underLoad(page, cdp, () =>
+async function measurePanels(bench: Bench) {
+  const { page } = bench;
+  const panels = await underLoad(bench, () =>
     repeat(OPENS, async () => {
       const details = await timeClick(
         page,
@@ -599,16 +666,17 @@ test("the UI stays fast with a big team", async () => {
     await settle(page, 1500);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Performance.enable");
+    const bench: Bench = { app, page, cdp };
     results.memoryAtLaunch = await memory(app, cdp);
-    results.idle = await underLoad(page, cdp, () => settle(page, 2000));
-    results.switching = await measureSwitching(page, cdp, profile);
+    results.idle = await underLoad(bench, () => settle(page, 2000));
+    results.switching = await measureSwitching(bench, profile);
 
     // Scrolling the long chat from the bottom up, as a trackpad would.
     const box = await page.getByTestId("timeline").boundingBox();
     if (!box) {
       throw new Error("No timeline");
     }
-    results.scrollLongChat = await underLoad(page, cdp, () =>
+    results.scrollLongChat = await underLoad(bench, () =>
       cdp.send("Input.synthesizeScrollGesture", {
         x: Math.round(box.x + box.width / 2),
         y: Math.round(box.y + box.height / 2),
@@ -622,7 +690,7 @@ test("the UI stays fast with a big team", async () => {
     });
     await settle(page);
 
-    const typing = await underLoad(page, cdp, () => typeAndClear(page, 40));
+    const typing = await underLoad(bench, () => typeAndClear(page, 40));
     results.typing = {
       keyToFrameMs: stats(typing.result),
       commitsPerKey: Math.round((typing.commits / TYPED.length) * 10) / 10,
@@ -630,8 +698,8 @@ test("the UI stays fast with a big team", async () => {
       work: typing.work,
     };
 
-    Object.assign(results, await measureStreaming(page, cdp, profile));
-    Object.assign(results, await measurePanels(page, cdp));
+    Object.assign(results, await measureStreaming(bench, profile));
+    Object.assign(results, await measurePanels(bench));
     results.memoryAtEnd = await memory(app, cdp);
   } finally {
     mkdirSync(resultsDir, { recursive: true });
