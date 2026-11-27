@@ -8,7 +8,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 // message per line, for the methods the app uses. Shapes follow `codex
 // app-server generate-ts`, trimmed to the fields that matter here. Replies follow
 // a small script keyed on the latest message, like e2e/mock-gateway.ts. Every
-// request the app sends is logged to $CODEX_HOME/requests.jsonl for the tests.
+// request the app sends is logged to $CODEX_HOME/requests.jsonl for the tests,
+// and each turn's prompt as the model would get it (the thread's instructions,
+// tools and history so far) to $CODEX_HOME/model.jsonl.
 
 type Params = Record<string, unknown>;
 type Incoming = {
@@ -40,6 +42,7 @@ if (!home || process.argv[2] !== "app-server") {
 // Real Codex keeps its ChatGPT credentials in $CODEX_HOME/auth.json too.
 const AUTH = join(home, "auth.json");
 const LOG = join(home, "requests.jsonl");
+const MODEL_LOG = join(home, "model.jsonl");
 const ACCOUNT = { email: "sam@example.com", planType: "plus" };
 /** Like real Codex, each model lists the reasoning efforts it supports. */
 const EFFORTS = ["low", "medium", "high"].map((reasoningEffort) => ({
@@ -78,8 +81,15 @@ const SIGN_IN_MS = 300;
 const DELTA_MS = 20;
 const AFTER_SPACE = /(?<= )/u;
 
-/** Splits a turn's input to its latest message (the app sends a whole transcript). */
-const latestOf = (text: string) => text.split("\nLatest:\n").at(-1) ?? text;
+/**
+ * A turn's newest lines: what follows the bot's own last line ("You: …"). The
+ * app sends the whole chat when a thread starts, and what's new after that.
+ */
+function latestOf(text: string) {
+  const paragraphs = text.split("\n\n");
+  const mine = paragraphs.findLastIndex((line) => line.startsWith("You: "));
+  return paragraphs.slice(mine + 1).join("\n\n");
+}
 
 function script(latest: string): Plan {
   const text = latest.toLowerCase();
@@ -229,7 +239,8 @@ const signedIn = () =>
 /** The tokens each reply "uses", and when the plan's five-hour window resets (Unix seconds). */
 const TOKENS_PER_REPLY = { input: 1200, output: 300 };
 const WINDOW_RESETS_AT = Math.floor(Date.now() / 60_000 + 150) * 60;
-const threads = new Set<string>();
+/** Each thread's prompt so far, as Codex would send it: instructions, tools, then every turn's input and output. */
+const threads = new Map<string, string[]>();
 const interrupted = new Set<string>();
 
 /** Plays one turn: optional reasoning and a tool call, then a streamed reply. */
@@ -258,6 +269,12 @@ async function play(
     finish("failed", "You're not signed in to ChatGPT.");
     return;
   }
+  const prompt = threads.get(threadId) ?? [];
+  prompt.push(`user: ${input}`);
+  appendFileSync(
+    MODEL_LOG,
+    `${JSON.stringify({ threadId, prompt: prompt.join("\n\n") })}\n`
+  );
   const plan = script(latestOf(input));
   if (plan.thoughts && summaries) {
     await reason(at, plan.thoughts);
@@ -268,8 +285,13 @@ async function play(
     output = result.contentItems
       .map((part) => (part.type === "inputText" ? part.text : "[image]"))
       .join("\n");
+    prompt.push(
+      `call: ${plan.tool.name} ${JSON.stringify(plan.tool.arguments)}`,
+      `result: ${output}`
+    );
   }
   const reply = plan.reply(output);
+  prompt.push(`assistant: ${reply}`);
   const item = {
     type: "agentMessage",
     id: nextId("msg"),
@@ -376,7 +398,10 @@ const handlers: Record<string, (params: Params) => unknown> = {
   "model/list": () => ({ data: MODELS, nextCursor: null }),
   "thread/start": (params) => {
     const id = nextId("thread");
-    threads.add(id);
+    threads.set(id, [
+      String(params.baseInstructions ?? ""),
+      JSON.stringify(params.dynamicTools ?? []),
+    ]);
     return {
       thread: { id, ephemeral: params.ephemeral === true, turns: [] },
       model: params.model ?? "gpt-fake",
@@ -403,6 +428,10 @@ const handlers: Record<string, (params: Params) => unknown> = {
       () => void play(threadId, turn.id, inputText(params.input), summaries)
     );
     return { turn };
+  },
+  "thread/unsubscribe": (params) => {
+    const loaded = threads.delete(String(params.threadId));
+    return { status: loaded ? "unsubscribed" : "notLoaded" };
   },
   "turn/interrupt": (params) => {
     interrupted.add(String(params.turnId));

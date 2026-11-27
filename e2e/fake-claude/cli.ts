@@ -8,8 +8,9 @@ import { createInterface } from "node:readline";
 // `auth` commands. State lives in $FAKE_CLAUDE_DIR: `signed-in` marks the
 // login, `expired` makes turns fail on it (while `auth status` still says
 // signed in, as Claude Code does), `calls.jsonl` gets each run's arguments and
-// the names of the environment variables it was started with, and
-// `initialize.jsonl` each session's initialize request.
+// the names of the environment variables it was started with,
+// `initialize.jsonl` each session's initialize request (the system prompt is
+// in it), and `prompts.jsonl` each user message as the Agent SDK sent it.
 
 const dir = process.env.FAKE_CLAUDE_DIR ?? "";
 const signedIn = join(dir, "signed-in");
@@ -55,11 +56,15 @@ type Incoming = {
   message?: { content: string | { type: string; text?: string }[] };
 };
 
+/** A turn's newest lines: the blocks after the bot's own last one ("You: …"), as the app sends the whole chat. */
 const textOf = (message: Incoming) => {
   const content = message.message?.content ?? "";
-  return typeof content === "string"
-    ? content
-    : content.map((part) => part.text ?? "").join("");
+  if (typeof content === "string") {
+    return content;
+  }
+  const blocks = content.map((part) => part.text ?? "");
+  const mine = blocks.findLastIndex((block) => block.startsWith("You: "));
+  return blocks.slice(mine + 1).join("\n\n");
 };
 
 const base = {
@@ -217,6 +222,7 @@ function answer(message: Incoming) {
       },
     });
   } else if (message.type === "user") {
+    appendFileSync(join(dir, "prompts.jsonl"), `${JSON.stringify(message)}\n`);
     if (existsSync(expired)) {
       loginRefused();
     } else if (textOf(message).toLowerCase().includes("use up my plan")) {

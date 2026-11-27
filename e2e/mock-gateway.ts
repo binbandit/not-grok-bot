@@ -19,6 +19,8 @@ const REPORTING_BOT = /Task bot (?<name>\S+) reported "done"/u;
 /** The app telling a chief that approved work changed before it merged. */
 const CHANGED_BOT = /\[(?<name>\S+)'s work changed after you approved it/u;
 const SEND_BACK = /send (?<name>\S+) back/iu;
+/** The note the app ends each turn's latest message with: "[Now: …]". */
+const TIME_NOTE = /\s*\[Now: [^\]]*\]$/u;
 /** The gap between streamed words of reasoning, so "Thinking…" lasts long enough to see. */
 const REASONING_DELTA_MS = 120;
 /** A long Markdown answer of about 640 words, written a word every few milliseconds. */
@@ -499,10 +501,14 @@ async function body(request: IncomingMessage) {
   for await (const part of request) {
     parts.push(part as Buffer);
   }
-  return JSON.parse(Buffer.concat(parts).toString("utf8") || "{}") as {
-    messages?: Message[];
-    stream?: boolean;
-    model?: string;
+  const raw = Buffer.concat(parts).toString("utf8");
+  return {
+    raw,
+    ...(JSON.parse(raw || "{}") as {
+      messages?: Message[];
+      stream?: boolean;
+      model?: string;
+    }),
   };
 }
 
@@ -515,12 +521,15 @@ export async function startMockGateway(): Promise<{
   headers: IncomingHttpHeaders[];
   /** The messages each chat request sent, in order. */
   requests: Message[][];
+  /** Each chat request's body as sent (tools included), in order. */
+  bodies: string[];
   /** Holds back replies to prompts that mention `phrase` until the returned function is called. */
   pause: (phrase: string) => () => void;
 }> {
   const models: string[] = [];
   const headers: IncomingHttpHeaders[] = [];
   const requests: Message[][] = [];
+  const bodies: string[] = [];
   const paused = new Map<string, Promise<void>>();
   const server = createServer(async (request, response) => {
     headers.push(request.headers);
@@ -529,11 +538,18 @@ export async function startMockGateway(): Promise<{
       response.end(JSON.stringify({ data: [{ id: "mock-model" }] }));
       return;
     }
-    const { messages = [], stream, model } = await body(request);
+    const { raw, messages = [], stream, model } = await body(request);
     models.push(model ?? "");
     requests.push(messages);
-    // History merges the human's messages into one turn, so only its newest line counts.
-    if (textOf(messages.at(-1)).trim().endsWith("Echo my key")) {
+    bodies.push(raw);
+    // History merges the human's messages into one turn, so only its newest
+    // line counts, before the app's note on the time.
+    if (
+      textOf(messages.at(-1))
+        .replace(TIME_NOTE, "")
+        .trim()
+        .endsWith("Echo my key")
+    ) {
       // Like a gateway that quotes the key it refused, with no shape to spot it by.
       const key = (request.headers.authorization ?? "").replace("Bearer ", "");
       response.writeHead(401, { "content-type": "application/json" });
@@ -626,6 +642,7 @@ export async function startMockGateway(): Promise<{
     models,
     headers,
     requests,
+    bodies,
     pause(phrase) {
       const { promise, resolve } = Promise.withResolvers<void>();
       paused.set(phrase, promise);

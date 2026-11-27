@@ -15,7 +15,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 // traffic recorded between the SDK and Copilot CLI 1.0.116, trimmed to the
 // fields that matter here. Replies follow a small script keyed on the latest
 // message, like e2e/mock-gateway.ts. Every request the app sends is logged to
-// $COPILOT_HOME/requests.jsonl, and every launch to launches.jsonl.
+// $COPILOT_HOME/requests.jsonl, every launch to launches.jsonl, and each turn's
+// prompt as the model would get it (the session's system message, tools and
+// history so far) to model.jsonl.
 
 type Params = Record<string, unknown>;
 type Incoming = {
@@ -44,6 +46,7 @@ if (!home) {
 const LOGIN = join(home, "login.json");
 const LOG = join(home, "requests.jsonl");
 const LAUNCHES = join(home, "launches.jsonl");
+const MODEL_LOG = join(home, "model.jsonl");
 const USER = "sam-hub";
 const DELTA_MS = 15;
 const AFTER_SPACE = /(?<= )/u;
@@ -114,8 +117,15 @@ const MODELS = [
   },
 ];
 
-/** Splits a turn's prompt to its latest message (the app sends a whole transcript). */
-const latestOf = (text: string) => text.split("\nLatest:\n").at(-1) ?? text;
+/**
+ * A turn's newest lines: what follows the bot's own last line ("You: …"). The
+ * app sends the whole chat when a thread starts, and what's new after that.
+ */
+function latestOf(text: string) {
+  const paragraphs = text.split("\n\n");
+  const mine = paragraphs.findLastIndex((line) => line.startsWith("You: "));
+  return paragraphs.slice(mine + 1).join("\n\n");
+}
 
 function script(latest: string): Plan {
   const text = latest.toLowerCase();
@@ -181,6 +191,8 @@ type Session = {
   id: string;
   tools: { name: string; isTerminal?: boolean }[];
   run: Run | null;
+  /** The prompt so far, as Copilot would send it: system message, tools, then every turn's input and output. */
+  prompt: string[];
 };
 const sessions = new Map<string, Session>();
 /** Tool calls waiting on the app, by request id. */
@@ -244,6 +256,11 @@ async function stream(
 async function runTurn(session: Session, prompt: string) {
   const run: Run = { aborted: false };
   session.run = run;
+  session.prompt.push(`user: ${prompt}`);
+  appendFileSync(
+    MODEL_LOG,
+    `${JSON.stringify({ sessionId: session.id, prompt: session.prompt.join("\n\n") })}\n`
+  );
   const plan = script(latestOf(prompt));
   const delayMs = plan.delayMs ?? DELTA_MS;
   const finish = () => {
@@ -307,6 +324,10 @@ async function runTurn(session: Session, prompt: string) {
         result: { content: result.text },
       });
       output = result.text;
+      session.prompt.push(
+        `call: ${plan.tool.name} ${JSON.stringify(plan.tool.arguments)}`,
+        `result: ${output}`
+      );
       // A successful terminal tool ends the turn without another model call.
       if (offered.isTerminal && result.ok) {
         emit(session.id, "assistant.turn_end", { turnId: "0" });
@@ -321,6 +342,7 @@ async function runTurn(session: Session, prompt: string) {
   }
   const messageId = randomUUID();
   const reply = plan.reply(output);
+  session.prompt.push(`assistant: ${reply}`);
   emit(session.id, "assistant.message_start", { messageId });
   if (
     await stream(
@@ -387,7 +409,14 @@ function handle(method: string, params: Params): unknown {
       const tools = (
         params.tools as { definitions?: Session["tools"] } | undefined
       )?.definitions;
-      sessions.set(id, { id, tools: tools ?? [], run: null });
+      const system = (params.systemMessage as { content?: string } | undefined)
+        ?.content;
+      sessions.set(id, {
+        id,
+        tools: tools ?? [],
+        run: null,
+        prompt: [system ?? "", JSON.stringify(tools ?? [])],
+      });
       return {
         sessionId: id,
         startTime: new Date().toISOString(),
