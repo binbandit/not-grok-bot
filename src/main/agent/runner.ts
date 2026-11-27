@@ -18,6 +18,7 @@ import {
   OLDER_LINE,
   windowOf,
 } from "@/agent/threads";
+import { toolRoleOf, toolsForRole } from "@/agent/tool-sets";
 import type { Delegated, Run } from "@/agent/tools";
 import { createTools } from "@/agent/tools";
 import type { Job, LoggedJob } from "@/agent/turns";
@@ -355,13 +356,22 @@ export function createRunner(services: Services) {
     };
 
     const workspaceDir = services.workspaceFor(bot).root;
-    const tools = {
-      ...createTools(services, run),
-      ...createProjectTools(services, run),
-      ...createRoutineTools(services, routineRun),
-      ...connected.tools,
-      ...services.mods.toolsFor(run),
-    };
+    const skills = store.skills.all();
+    // Each role gets only the tools it uses: every definition rides along with every model call.
+    const tools = toolsForRole(
+      {
+        ...createTools(services, run),
+        ...createProjectTools(services, run),
+        ...createRoutineTools(services, routineRun),
+        ...connected.tools,
+        ...services.mods.toolsFor(run),
+      },
+      toolRoleOf(
+        bot,
+        bot.projectId ? store.projects.get(bot.projectId) : undefined
+      ),
+      { skills: skills.length }
+    );
     const request: TurnRequest = {
       model,
       effort,
@@ -375,7 +385,8 @@ export function createRunner(services: Services) {
         routines: store.routines
           .all()
           .filter((routine) => routine.botId === bot.id),
-        skills: store.skills.all(),
+        skills,
+        toolNames: Object.keys(tools),
         userName: settings.userName,
         workspaceDir,
         sharedDir: services.workspace.root,

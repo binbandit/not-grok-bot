@@ -122,7 +122,7 @@ export function createChiefTools(
 
     spawn_task_bot: tool({
       description:
-        "Take on one focused change. A task bot gets its own branch and git worktree, does the work, opens a pull request, and reports back; it retires once its work is merged. If the project already has as many task bots working as it allows, the task waits in the queue and starts as one finishes.",
+        "Take on one focused change: a task bot gets its own branch and worktree, does it, and reports back. It waits in the queue while every slot is taken.",
       inputSchema: z.object({
         task: z
           .string()
@@ -145,18 +145,14 @@ export function createChiefTools(
     }),
 
     queue_tasks: tool({
-      description: `Take on many tasks at once, each for its own task bot: a list ${human} pasted, "gh issue list" output (or its --json), issue links, or your own list, one task per line. The app runs a few at a time and starts the rest as task bots finish. Lines indented under an item add detail to it.`,
+      description: `Take on many tasks, a task bot each: a list ${human} pasted, gh issue list output (or --json), issue links, or your own. One task per line; indented lines add detail. A few run at once, the rest queue.`,
       inputSchema: z.object({
-        list: z
-          .string()
-          .describe(
-            "The tasks, one per line or list item, exactly as given (no need to rewrite them)"
-          ),
+        list: z.string().describe("The tasks exactly as given"),
         context: z
           .string()
           .optional()
           .describe(
-            "What every one of these task bots should know: shared constraints, where to look, how to verify"
+            "What every one of them should know: constraints, where to look, how to verify"
           ),
       }),
       execute: ({ list, context }) => {
@@ -201,7 +197,7 @@ export function createChiefTools(
 
     list_task_bots: tool({
       description:
-        "See the task bots working on this repo, where each one stands, and what's queued.",
+        "Where each of the repo's task bots stands, and what's queued.",
       inputSchema: z.object({}),
       execute: () => {
         const latest = store.projects.get(project.id) ?? project;
@@ -242,7 +238,7 @@ export function createChiefTools(
 
     review_task_bot: tool({
       description:
-        "Read a task bot's work: its commits and the full diff of exactly what it committed, which is what approve_task_bot approves. A big diff comes in parts. Review before you approve it or request changes, and again after it changes.",
+        "Read a task bot's commits and the full diff of what it committed, which is what approve_task_bot approves. A big diff comes in parts. Review before approving or requesting changes, and again after it changes.",
       inputSchema: z.object({
         name: z.string(),
         part: z
@@ -320,7 +316,7 @@ export function createChiefTools(
 
     approve_task_bot: tool({
       description:
-        "Approve a task bot's finished work, with how risky it is, after reading it with review_task_bot. The approval covers exactly the commit you reviewed; if the bot pushes again, it needs a new review. The project's merge policy decides what happens: it waits for the human, merges once checks pass, or merges now. High risk always waits for the human, who's told right away.",
+        "Approve a task bot's work with its risk, after review_task_bot. It covers exactly the commit you reviewed; a later push needs a new review. The merge policy decides what's next; high risk always waits for the human, who's told right away.",
       inputSchema: z.object({
         name: z.string(),
         risk: z
@@ -328,9 +324,7 @@ export function createChiefTools(
           .describe(
             "low: docs, tests, small contained fixes. medium: ordinary features and behavior changes. high: auth, payments, security, data or migrations, deleting things, wide refactors, anything hard to undo"
           ),
-        reason: z
-          .string()
-          .describe('One line on why, e.g. "Only touches the docs"'),
+        reason: z.string().describe('One line, e.g. "Only touches the docs"'),
       }),
       execute: ({ name, risk, reason }) => {
         const target = findTaskBot(name);
@@ -342,7 +336,7 @@ export function createChiefTools(
 
     request_changes: tool({
       description:
-        "Send a task bot's work back with what to fix (a bug, a missing test, a conflict to resolve). It works on it and reports back; you don't wait for it.",
+        "Send a task bot's work back with what to fix (a bug, a missing test, a conflict). It reports back when done; don't wait for it.",
       inputSchema: z.object({
         name: z.string(),
         feedback: z
@@ -385,7 +379,7 @@ export function createChiefTools(
 
     discard_task_bot: tool({
       description:
-        "Stop a task bot and delete its branch and worktree, throwing its unmerged work away. The human approves this.",
+        "Stop a task bot and delete its branch and worktree, unmerged work and all. The human approves this.",
       inputSchema: z.object({ name: z.string(), reason: z.string() }),
       execute: async ({ name, reason }) => {
         const target = findTaskBot(name);
@@ -409,30 +403,30 @@ export function createChiefTools(
     }),
 
     set_project_policy: tool({
-      description: `Change how ${project.name} runs, when ${human} tells you to. Anything that lets the team do more without them (merging, commands) needs their OK; tightening doesn't.`,
+      description: `Change how ${project.name} runs, when ${human} tells you to. Loosening it (merging, commands) asks their OK; tightening doesn't.`,
       inputSchema: z.object({
         merge: z
           .enum(MERGE_POLICIES)
           .optional()
           .describe(
-            "human: they merge each one. checks: merge once you approve and its checks pass. approved: merge once you approve"
+            "human: they merge each. checks: merge once you approve and checks pass. approved: merge once you approve"
           ),
         low_risk_only: z
           .boolean()
           .optional()
-          .describe("Auto-merge only work you rated low risk"),
+          .describe("Auto-merge only low-risk work"),
         max_task_bots: z
           .number()
           .int()
           .min(1)
           .max(MAX_TASK_BOTS)
           .optional()
-          .describe("How many task bots work at once"),
+          .describe("Task bots at once"),
         commands: z
           .enum(COMMAND_POLICIES)
           .optional()
           .describe(
-            "ask: every command asks. routine: the repo's test, build, lint and typecheck scripts and everyday git and gh run without asking. allow: everything runs"
+            "ask: every command asks. routine: the repo's own test, build, lint and typecheck scripts and everyday git and gh run unasked. allow: everything runs"
           ),
         standup: z.boolean().optional().describe("The daily standup"),
       }),
@@ -473,7 +467,7 @@ export function createChiefTools(
 
     save_repo_notes: tool({
       description:
-        "Save your notes on working in this repo: how to build, test, lint and typecheck, the layout, conventions, gotchas. Every task bot reads them. Pass the whole updated notes; what you leave out is dropped. Keep them current as you and your task bots learn.",
+        "Replace the repo notes every task bot reads: how to build, test, lint and typecheck, the layout, conventions, gotchas. Pass the whole notes; what you leave out is dropped.",
       inputSchema: z.object({ notes: z.string() }),
       execute: ({ notes }) => {
         services.projects.patchProject(project.id, () => ({
@@ -492,7 +486,7 @@ export function createChiefTools(
     }),
 
     flag_for_human: tool({
-      description: `Interrupt ${human} with a short message, for exceptions only: a decision only they can make, a task blocked on them, or risky work they should look at. Everything else waits for the digest. The message is sent as is, so don't repeat it in your reply.`,
+      description: `Interrupt ${human} with a short message, for exceptions only: a decision only they can make, a task blocked on them, risky work to look at. Everything else waits for the digest. It's sent as is, so don't repeat it in your reply.`,
       inputSchema: z.object({ message: z.string() }),
       execute: ({ message }) => {
         chat.post({

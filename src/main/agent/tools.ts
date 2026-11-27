@@ -36,7 +36,12 @@ const COMMAND_TIMEOUT_MS = 120_000;
 const DRAFT_NOTE =
   " It's a draft: nothing of it runs or shows until the human approves it. When the change is complete, call load_mod.";
 const TAKEOVER_TTL_MS = 15 * 60_000;
-const FILE_READ_LIMIT = 30_000;
+/** About 6K tokens: a read stays in the turn's context for every step after it. */
+const FILE_READ_LIMIT = 24_000;
+/** A command's output the model sees; the rest of the middle is cut. */
+const COMMAND_OUTPUT_LIMIT = 12_000;
+/** Entries a folder listing shows before it says how many more there are. */
+const LIST_LIMIT = 300;
 
 const hostOf = (url: string) => {
   try {
@@ -53,10 +58,45 @@ const LEADING_AT = /^@/u;
 export const stripOptionLetter = (option: string) =>
   option.replace(OPTION_LETTER, "").trim() || option;
 
-const clip = (text: string, limit: number) =>
-  text.length > limit
-    ? `${text.slice(0, limit)}\n…(${text.length - limit} more characters)`
-    : text;
+/**
+ * Long output cut in the middle: a quarter of the limit from its start (what
+ * ran) and the rest from its end, where test failures and summaries are.
+ */
+export function clipMiddle(text: string, limit: number) {
+  if (text.length <= limit) {
+    return text;
+  }
+  const head = Math.floor(limit / 4);
+  const tail = limit - head;
+  return `${text.slice(0, head)}\n…(${text.length - limit} characters cut from the middle)…\n${text.slice(-tail)}`;
+}
+
+/**
+ * Up to `limit` characters of a file's lines from `from` (1-based), cut at a
+ * line, and which lines those are so the rest can be read next.
+ */
+export function readLines(text: string, from: number, limit: number) {
+  const lines = text.split("\n");
+  const first = Math.min(Math.max(from, 1), lines.length);
+  // `last` is 1-based and inclusive, so lines[last] is the next one.
+  let last = first;
+  let size = lines[first - 1]?.length ?? 0;
+  while (
+    last < lines.length &&
+    size + 1 + (lines[last]?.length ?? 0) <= limit
+  ) {
+    size += 1 + (lines[last]?.length ?? 0);
+    last += 1;
+  }
+  // A single line longer than the limit is cut, so reading still moves on.
+  const shown = lines.slice(first - 1, last).join("\n");
+  return {
+    text: shown.length > limit ? `${shown.slice(0, limit)}…` : shown,
+    first,
+    last,
+    total: lines.length,
+  };
+}
 
 export function createTools(services: Services, run: Run): ToolSet {
   const { store, chat, screens } = services;
@@ -191,27 +231,43 @@ export function createTools(services: Services, run: Run): ToolSet {
       inputSchema: z.object({ dir: z.string().default("") }),
       execute: async ({ dir }) => {
         const entries = await readable(dir).list(dir);
+        const more = entries.length - LIST_LIMIT;
         return entries.length === 0
           ? "(empty)"
-          : entries
-              .map(
-                (entry) =>
-                  `${entry.dir ? "📁" : "📄"} ${shown(entry.path)}${entry.dir ? "/" : ` (${entry.size} bytes)`}`
-              )
-              .join("\n");
+          : [
+              ...entries
+                .slice(0, LIST_LIMIT)
+                .map(
+                  (entry) =>
+                    `${entry.dir ? "📁" : "📄"} ${shown(entry.path)}${entry.dir ? "/" : ` (${entry.size} bytes)`}`
+                ),
+              ...(more > 0 ? [`…and ${more} more`] : []),
+            ].join("\n");
       },
     }),
     read_file: tool({
       description:
-        "Read a text file from your workspace (or an absolute path the human attached).",
-      inputSchema: z.object({ path: z.string() }),
-      execute: async ({ path }) => {
+        "Read a text file from your workspace (or an absolute path the human attached). A long file comes in parts.",
+      inputSchema: z.object({
+        path: z.string(),
+        from_line: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("Where to start, for the next part of a long file"),
+      }),
+      execute: async ({ path, from_line = 1 }) => {
         const file = await readable(path).read(path);
         if (file.kind === "text") {
-          const text = clip(file.text, FILE_READ_LIMIT);
-          return file.truncated
-            ? `${text}\n…(the file is larger; only its start was read)`
-            : text;
+          const part = readLines(file.text, from_line, FILE_READ_LIMIT);
+          const rest =
+            part.last < part.total
+              ? `\n…(lines ${part.first}-${part.last} of ${part.total}; read_file with from_line ${part.last + 1} for more)`
+              : "";
+          return file.truncated && !rest
+            ? `${part.text}\n…(the file is larger; only its start was read)`
+            : `${part.text}${rest}`;
         }
         return file.kind === "image"
           ? `${path} is an image (${file.mediaType}).`
@@ -265,7 +321,7 @@ export function createTools(services: Services, run: Run): ToolSet {
   const human: ToolSet = {
     run_command: tool({
       description:
-        "Run one shell command (zsh) on the human's Mac, starting in your workspace folder. Returns combined output and the exit code. Run commands one at a time rather than chaining them with && or ;, so the human's \"Always allow\" choices apply.",
+        "Run one zsh command on the human's Mac, in your workspace folder. Returns its output (the middle of a long one is cut) and exit code. One command per call, never chained with && or ;, so the human's \"Always allow\" rules apply.",
       inputSchema: z.object({
         command: z.string(),
         timeout_seconds: z.number().int().min(1).max(600).optional(),
@@ -300,19 +356,19 @@ export function createTools(services: Services, run: Run): ToolSet {
         const status = result.timedOut
           ? "timed out"
           : `exit code ${result.exitCode}`;
-        return `${clip(result.output.trim() || "(no output)", 12_000)}\n[${status}]`;
+        return `${clipMiddle(result.output.trim() || "(no output)", COMMAND_OUTPUT_LIMIT)}\n[${status}]`;
       },
     }),
     ask_user: tool({
       description:
-        "Ask the human to pick between 2-5 short options. Shows lettered choices in the chat. After calling this, stop and wait for their answer.",
+        "Ask the human to pick one of 2-5 short options, shown as lettered choices. Then stop: their answer comes as a new message.",
       inputSchema: z.object({
         question: z.string(),
         options: z
           .array(z.string())
           .min(2)
           .max(5)
-          .describe("Short labels only; the app adds the letters"),
+          .describe("Short labels; the app adds the letters"),
       }),
       execute: ({ question, options }) => {
         chat.post({
@@ -328,7 +384,7 @@ export function createTools(services: Services, run: Run): ToolSet {
     }),
     request_takeover: tool({
       description:
-        "Ask the human to take over your browser screen for a step only they should do: signing in, 2FA, CAPTCHAs, payments. Waits until they hand control back.",
+        "Hand your browser screen to the human for a step only they should do (signing in, 2FA, CAPTCHAs, payments). Waits until they hand it back.",
       inputSchema: z.object({
         reason: z
           .string()

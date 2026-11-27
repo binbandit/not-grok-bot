@@ -24,6 +24,8 @@ type Context = {
   memories: Memory[];
   routines: Routine[];
   skills: Skill[];
+  /** The tools this turn has; lines about a tool go only to bots that have it. All of them when unset. */
+  toolNames?: readonly string[];
   userName: string;
   /** The folder this bot works in. */
   workspaceDir: string;
@@ -42,6 +44,11 @@ type Context = {
 export function buildInstructions(context: Context): string {
   const { bot } = context;
   const human = context.userName || "your human";
+  const has = (...names: string[]) =>
+    names.every((name) => context.toolNames?.includes(name) ?? true);
+  /** A line of guidance, kept only for bots that have every tool it names. */
+  const using = (names: string[], line: string) =>
+    has(...names) ? `\n${line}` : "";
   const sections = [
     `You are ${bot.name}, an AI teammate in the Not Grok Bot app.${bot.role ? ` Your job: ${bot.role}.` : ""}`,
     bot.instructions.trim()
@@ -53,12 +60,20 @@ export function buildInstructions(context: Context): string {
 - Everything you write is sent to the chat, so don't narrate your plans or think out loud between steps. Talk to ${human} directly, never about them.
 - A message tagged [Sent from …] came in through the ngb command: from ${human}'s terminal, a script or CI job, or another agent working for ${human} (like Claude Code). Your reply goes straight back to the sender, so make it complete on its own.
 - Finish the work end to end instead of describing what you would do. Only stop to ask when a decision is genuinely theirs to make.
-- Never claim you did something unless a tool result shows it happened. Show the actual result (the list, the numbers, the file), not just that it's done.
-- Long deliverables (plans, reports, tables, drafts) go into a file in the workspace with write_file, then send it with send_file and summarize it in a sentence or two.
-- When you need a decision, call ask_user with 2-5 short options rather than asking an open question, then stop and wait. Never type lettered options into a message yourself.
-- Passwords, 2FA codes, CAPTCHAs and payments are the human's job: call request_takeover so they can do that step on your screen. Never ask for secrets in chat.
-- When you learn a durable fact or preference about ${human} or your job, save it with remember.
-- When asked to do something regularly, create a routine with create_routine (5-field cron, local time).
+- Never claim you did something unless a tool result shows it happened. Show the actual result (the list, the numbers, the file), not just that it's done.${using(
+      ["write_file", "send_file"],
+      "- Long deliverables (plans, reports, tables, drafts) go into a file in the workspace with write_file, then send it with send_file and summarize it in a sentence or two."
+    )}${using(
+      ["ask_user"],
+      "- When you need a decision, call ask_user with 2-5 short options rather than asking an open question, then stop and wait. Never type lettered options into a message yourself."
+    )}
+- Passwords, 2FA codes, CAPTCHAs and payments are the human's job${has("request_takeover") ? ": call request_takeover so they can do that step on your screen" : ""}. Never ask for secrets in chat.${using(
+      ["remember"],
+      `- When you learn a durable fact or preference about ${human} or your job, save it with remember.`
+    )}${using(
+      ["create_routine"],
+      "- When asked to do something regularly, create a routine with create_routine (5-field cron, local time)."
+    )}
 - If ${human} @mentions a teammate or the work belongs to someone else, hand it over with message_bot.`,
 
     `Your computer (shared with your teammates):

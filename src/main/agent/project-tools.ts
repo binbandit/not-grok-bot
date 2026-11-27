@@ -86,7 +86,7 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
 
   const reporting: ToolSet = {
     update_branch: tool({
-      description: `Bring your branch up to date by merging the latest ${base} into it${project.remote ? " (fetched from origin)" : ""}. Use it when your chief or the human asks, usually because your branch conflicts with ${base}. Commit your work first.`,
+      description: `Merge the latest ${base}${project.remote ? " from origin" : ""} into your branch, when your chief or the human asks (usually for conflicts). Commit your work first.`,
       inputSchema: z.object({}),
       execute: async () => {
         try {
@@ -99,13 +99,13 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
 
     report_to_chief: tool({
       description:
-        "Tell your chief where things stand. Use status done when the work is ready to merge (with or without a pull request), blocked when you need a decision, or update for progress. Your chief reviews your work and decides; you don't message the human.",
+        "Tell your chief where things stand: done when it's ready to merge, blocked when you need a decision, update for progress. Your chief decides; you don't message the human.",
       inputSchema: z.object({
         status: z.enum(["done", "blocked", "update"]),
         summary: z
           .string()
           .describe(
-            "Plain-language summary: what changed, how you verified it, what's left (or what you need decided)"
+            "What changed, how you verified it, and what's left or needs deciding"
           ),
       }),
       execute: async ({ status, summary }) => {
@@ -165,7 +165,7 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
     (project.commandPolicy ?? "ask") !== "ask";
   return {
     open_pull_request: tool({
-      description: `Push your branch and open a pull request into the base branch. Commit your work first.${opensWithoutAsking ? "" : " The human approves this."}`,
+      description: `Push your branch and open a pull request into ${project.baseBranch}. Commit your work first.${opensWithoutAsking ? "" : " The human approves this."}`,
       inputSchema: z.object({
         title: z.string(),
         body: z.string().describe("What changed, why, and how you verified it"),
