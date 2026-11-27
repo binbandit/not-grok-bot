@@ -337,7 +337,9 @@ function notify(conversationId: string | null, title: string, body: string) {
 
 app.whenReady().then(async () => {
   useLoginShellPath();
-  if (process.platform === "darwin") {
+  // A packaged app's bundle carries its icon, and in the background there's no
+  // Dock, so only a run from source sets it: that holds the start up ~85 ms.
+  if (process.platform === "darwin" && !app.isPackaged && !background) {
     app.dock?.setIcon(nativeImage.createFromPath(ICON));
   }
   keepWindowFilesToApp(join(import.meta.dirname, "../renderer"));
