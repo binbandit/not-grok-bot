@@ -37,6 +37,7 @@ type Emit = <K extends keyof Events>(event: K, payload: Events[K]) => void;
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   userName: "",
+  photo: "github",
   theme: "system",
   textSize: 1,
   gateway: {

@@ -37,6 +37,7 @@ import { homeFolder, safeModeRequested } from "@/mods/home";
 import { modsMenu } from "@/mods/menu";
 import { keepWindowFilesToApp, registerModScheme } from "@/mods/protocol";
 import { createMods } from "@/mods/runtime";
+import { createProfile } from "@/profile";
 import { createProjects } from "@/projects";
 import { createScheduler } from "@/scheduler";
 import type { Emit, Services } from "@/services";
@@ -457,6 +458,11 @@ app.whenReady().then(async () => {
         isIdle: (botId) => runner.isIdle(botId),
       }
     ),
+    profile: createProfile({
+      dir: join(app.getPath("userData"), "Profile"),
+      store,
+      emit,
+    }),
   };
   const runner = createRunner(services);
   await mods.start();
@@ -527,4 +533,5 @@ app.whenReady().then(async () => {
   if (background || !openedAtLogin() || !store.settings().onboarded) {
     createWindow();
   }
+  void services.profile.refresh();
 });

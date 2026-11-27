@@ -38,6 +38,7 @@ import {
   textareaClass,
   useEscape,
 } from "@/components/ui";
+import { PhotoField } from "@/components/user-photo";
 import { api } from "@/lib/bridge";
 import { useSlot } from "@/lib/mod-ui";
 import type { SettingsTab } from "@/lib/store";
@@ -135,6 +136,7 @@ function General() {
   const [name, setName] = useState(settings.userName);
   return (
     <>
+      <PhotoField />
       <Field
         hint="Your bots use this when they talk about you."
         label="Your name"

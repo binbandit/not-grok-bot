@@ -506,9 +506,17 @@ export type GatewaySettings = {
   hasApiKey: boolean;
 };
 
+/**
+ * Where your photo comes from: your GitHub photo while the GitHub CLI is
+ * signed in (until you choose another), a picture of your own, or none, for
+ * your initials.
+ */
+export type PhotoSource = "github" | "mine" | "none";
+
 export type Settings = {
   onboarded: boolean;
   userName: string;
+  photo: PhotoSource;
   theme: "system" | "light" | "dark";
   /** Scales the text in chats; 1 is the standard size. */
   textSize: number;
@@ -565,6 +573,8 @@ export type Snapshot = {
   /** Paused by the human: no new turns start until they resume. */
   paused: boolean;
   workspaceDir: string;
+  /** Your photo as a data URL (GIFs animate), or null for your initials. */
+  photo: string | null;
 };
 
 export type SearchResult =

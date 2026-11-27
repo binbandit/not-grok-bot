@@ -62,7 +62,7 @@ export function createApi(
   };
 
   return {
-    bootstrap: () => ({
+    bootstrap: async () => ({
       settings: store.settings(),
       bots: store.bots.all(),
       conversations: store.conversations.all(),
@@ -76,6 +76,7 @@ export function createApi(
       working: runner.working(),
       paused: runner.paused(),
       workspaceDir: workspace.root,
+      photo: await services.profile.photo(),
     }),
 
     listItems: (conversationId) => store.items.recent(conversationId, 600),
@@ -512,6 +513,9 @@ export function createApi(
     revealInFinder: (path) =>
       shell.showItemInFolder(knownFolder(path).resolvePath(path)),
 
+    choosePhoto: services.profile.choosePhoto,
+    fetchGitHubPhoto: services.profile.fetchGitHubPhoto,
+    removePhoto: services.profile.removePhoto,
     ...createDataControls(services, runner),
     ...createModControls(services.mods),
     ...createPackControls(services, runner),

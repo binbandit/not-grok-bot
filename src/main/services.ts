@@ -6,6 +6,7 @@ import type { Terminal } from "@/computer/terminal";
 import type { Workspace } from "@/computer/workspace";
 import type { Connectors } from "@/connectors";
 import type { Mods } from "@/mods/runtime";
+import type { Profile } from "@/profile";
 import type { Projects } from "@/projects";
 import type { Events } from "@/shared/api";
 import type { Bot } from "@/shared/types";
@@ -35,4 +36,6 @@ export type Services = {
   /** The folder a bot works in: its task worktree, its project's repo, or the shared computer. */
   workspaceFor: (bot: Bot) => Workspace;
   projects: Projects;
+  /** Your photo: your own picture or GIF, or your GitHub photo. */
+  profile: Profile;
 };

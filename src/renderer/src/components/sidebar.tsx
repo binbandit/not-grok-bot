@@ -22,6 +22,7 @@ import { openMenu } from "@/components/menu";
 import { replaceable, Slot } from "@/components/mod-ui";
 import { ProjectTasks, useTaskSummary } from "@/components/project-tasks";
 import { Chip, cx, IconButton } from "@/components/ui";
+import { UserPhoto } from "@/components/user-photo";
 import { api } from "@/lib/bridge";
 import type { ProjectChats } from "@/lib/chat-order";
 import { isCompact, sidebarChats } from "@/lib/chat-order";
@@ -31,7 +32,6 @@ import { modConversation } from "@/shared/mod-views";
 import { stageLabel } from "@/shared/policy";
 import type { Bot, Conversation, Project, SearchResult } from "@/shared/types";
 
-const WHITESPACE = /\s+/u;
 /** A pinned chat's mark, big enough to spot at a glance, three to a row. */
 const PIN_SIZE = 60;
 
@@ -54,22 +54,6 @@ export async function exportChat(conversationId: string) {
       cancellable: false,
     });
   }
-}
-
-function Initials({ name }: { name: string }) {
-  const letters =
-    name
-      .trim()
-      .split(WHITESPACE)
-      .map((word) => word[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || "ME";
-  return (
-    <span className="bg-surface text-fg-2 ring-line inline-flex size-8 items-center justify-center rounded-full text-[11.5px] font-medium ring-1">
-      {letters}
-    </span>
-  );
 }
 
 /** A task bot's chip shows where its work stands instead of a job title. */
@@ -621,7 +605,7 @@ export function Sidebar() {
           title="Settings (⌘,)"
           type="button"
         >
-          <Initials name={userName} />
+          <UserPhoto />
           <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">
             {userName || "You"}
           </span>

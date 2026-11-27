@@ -25,6 +25,8 @@ const APP_DATA = [
   "Worktrees",
   // What the Modder drafted for mods and theme.css, waiting for an OK.
   "Mod drafts",
+  // Your photo.
+  "Profile",
   "logs",
   // The bots' browser profile: whatever clearing it left behind, like visited sites' state.
   "Partitions",

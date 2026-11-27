@@ -47,6 +47,7 @@ export const useStore = create<State>()(() => ({
   settings: {
     onboarded: false,
     userName: "",
+    photo: "github",
     theme: "system",
     textSize: 1,
     gateway: {
@@ -76,6 +77,7 @@ export const useStore = create<State>()(() => ({
   working: {},
   paused: false,
   workspaceDir: "",
+  photo: null,
   items: {},
   selectedId: null,
   panel: null,

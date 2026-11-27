@@ -170,6 +170,11 @@ export type Api = {
   listItems: (conversationId: string) => Promise<Item[]>;
   search: (query: string) => Promise<SearchResult[]>;
 
+  /** Your photo: a picture or GIF you pick, your GitHub photo, or none. A problem comes back to show. */
+  choosePhoto: () => Promise<{ error: string } | null>;
+  fetchGitHubPhoto: () => Promise<{ error: string } | null>;
+  removePhoto: () => Promise<void>;
+
   saveSettings: (
     patch: Partial<
       Pick<
