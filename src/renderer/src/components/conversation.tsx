@@ -1,5 +1,5 @@
 import { Info, Monitor } from "lucide-react";
-import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "@/components/composer";
 import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import {
@@ -27,6 +27,10 @@ import { modConversation, modMessage } from "@/shared/mod-views";
 import type { Bot, Conversation, EventItem, Item } from "@/shared/types";
 
 const SEPARATOR_GAP_MS = 15 * 60_000;
+/** Rows drawn when a chat opens: a few screens' worth. */
+const FIRST_ROWS = 80;
+/** Rows drawn each time the reader nears the top of what's drawn. */
+const MORE_ROWS = 120;
 const ACTIVITY_ICONS = new Set(["browser", "terminal", "file"]);
 
 type Row =
@@ -431,7 +435,7 @@ export function ConversationView({
   const bots = useStore((state) => state.bots);
   const workingIds = useStore((state) => state.working[conversation.id]);
   const scroller = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
+  const pinned = useRef<boolean>(true);
   const footers = useSlot("message.footer").length > 0;
 
   const members = conversation.botIds.flatMap(
@@ -452,12 +456,44 @@ export function ConversationView({
     [items]
   );
 
-  // Stick to the bottom while new messages arrive, unless the reader scrolled up.
+  // A chat opens on its latest rows; older ones are drawn as the reader
+  // scrolls up to them, like Messages loading history, so a long chat opens
+  // as fast as a short one. How many wait above is fixed once the messages
+  // arrive, so new ones at the bottom never push old ones off the top.
+  const undrawnAtOpen = useRef<number | null>(null);
+  if (undrawnAtOpen.current === null && items) {
+    undrawnAtOpen.current = Math.max(0, rows.length - FIRST_ROWS);
+  }
+  const [drawnAbove, setDrawnAbove] = useState(0);
+  const undrawn = Math.max(0, (undrawnAtOpen.current ?? 0) - drawnAbove);
+  /** The scroll position from the bottom to keep while older rows go in above. */
+  const keepFromBottom = useRef<number | null>(null);
+  const drawOlderNearTop = (element: HTMLElement) => {
+    if (undrawn > 0 && element.scrollTop < element.clientHeight) {
+      keepFromBottom.current = element.scrollHeight - element.scrollTop;
+      setDrawnAbove((drawn) => drawn + MORE_ROWS);
+    }
+  };
+
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element && pinned.current) {
+    if (!element) {
+      return;
+    }
+    if (keepFromBottom.current !== null) {
+      // Older rows went in above: what the reader was looking at stays put
+      // (the browser's scroll anchoring may have seen to it already).
+      const top = element.scrollHeight - keepFromBottom.current;
+      keepFromBottom.current = null;
+      if (Math.abs(element.scrollTop - top) > 1) {
+        element.scrollTop = top;
+      }
+    } else if (pinned.current) {
+      // Stick to the bottom while new messages arrive, unless the reader scrolled up.
       element.scrollTop = element.scrollHeight;
     }
+    // Rows too short to reach a screen above the reader: draw more.
+    drawOlderNearTop(element);
   });
   const directBotId =
     conversation.kind === "direct" ? (conversation.botIds[0] ?? null) : null;
@@ -484,6 +520,7 @@ export function ConversationView({
           pinned.current =
             element.scrollHeight - element.scrollTop - element.clientHeight <
             80;
+          drawOlderNearTop(element);
         }}
         ref={scroller}
       >
@@ -491,13 +528,13 @@ export function ConversationView({
           {items && items.length === 0 && typing.length === 0 && (
             <EmptyState conversation={conversation} members={members} />
           )}
-          {rows.map((row, index) => (
+          {rows.slice(undrawn).map((row, drawn) => (
             <TimelineRow
               directBotId={directBotId}
               footers={footers}
               key={row.key}
-              nextAuthor={authorOf(rows[index + 1])}
-              previousAuthor={authorOf(rows[index - 1])}
+              nextAuthor={authorOf(rows[undrawn + drawn + 1])}
+              previousAuthor={authorOf(rows[undrawn + drawn - 1])}
               quoted={
                 row.kind === "item" &&
                 row.item.kind === "user" &&
