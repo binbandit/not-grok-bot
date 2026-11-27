@@ -107,7 +107,7 @@ export function openStore(file: string, emit: Emit) {
     "DELETE FROM items WHERE id = ? AND conversation_id = ?"
   );
   const itemsDeleteConversation = db.prepare(
-    "DELETE FROM items WHERE conversation_id = ?"
+    "DELETE FROM items WHERE conversation_id = ? RETURNING id"
   );
   // Approvals, takeovers and streaming text that a previous session never finished.
   const itemsUnfinished = db.prepare(
@@ -203,8 +203,15 @@ export function openStore(file: string, emit: Emit) {
       }
       emit("items", { conversationId, upserts: [], removed: [...ids] });
     },
-    deleteConversation: (conversationId: string) =>
-      itemsDeleteConversation.run(conversationId),
+    /** Deletes every item in a chat, and says which, so a window showing it empties too. */
+    deleteConversation: (conversationId: string) => {
+      const removed = itemsDeleteConversation
+        .all(conversationId)
+        .map((row) => (row as { id: string }).id);
+      if (removed.length > 0) {
+        emit("items", { conversationId, upserts: [], removed });
+      }
+    },
     unfinished: () => itemsUnfinished.all().map((row) => parse<Item>(row)),
     search: (query: string) => {
       const escaped = query.replace(/[\\%_]/gu, (c) => `\\${c}`);

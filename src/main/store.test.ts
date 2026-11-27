@@ -38,3 +38,31 @@ test("thoughts don't use up the window of items a bot's history is built from", 
     "thoughts-4",
   ]);
 });
+
+test("deleting a chat's items says which ones went, so a window showing it empties too", () => {
+  const events: unknown[] = [];
+  const store = openStore(":memory:", (event, payload) => {
+    if (event === "items") {
+      events.push(payload);
+    }
+  });
+  for (const id of ["one", "two"]) {
+    store.items.put({
+      id,
+      conversationId: "c",
+      createdAt: 1,
+      kind: "user",
+      text: id,
+      attachments: [],
+    });
+  }
+  events.length = 0;
+  store.items.deleteConversation("c");
+  expect(store.items.list("c")).toEqual([]);
+  expect(events).toEqual([
+    { conversationId: "c", upserts: [], removed: ["one", "two"] },
+  ]);
+  // An empty chat has nothing to say.
+  store.items.deleteConversation("c");
+  expect(events).toHaveLength(1);
+});

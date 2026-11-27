@@ -156,7 +156,9 @@ export const actions = {
       if (!current) {
         return;
       }
-      const next = current.filter((item) => !removed.includes(item.id));
+      // A cleared chat takes all its items out at once, so look them up by id.
+      const gone = new Set(removed);
+      const next = current.filter((item) => !gone.has(item.id));
       for (const item of upserts) {
         const at = next.findIndex((existing) => existing.id === item.id);
         if (at === -1) {
