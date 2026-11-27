@@ -160,8 +160,11 @@ test("a task bot whose branch conflicts after another merges is asked to update 
     await expect(
       timeline.getByText("Updating its branch with main hit conflicts")
     ).toBeVisible();
-    // Once it has resolved, committed and reported, it's level with main and ready again.
-    await expect(page.getByText("Behind main by")).toHaveCount(0);
+    // Once it has resolved, committed and reported (four more model turns, slow on a busy machine),
+    // it's level with main and ready again.
+    await expect(page.getByText("Behind main by")).toHaveCount(0, {
+      timeout: 15_000,
+    });
     await expect(row(page, "say-howdy")).toContainText("Ready to merge");
 
     await mergeFromDetails(page);
