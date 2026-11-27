@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { DraftChangesView } from "@/components/draft-changes";
 import { BotAvatar, MarkGlyph } from "@/components/mark";
 import { Markdown } from "@/components/markdown";
@@ -36,7 +35,14 @@ import { api } from "@/lib/bridge";
 import { splitFences } from "@/lib/fences";
 import { bytes, thoughtFor } from "@/lib/format";
 import { isReading, readAloud, stopReading } from "@/lib/speech";
-import { actions, useAuthor, useBot, useStore } from "@/lib/store";
+import {
+  actions,
+  findBot,
+  useAuthor,
+  useBot,
+  useBotNames,
+  useStore,
+} from "@/lib/store";
 import { splitMentions } from "@/shared/mentions";
 import { modMessage } from "@/shared/mod-views";
 import type {
@@ -163,9 +169,7 @@ function Reaction({ emoji, side }: { emoji?: string; side: "left" | "right" }) {
 }
 
 function MentionText({ text }: { text: string }) {
-  const names = useStore(
-    useShallow((state) => state.bots.map((bot) => bot.name))
-  );
+  const names = useBotNames();
   return (
     <>
       {splitMentions(text, names).map((part) => (
@@ -426,7 +430,7 @@ function StatusPill({
 export function ApprovalCard({ item }: { item: ApprovalItem }) {
   const bot = useAuthor(item.botId);
   const project = useStore((state) => {
-    const projectId = state.bots.find(({ id }) => id === item.botId)?.projectId;
+    const projectId = findBot(state.bots, item.botId)?.projectId;
     return state.projects.find(({ id }) => id === projectId);
   });
   const pending = item.status === "pending";

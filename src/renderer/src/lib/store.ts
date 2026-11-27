@@ -1,7 +1,15 @@
 import { create } from "zustand";
 import { api, on } from "@/lib/bridge";
 import { chatBeside, chatOrder, sidebarChats } from "@/lib/chat-order";
-import type { Item, ScreenInfo, Snapshot, TerminalEntry } from "@/shared/types";
+import { groupBy, indexById, stableMap } from "@/lib/lookups";
+import type {
+  Bot,
+  FormerBot,
+  Item,
+  ScreenInfo,
+  Snapshot,
+  TerminalEntry,
+} from "@/shared/types";
 
 export type Modal =
   /** `tab`: a built-in SettingsTab, or a mod tab's key or title. */
@@ -281,14 +289,34 @@ export const useSelectedConversation = () =>
       ) ?? null
   );
 
+const botIndex = indexById<Bot>();
+const formerBotIndex = indexById<FormerBot>();
+const botNames = stableMap((bot: Bot) => bot.name);
+
+/** A bot by id, for selectors that run in every message or row. */
+export const findBot = (bots: Bot[], botId: string | null | undefined) =>
+  botId ? botIndex(bots).get(botId) : undefined;
+
 export const useBot = (botId: string | null | undefined) =>
-  useStore((state) => state.bots.find((bot) => bot.id === botId) ?? null);
+  useStore((state) => findBot(state.bots, botId) ?? null);
 
 /** Who wrote a message: a current bot, or one that has since been removed. */
 export const useAuthor = (botId: string | null | undefined) =>
   useStore(
     (state) =>
-      state.bots.find((bot) => bot.id === botId) ??
-      state.formerBots.find((bot) => bot.id === botId) ??
+      findBot(state.bots, botId) ??
+      (botId ? formerBotIndex(state.formerBots).get(botId) : undefined) ??
       null
   );
+
+const taskBotGroups = groupBy((bot: Bot) =>
+  bot.task ? bot.projectId : undefined
+);
+const NO_BOTS: Bot[] = [];
+
+/** A project's task bots, in team order. */
+export const useTaskBots = (projectId: string) =>
+  useStore((state) => taskBotGroups(state.bots).get(projectId) ?? NO_BOTS);
+
+/** The team's names, the same array until one of them changes (for @mentions). */
+export const useBotNames = () => useStore((state) => botNames(state.bots));

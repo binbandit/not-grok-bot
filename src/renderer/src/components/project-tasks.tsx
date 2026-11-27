@@ -1,11 +1,10 @@
 import { ChevronRight, CircleDashed } from "lucide-react";
 import type { ReactNode } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { GroupAvatar } from "@/components/mark";
 import { Chip, cx } from "@/components/ui";
 import type { ProjectChats } from "@/lib/chat-order";
 import { isCompact } from "@/lib/chat-order";
-import { actions, useStore } from "@/lib/store";
+import { actions, useStore, useTaskBots } from "@/lib/store";
 import { countTasks, describeCounts } from "@/shared/policy";
 import type { Conversation, Project, QueuedTask } from "@/shared/types";
 
@@ -18,11 +17,7 @@ const QUEUED_SHOWN = 5;
 
 /** "3 working · 1 ready · 2 queued" for a project, and its task bots' marks. */
 export function useTaskSummary(project: Project) {
-  const bots = useStore(
-    useShallow((state) =>
-      state.bots.filter((bot) => bot.projectId === project.id && bot.task)
-    )
-  );
+  const bots = useTaskBots(project.id);
   const counts = countTasks(
     bots.flatMap((bot) => bot.task ?? []),
     project

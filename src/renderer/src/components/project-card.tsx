@@ -11,7 +11,6 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar } from "@/components/mark";
 import { ChoiceSelect } from "@/components/models";
@@ -26,7 +25,7 @@ import {
   textareaClass,
 } from "@/components/ui";
 import { api } from "@/lib/bridge";
-import { actions, useStore } from "@/lib/store";
+import { actions, useTaskBots } from "@/lib/store";
 import type { ProjectPolicy } from "@/shared/policy";
 import {
   MAX_TASK_BOTS,
@@ -236,11 +235,7 @@ function RepoNotes({ project }: { project: Project }) {
 }
 
 function TaskBots({ project }: { project: Project }) {
-  const taskBots = useStore(
-    useShallow((state) =>
-      state.bots.filter((bot) => bot.projectId === project.id && bot.task)
-    )
-  );
+  const taskBots = useTaskBots(project.id);
   const queue = project.queue ?? [];
   const hidden = queue.length - QUEUED_SHOWN;
   return (
