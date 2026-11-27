@@ -1,4 +1,9 @@
-import type { IncomingHttpHeaders, IncomingMessage, Server } from "node:http";
+import type {
+  IncomingHttpHeaders,
+  IncomingMessage,
+  Server,
+  ServerResponse,
+} from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -16,14 +21,24 @@ const CHANGED_BOT = /\[(?<name>\S+)'s work changed after you approved it/u;
 const SEND_BACK = /send (?<name>\S+) back/iu;
 /** The gap between streamed words of reasoning, so "Thinking…" lasts long enough to see. */
 const REASONING_DELTA_MS = 120;
+/** A long Markdown answer of about 640 words, written a word every few milliseconds. */
+const LONG_REPLY_WORD_MS = 10;
+export const LONG_REPLY = Array.from(
+  { length: 12 },
+  (_, i) =>
+    `### Step ${i + 1}\n\nReading the **failing test** in \`src/feature-${i}.ts\`, then checking the fix against the rest of the suite before it goes to review. The change keeps the public API the same and only touches the parser.\n\n- Update the parser\n- Add a focused test\n- Run \`bun test\` again\n\n\`\`\`ts\nexport function parse${i}(input: string) {\n  return input.trim().split("\\n");\n}\n\`\`\`\n`
+).join("\n");
 
 type Message = {
   role: string;
   content?: string | { type: string; text?: string }[] | null;
 };
 type Reply =
-  /** `thoughts` streams first as reasoning, the way reasoning models send it. */
-  | { text: string; thoughts?: string }
+  /**
+   * `thoughts` streams first as reasoning, the way reasoning models send it.
+   * `wordMs` spaces out the words, like a model writing a long answer.
+   */
+  | { text: string; thoughts?: string; wordMs?: number }
   /** `delayMs` holds the reply back, like a slow model. */
   | { tool: string; args: Record<string, unknown>; delayMs?: number }
   /** Starts answering and never finishes, like a long turn. */
@@ -373,6 +388,10 @@ function reply(messages: Message[]): Reply {
   if (last.includes("The app closed while you were in the middle")) {
     return { text: "Back on it." };
   }
+  // Several bots writing at once, for the UI benchmark (ui.bench.ts).
+  if (last.includes("Stream a long reply")) {
+    return { text: LONG_REPLY, wordMs: LONG_REPLY_WORD_MS };
+  }
   const stepped = stepByStep(last, step);
   if (stepped) {
     return stepped;
@@ -454,6 +473,26 @@ function reply(messages: Message[]): Reply {
 
 const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
   `data: ${JSON.stringify({ id: "mock", object: "chat.completion.chunk", created: 0, model: "mock-model", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+
+/** A text reply word by word: reasoning first, in reasoning_content (as DeepSeek, vLLM and LiteLLM send it), then the answer. */
+async function streamText(
+  response: ServerResponse,
+  answer: Extract<Reply, { text: string }>
+) {
+  for (const word of answer.thoughts?.split(AFTER_SPACE) ?? []) {
+    response.write(chunk({ role: "assistant", reasoning_content: word }));
+    // biome-ignore lint/performance/noAwaitInLoops: streams one word at a time.
+    await sleep(REASONING_DELTA_MS);
+  }
+  for (const word of answer.text.split(AFTER_SPACE)) {
+    response.write(chunk({ role: "assistant", content: word }));
+    if (answer.wordMs) {
+      // biome-ignore lint/performance/noAwaitInLoops: streams one word at a time.
+      await sleep(answer.wordMs);
+    }
+  }
+  response.write(chunk({}, "stop"));
+}
 
 async function body(request: IncomingMessage) {
   const parts: Buffer[] = [];
@@ -557,16 +596,7 @@ export async function startMockGateway(): Promise<{
       return;
     }
     if ("text" in answer) {
-      // Reasoning first, in reasoning_content (as DeepSeek, vLLM and LiteLLM send it).
-      for (const word of answer.thoughts?.split(AFTER_SPACE) ?? []) {
-        response.write(chunk({ role: "assistant", reasoning_content: word }));
-        // biome-ignore lint/performance/noAwaitInLoops: streams one word at a time.
-        await sleep(REASONING_DELTA_MS);
-      }
-      for (const word of answer.text.split(AFTER_SPACE)) {
-        response.write(chunk({ role: "assistant", content: word }));
-      }
-      response.write(chunk({}, "stop"));
+      await streamText(response, answer);
     } else {
       await sleep(answer.delayMs ?? 0);
       response.write(

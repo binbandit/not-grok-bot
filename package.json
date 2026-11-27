@@ -6,6 +6,7 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
+    "bench": "bun run build && playwright test -c playwright.bench.config.ts",
     "build": "electron-vite build && bun run build:cli",
     "build:cli": "bun scripts/build-cli.ts",
     "check": "ultracite check",
@@ -17,7 +18,7 @@
     "gate": "bun run check && bun run typecheck && bun run test && bun run e2e",
     "start": "electron-vite preview",
     "test": "bun test --timeout 30000 --tsconfig-override tsconfig.node.json src",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.cli.json"
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.bench.json"
   },
   "dependencies": {
     "@ai-sdk/mcp": "2.0.104",

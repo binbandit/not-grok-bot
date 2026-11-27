@@ -102,13 +102,24 @@ export async function launchApp({
     dataDir,
     /** The app's home folder (NGB_HOME): AGENTS.md, theme.css, mods/. */
     home,
-    /** Quits and opens the app again on the same profile. `crash` kills it instead, the way a crash or power loss would. */
-    async restart({ crash = false }: { crash?: boolean } = {}) {
+    /**
+     * Quits and opens the app again on the same profile. `crash` kills it
+     * instead, the way a crash or power loss would. `whileClosed` runs in
+     * between, to change the profile on disk.
+     */
+    async restart({
+      crash = false,
+      whileClosed,
+    }: {
+      crash?: boolean;
+      whileClosed?: () => void;
+    } = {}) {
       if (crash) {
         session.app.process().kill("SIGKILL");
       } else {
         await session.app.close();
       }
+      whileClosed?.();
       session = await start();
       return session;
     },

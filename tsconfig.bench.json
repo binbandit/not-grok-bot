@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node"]
+  },
+  // The UI benchmark runs much of its code in the window, so it gets the DOM.
+  "include": ["e2e/*.bench.ts", "e2e/bench-*.ts", "playwright.bench.config.ts"]
+}

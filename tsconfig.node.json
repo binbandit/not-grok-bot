@@ -16,5 +16,6 @@
     "src/renderer/src/**/*.test.ts",
     "e2e",
     "playwright.config.ts"
-  ]
+  ],
+  "exclude": ["e2e/*.bench.ts", "e2e/bench-*.ts"]
 }
