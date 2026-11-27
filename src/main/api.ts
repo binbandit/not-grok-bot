@@ -241,9 +241,14 @@ export function createApi(
 
     updateConversation: (id, patch) => {
       const conversation = store.conversations.get(id);
-      if (conversation) {
-        store.conversations.put({ ...conversation, ...patch });
+      if (!conversation) {
+        return;
       }
+      const updated = { ...conversation, ...patch };
+      if (patch.pinned !== undefined && patch.pinned !== conversation.pinned) {
+        updated.pinnedAt = patch.pinned ? Date.now() : undefined;
+      }
+      store.conversations.put(updated);
     },
 
     deleteConversation: (id) => {

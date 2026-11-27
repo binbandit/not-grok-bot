@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PausedBanner } from "@/components/always-on";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar } from "@/components/mark";
+import type { MenuEntry } from "@/components/menu";
 import { openMenu } from "@/components/menu";
 import { replaceable, Slot } from "@/components/mod-ui";
 import { ProjectTasks, useTaskSummary } from "@/components/project-tasks";
@@ -31,6 +32,8 @@ import { stageLabel } from "@/shared/policy";
 import type { Bot, Conversation, Project, SearchResult } from "@/shared/types";
 
 const WHITESPACE = /\s+/u;
+/** A pinned chat's mark, big enough to spot at a glance, three to a row. */
+const PIN_SIZE = 60;
 
 export function conversationTitle(conversation: Conversation, bots: Bot[]) {
   if (conversation.name) {
@@ -78,6 +81,71 @@ const chipFor = (bot: Bot, project: Project | undefined) => {
   return stageLabel(bot.task, project);
 };
 
+/**
+ * A chat's right-click menu, the same in the list and in the pins. Task bots
+ * come and go with their task, so they aren't pinned.
+ */
+function openChatMenu(
+  event: React.MouseEvent,
+  conversation: Conversation,
+  title: string,
+  pinnable: boolean
+) {
+  const pin: MenuEntry[] = pinnable
+    ? [
+        {
+          label: conversation.pinned ? "Unpin" : "Pin",
+          icon: conversation.pinned ? <PinOff size={15} /> : <Pin size={15} />,
+          onSelect: () =>
+            void api.updateConversation(conversation.id, {
+              pinned: !conversation.pinned,
+            }),
+        },
+      ]
+    : [];
+  openMenu(event, [
+    ...pin,
+    {
+      label: conversation.unread ? "Mark as read" : "Mark as unread",
+      icon: conversation.unread ? (
+        <MessageCircle size={15} />
+      ) : (
+        <CircleDot size={15} />
+      ),
+      onSelect: () =>
+        void api.updateConversation(conversation.id, {
+          unread: !conversation.unread,
+        }),
+    },
+    {
+      label: "Export chat…",
+      icon: <FileDown size={15} />,
+      onSelect: () => void exportChat(conversation.id),
+    },
+    { separator: true },
+    {
+      label:
+        conversation.kind === "group" ? "Delete group" : "Clear conversation",
+      icon: <Trash2 size={15} />,
+      danger: true,
+      onSelect: async () => {
+        const group = conversation.kind === "group";
+        const confirmed = await confirmDialog({
+          title: group ? "Delete Conversation?" : "Clear Conversation?",
+          message: group
+            ? `The group "${title}" and its messages will be deleted.`
+            : `Your messages with ${title} will be deleted. The bot stays on your team.`,
+          confirmLabel: group ? "Delete" : "Clear",
+          danger: true,
+        });
+        if (confirmed) {
+          await api.deleteConversation(conversation.id);
+        }
+      },
+    },
+  ]);
+}
+
 function BuiltInConversationRow({
   conversation,
   selected,
@@ -104,54 +172,7 @@ function BuiltInConversationRow({
     conversation.kind === "direct" && first ? chipFor(first, project) : "";
 
   const menu = (event: React.MouseEvent) =>
-    openMenu(event, [
-      {
-        label: conversation.pinned ? "Unpin" : "Pin",
-        icon: conversation.pinned ? <PinOff size={15} /> : <Pin size={15} />,
-        onSelect: () =>
-          void api.updateConversation(conversation.id, {
-            pinned: !conversation.pinned,
-          }),
-      },
-      {
-        label: conversation.unread ? "Mark as read" : "Mark as unread",
-        icon: conversation.unread ? (
-          <MessageCircle size={15} />
-        ) : (
-          <CircleDot size={15} />
-        ),
-        onSelect: () =>
-          void api.updateConversation(conversation.id, {
-            unread: !conversation.unread,
-          }),
-      },
-      {
-        label: "Export chat…",
-        icon: <FileDown size={15} />,
-        onSelect: () => void exportChat(conversation.id),
-      },
-      { separator: true },
-      {
-        label:
-          conversation.kind === "group" ? "Delete group" : "Clear conversation",
-        icon: <Trash2 size={15} />,
-        danger: true,
-        onSelect: async () => {
-          const group = conversation.kind === "group";
-          const confirmed = await confirmDialog({
-            title: group ? "Delete Conversation?" : "Clear Conversation?",
-            message: group
-              ? `The group "${title}" and its messages will be deleted.`
-              : `Your messages with ${title} will be deleted. The bot stays on your team.`,
-            confirmLabel: group ? "Delete" : "Clear",
-            danger: true,
-          });
-          if (confirmed) {
-            await api.deleteConversation(conversation.id);
-          }
-        },
-      },
-    ]);
+    openChatMenu(event, conversation, title, !first?.task);
 
   return (
     <button
@@ -188,23 +209,32 @@ function BuiltInConversationRow({
       )}
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
-          <span
-            className={cx(
-              "truncate text-[14px]",
-              // Beside a job title, the name keeps most of the room; alone it takes what's free.
-              nested || !chip ? "min-w-0" : "max-w-[70%] shrink-0",
-              conversation.unread ? "font-semibold" : "font-medium"
-            )}
-          >
-            {title}
+          {/*
+           * One line of the name (14px at 1.5). A job title shows only with
+           * room to read it: when the name leaves it less than 72px it wraps
+           * onto the clipped second line, rather than shrinking to "Hel…".
+           */}
+          <span className="flex h-[21px] min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden">
+            <span
+              className={cx(
+                "min-w-0 truncate text-[14px]",
+                conversation.unread ? "font-semibold" : "font-medium"
+              )}
+            >
+              {title}
+            </span>
+            {chip && !first?.task ? (
+              <span className="flex min-w-0 flex-[1_0_72px]">
+                <Chip>{chip}</Chip>
+              </span>
+            ) : null}
           </span>
-          {chip ? (
-            <Chip className={first?.task ? "ml-auto shrink-0" : undefined}>
-              {chip}
-            </Chip>
+          {/* A task bot's stage always shows. */}
+          {chip && first?.task ? (
+            <Chip className="shrink-0">{chip}</Chip>
           ) : null}
           {nested ? null : (
-            <span className="text-fg-3 ml-auto shrink-0 pl-1 text-[11.5px]">
+            <span className="text-fg-3 shrink-0 pl-1 text-[11.5px]">
               {listTime(conversation.updatedAt)}
             </span>
           )}
@@ -224,6 +254,77 @@ function BuiltInConversationRow({
 const ConversationRow = replaceable(
   "sidebar.row",
   BuiltInConversationRow,
+  ({ conversation, selected }, { bots }) => ({
+    conversation: modConversation(conversation, bots),
+    selected,
+  })
+);
+
+/** A pinned chat: a big mark with its name underneath, in a row of three at the top. */
+function BuiltInPinnedChat({
+  conversation,
+  selected,
+}: {
+  conversation: Conversation;
+  selected: boolean;
+}) {
+  const bots = useStore((state) => state.bots);
+  const working = useStore(
+    (state) => (state.working[conversation.id]?.length ?? 0) > 0
+  );
+  const members = conversation.botIds.flatMap(
+    (id) => bots.find((bot) => bot.id === id) ?? []
+  );
+  const [first] = members;
+  const title = conversationTitle(conversation, bots);
+
+  return (
+    <button
+      aria-current={selected || undefined}
+      className={cx(
+        "mark-host flex min-w-0 flex-col items-center gap-2 rounded-2xl px-1.5 pt-3 pb-2.5 transition",
+        selected ? "bg-surface" : "hover:bg-surface/60"
+      )}
+      data-conversation={conversation.id}
+      onClick={() => void actions.select(conversation.id)}
+      onContextMenu={(event) =>
+        openChatMenu(event, conversation, title, !first?.task)
+      }
+      type="button"
+    >
+      <span className="relative">
+        {/* Unread shows beside the mark, as in Messages, so the name stays centered. */}
+        {conversation.unread ? (
+          <span className="bg-link absolute top-1 -left-3.5 size-2.5 rounded-full" />
+        ) : null}
+        {conversation.kind === "group" ? (
+          <GroupAvatar
+            active={working}
+            members={members}
+            react={selected}
+            size={PIN_SIZE}
+          />
+        ) : (
+          first && (
+            <BotAvatar
+              active={working}
+              mark={first.mark}
+              react={selected}
+              size={PIN_SIZE}
+            />
+          )
+        )}
+      </span>
+      <span className="line-clamp-2 w-full text-center text-[12.5px] leading-[1.3] break-words">
+        {title}
+      </span>
+    </button>
+  );
+}
+
+const PinnedChat = replaceable(
+  "sidebar.pin",
+  BuiltInPinnedChat,
   ({ conversation, selected }, { bots }) => ({
     conversation: modConversation(conversation, bots),
     selected,
@@ -464,7 +565,20 @@ export function Sidebar() {
         <SearchPanel />
       ) : (
         <nav className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3">
-          {lists.chats.length === 0 && projects.length === 0 ? (
+          {lists.pinned.length > 0 ? (
+            <div className="grid grid-cols-3 gap-1 pb-2" data-testid="pins">
+              {lists.pinned.map((conversation) => (
+                <PinnedChat
+                  conversation={conversation}
+                  key={conversation.id}
+                  selected={conversation.id === selectedId}
+                />
+              ))}
+            </div>
+          ) : null}
+          {lists.pinned.length === 0 &&
+          lists.chats.length === 0 &&
+          projects.length === 0 ? (
             <div className="text-fg-3 px-6 py-16 text-center text-[13px]">
               No conversations yet.
               <br />

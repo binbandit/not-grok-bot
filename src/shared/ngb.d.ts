@@ -465,6 +465,7 @@ export type UiSlotOptions<N extends keyof UiSlots> = N extends
 /** Built-in pieces a mod can swap for its own, and what each is handed. */
 export type UiReplaceable = {
   "sidebar.row": { conversation: ModConversation; selected: boolean };
+  "sidebar.pin": { conversation: ModConversation; selected: boolean };
   "chat.header": { conversation: ModConversation };
   "chat.empty": { conversation: ModConversation };
   "message.bot": { message: ModMessage };

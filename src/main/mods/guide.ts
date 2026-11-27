@@ -33,6 +33,8 @@ const SLOT_PLACES: Record<keyof UiSlots, string> = {
 /** The pieces ngb.replace takes, for the guide. */
 const REPLACEABLE_PIECES: Record<keyof UiReplaceable, string> = {
   "sidebar.row": "a chat in the sidebar (`conversation`, `selected`)",
+  "sidebar.pin":
+    "a pinned chat at the top of the sidebar (`conversation`, `selected`)",
   "chat.header": "the bar above a chat (`conversation`)",
   "chat.empty": "a chat with no messages yet (`conversation`)",
   "message.bot": "a bot's message bubble (`message`)",

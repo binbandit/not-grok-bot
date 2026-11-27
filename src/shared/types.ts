@@ -193,6 +193,8 @@ export type Conversation = {
   name: string | null;
   botIds: string[];
   pinned: boolean;
+  /** When it was pinned: pins keep that order at the top of the sidebar, whatever's newest. */
+  pinnedAt?: number;
   unread: boolean;
   preview: string;
   updatedAt: number;

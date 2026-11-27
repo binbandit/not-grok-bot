@@ -33,6 +33,7 @@ export const TAB_SLOTS: readonly SlotName[] = [
 
 const REPLACEABLE: Record<ReplaceableName, true> = {
   "sidebar.row": true,
+  "sidebar.pin": true,
   "chat.header": true,
   "chat.empty": true,
   "message.bot": true,

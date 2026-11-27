@@ -8,22 +8,34 @@ export type ProjectChats = {
   teammates: Conversation[];
 };
 
-/** What the sidebar lists: each repo's chief, task bots and teammates, then every other chat. */
-export type SidebarChats = { projects: ProjectChats[]; chats: Conversation[] };
+/** What the sidebar lists: pinned chats, each repo's chief, task bots and teammates, then every other chat. */
+export type SidebarChats = {
+  pinned: Conversation[];
+  projects: ProjectChats[];
+  chats: Conversation[];
+};
 
-/** Groups chats the way the sidebar shows them. Chats outside projects go pinned first, then newest first. */
+/**
+ * Groups chats the way the sidebar shows them. Pinned chats sit at the top in
+ * the order they were pinned, out of their usual place; the rest go newest first.
+ */
 export function sidebarChats({
   conversations,
   bots,
   projects,
 }: Pick<Snapshot, "conversations" | "bots" | "projects">): SidebarChats {
-  const byId = new Map(conversations.map((chat) => [chat.id, chat]));
+  const byId = new Map(
+    conversations.filter((chat) => !chat.pinned).map((chat) => [chat.id, chat])
+  );
   const direct = (botId: string) => byId.get(`dm:${botId}`);
   // Project bots live in their repo's section, so they're left out of the rest.
   const inProjects = new Set(
     bots.filter((bot) => bot.projectId).map((bot) => `dm:${bot.id}`)
   );
   return {
+    pinned: conversations
+      .filter((chat) => chat.pinned)
+      .sort((a, b) => (a.pinnedAt ?? 0) - (b.pinnedAt ?? 0)),
     projects: projects.map((project) => ({
       project,
       chief: direct(project.chiefBotId) ?? null,
@@ -39,12 +51,9 @@ export function sidebarChats({
         )
         .flatMap((bot) => direct(bot.id) ?? []),
     })),
-    chats: conversations
+    chats: [...byId.values()]
       .filter((chat) => !inProjects.has(chat.id))
-      .sort(
-        (a, b) =>
-          Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt
-      ),
+      .sort((a, b) => b.updatedAt - a.updatedAt),
   };
 }
 
@@ -61,11 +70,12 @@ export const isCompact = ({ project, tasks }: ProjectChats) =>
  * summary that isn't `expanded`.
  */
 export function chatOrder(
-  { projects, chats }: SidebarChats,
+  { pinned, projects, chats }: SidebarChats,
   collapsed: readonly string[],
   expanded: readonly string[] = []
 ): Conversation[] {
   return [
+    ...pinned,
     ...projects.flatMap((project) => {
       if (collapsed.includes(project.project.id)) {
         return [];
