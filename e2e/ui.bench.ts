@@ -488,8 +488,42 @@ async function screenshots(page: Page, profile: BenchProfile) {
   if (!atlas) {
     return;
   }
-  const shot = (name: string) =>
-    page.screenshot({ path: join(dir, `${name}.png`) });
+  const shot = async (name: string) => {
+    // No hover or focus ring left over from the clicks that got here.
+    await page.mouse.move(700, 30);
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    });
+    await settle(page, 200);
+    await page.screenshot({ path: join(dir, `${name}.png`) });
+    // Where each message on screen sits, to tell a layout change from a raster one.
+    const layout = await page.evaluate(() => {
+      const timeline = document.querySelector('[data-testid="timeline"]');
+      const box = timeline?.getBoundingClientRect();
+      return {
+        scrollTop: timeline?.scrollTop,
+        messages: [...document.querySelectorAll("[data-item-id]")].flatMap(
+          (element) => {
+            const rect = element.getBoundingClientRect();
+            return box && rect.bottom > box.top && rect.top < box.bottom
+              ? [
+                  [
+                    element.getAttribute("data-item-id"),
+                    rect.top - box.top,
+                    rect.left,
+                    rect.width,
+                    rect.height,
+                  ],
+                ]
+              : [];
+          }
+        ),
+      };
+    });
+    writeFileSync(join(dir, `${name}.json`), JSON.stringify(layout));
+  };
   await repeat(2, async (run) => {
     const theme = run === 0 ? "light" : "dark";
     await page.emulateMedia({ colorScheme: theme });
@@ -533,7 +567,8 @@ async function screenshots(page: Page, profile: BenchProfile) {
 test("the UI stays fast with a big team", async () => {
   test.setTimeout(15 * 60_000);
   const repos = Array.from({ length: 8 }, () => scratchRepo().repo);
-  const launched = await launchApp();
+  // In sRGB whatever display the window lands on, so screenshots compare across runs.
+  const launched = await launchApp({ args: ["--force-color-profile=srgb"] });
   const results: Record<string, unknown> = { label };
   try {
     await onboard(launched.page, launched.gateway.url);

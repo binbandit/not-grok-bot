@@ -53,14 +53,17 @@ const CONNECTED = /Connected · replied “ready”/u;
 /**
  * Launches the built app with a throwaway profile and home folder, pointed at a
  * scripted gateway. `env` adds to its environment (NGB_HOME picks another home);
- * `path` puts more folders of fakes on its PATH, after the plan CLIs' (a fake gh, say).
+ * `path` puts more folders of fakes on its PATH, after the plan CLIs' (a fake gh, say);
+ * `args` go to Electron (Chromium switches, say).
  */
 export async function launchApp({
   env = {},
   path = [],
+  args = [],
 }: {
   env?: Record<string, string>;
   path?: string[];
+  args?: string[];
 } = {}) {
   const gateway = await startMockGateway();
   const dataDir = mkdtempSync(join(tmpdir(), "ngb-e2e-"));
@@ -79,7 +82,7 @@ export async function launchApp({
   installSignedOutGh(signedOut);
   const start = async () => {
     const app = await electron.launch({
-      args: ["."],
+      args: [".", ...args],
       // NGB_BACKGROUND keeps test windows from taking focus away from whoever is using the Mac.
       env: {
         ...process.env,
