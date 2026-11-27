@@ -11,11 +11,6 @@ import type {
   SDKRateLimitInfo,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import {
-  createSdkMcpServer,
-  query,
-  tool as sdkTool,
-} from "@anthropic-ai/claude-agent-sdk";
 import type { ToolSet } from "ai";
 import { shell } from "electron";
 import { z } from "zod";
@@ -83,6 +78,12 @@ const planEnv = () =>
 const isEffort = (level: string): level is Effort =>
   EFFORTS.some((effort) => effort === level);
 
+/**
+ * Claude Code's SDK takes a good 60 ms to load, so it loads with the first
+ * thing that thinks with Claude rather than holding up the app's start.
+ */
+const claudeSdk = () => import("@anthropic-ai/claude-agent-sdk");
+
 /** A JSON Schema object as the zod shape the SDK's `tool()` takes. */
 function zodShape(schema: Awaited<ReturnType<typeof inputJsonSchema>>) {
   const parsed = z.fromJSONSchema(schema);
@@ -100,6 +101,7 @@ async function botServer(
   signal: AbortSignal,
   onCalled: (name: string) => void
 ) {
+  const { createSdkMcpServer, tool: sdkTool } = await claudeSdk();
   const definitions = await Promise.all(
     Object.entries(tools).map(async ([name, botTool]) =>
       sdkTool(
@@ -262,6 +264,7 @@ const asProviderModel = (info: ModelInfo): ProviderModel => ({
 
 /** The models the plan offers, with the efforts each takes. They come with Claude Code's handshake, so no prompt is sent. */
 async function planModels(): Promise<ProviderModel[]> {
+  const { query } = await claudeSdk();
   const controller = new AbortController();
   const probe = query({
     prompt: silence(controller.signal),
@@ -340,6 +343,7 @@ export function createClaudeEngine() {
       const server = await botServer(request.tools, request.signal, (name) => {
         waitingOnHuman ||= request.endsTurn.includes(name);
       });
+      const { query } = await claudeSdk();
       // A Stop during that await has already fired, so the listener below
       // would never hear it and the query would start anyway.
       request.signal.throwIfAborted();
@@ -398,6 +402,7 @@ export function createClaudeEngine() {
     },
 
     async complete({ model, instructions, prompt }) {
+      const { query } = await claudeSdk();
       let answer = "";
       const failures = watchFailures();
       for await (const message of query({

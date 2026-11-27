@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
+  CopilotClient,
   CreateSessionOptions,
   GetAuthStatusResponse,
   Model,
@@ -10,7 +11,6 @@ import type {
   Tool,
   ToolResultObject,
 } from "@microsoft/copilot-sdk";
-import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
 import { shell } from "electron";
 import type { ToolOutcome } from "@/agent/engines/bridge";
 import {
@@ -306,15 +306,19 @@ function explained(error: unknown) {
   });
 }
 
+/** The Copilot SDK loads with the first thing that thinks with Copilot, not with the app. */
+const copilotSdk = () => import("@microsoft/copilot-sdk");
+type CopilotSdk = Awaited<ReturnType<typeof copilotSdk>>;
+
 export function createCopilotEngine(home: string, version: string) {
   let client: CopilotClient | null = null;
 
   /** The runtime for this Mac's Copilot CLI, started (and its home made) on first use. */
-  function clientFor(path: string) {
+  function clientFor(sdk: CopilotSdk, path: string) {
     mkdirSync(home, { recursive: true });
-    return new CopilotClient({
+    return new sdk.CopilotClient({
       mode: "empty",
-      runtime: RuntimeConnection.forSpawnedStdio({
+      runtime: sdk.RuntimeConnection.forSpawnedStdio({
         path,
         baseDirectory: home,
         workingDirectory: home,
@@ -347,6 +351,8 @@ export function createCopilotEngine(home: string, version: string) {
     if (!path) {
       throw new Error(NOT_INSTALLED);
     }
+    // Loaded before looking at `client`, so two connects at once share one runtime.
+    const sdk = await copilotSdk();
     const known = client;
     if (
       known &&
@@ -360,7 +366,7 @@ export function createCopilotEngine(home: string, version: string) {
     if (known) {
       drop(known);
     }
-    client ??= clientFor(path);
+    client ??= clientFor(sdk, path);
     const fresh = client;
     try {
       await fresh.ping();

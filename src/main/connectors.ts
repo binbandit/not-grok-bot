@@ -1,6 +1,4 @@
 import type { MCPClient } from "@ai-sdk/mcp";
-import { createMCPClient } from "@ai-sdk/mcp";
-import { StdioMCPTransport } from "@ai-sdk/mcp/mcp-stdio";
 import type { ToolSet } from "ai";
 import type { ConnectorDraft } from "@/shared/api";
 import type { Bot, Connector } from "@/shared/types";
@@ -18,7 +16,9 @@ const slug = (name: string) =>
     .replace(/^_|_$/gu, "")
     .slice(0, 24) || "connector";
 
-function connect(connector: ConnectorDraft): Promise<MCPClient> {
+/** Connects to an MCP server. The client loads with the first connector a bot uses, not with the app. */
+async function connect(connector: ConnectorDraft): Promise<MCPClient> {
+  const { createMCPClient } = await import("@ai-sdk/mcp");
   if (connector.kind === "http") {
     return createMCPClient({
       transport: {
@@ -29,6 +29,7 @@ function connect(connector: ConnectorDraft): Promise<MCPClient> {
       },
     });
   }
+  const { StdioMCPTransport } = await import("@ai-sdk/mcp/mcp-stdio");
   return createMCPClient({
     transport: new StdioMCPTransport({
       command: connector.command,
