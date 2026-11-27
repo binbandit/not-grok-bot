@@ -12,11 +12,13 @@ import { scratchRepo } from "./project-helpers";
 // How the app feels with a big team: launch, switching chats, a 2,000-message
 // chat, typing, several bots streaming at once, Settings and details. Run with
 // `bun run bench`. BENCH_LABEL names the results file in bench-results/,
-// BENCH_STREAMERS says how many bots stream at once (6),
+// BENCH_STREAMERS says how many bots stream at once (6), BENCH_LAUNCHES how
+// many fresh launches to time (3),
 // BENCH_SHOTS=1 also saves the main screens in light and dark, and
 // BENCH_TRACE=1 or BENCH_PROFILE=1 add where the main thread's time went.
 
-const LAUNCHES = 3;
+/** Fresh launches to time (BENCH_LAUNCHES). */
+const LAUNCHES = Number(process.env.BENCH_LAUNCHES ?? 3);
 const SWITCHES = 12;
 const OPENS = 4;
 const TYPED = "Can you look at the failing build on main and fix it";
