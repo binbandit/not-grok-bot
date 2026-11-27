@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ElectronApplication, Page } from "@playwright/test";
@@ -28,6 +35,16 @@ export function scratchRepo() {
   return { repo, git };
 }
 
+/** Whether this made the folder, so the caller holds what it stands for. */
+function tryMkdir(path: string) {
+  try {
+    mkdirSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * A scratch repo whose origin is a bare repo standing in for GitHub, with
  * e2e/fake-gh as its `gh`. `launch` goes to launchApp; `github` reads and changes
@@ -43,6 +60,22 @@ export function githubRepo() {
   const initial: FakeGitHub = { origin, prs: [], checks: {}, calls: [] };
   writeFileSync(state, JSON.stringify(initial));
   const read = () => JSON.parse(readFileSync(state, "utf8")) as FakeGitHub;
+  /** Changes it in turn with the app's gh calls, landing whole, the way e2e/fake-gh/gh.ts does. */
+  const update = (patch: (current: FakeGitHub) => void) => {
+    const lock = `${state}.lock`;
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    while (!tryMkdir(lock)) {
+      Atomics.wait(pause, 0, 0, 5);
+    }
+    try {
+      const current = read();
+      patch(current);
+      writeFileSync(`${state}.tmp`, JSON.stringify(current));
+      renameSync(`${state}.tmp`, state);
+    } finally {
+      rmSync(lock, { recursive: true, force: true });
+    }
+  };
   return {
     ...scratch,
     origin,
@@ -53,11 +86,7 @@ export function githubRepo() {
     },
     github: {
       read,
-      change(patch: (current: FakeGitHub) => void) {
-        const current = read();
-        patch(current);
-        writeFileSync(state, JSON.stringify(current));
-      },
+      change: update,
       /** A file's contents on origin's main. */
       onMain: (file: string) =>
         execFileSync("git", ["--git-dir", origin, "show", `main:${file}`], {

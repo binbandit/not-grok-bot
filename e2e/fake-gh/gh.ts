@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 
 // A stand-in for the GitHub CLI in the e2e tests, backed by a bare repo as
 // origin and a JSON file the test reads and changes (FAKE_GH_STATE). It
@@ -46,9 +53,44 @@ export type FakeRun = {
 const URL_BASE = "https://github.com/acme/demo/pull/";
 
 const stateFile = process.env.FAKE_GH_STATE ?? "";
+/** A lock older than this was left by a call that died holding it. */
+const STALE_LOCK_MS = 10_000;
 const read = () => JSON.parse(readFileSync(stateFile, "utf8")) as FakeGitHub;
-const write = (state: FakeGitHub) =>
-  writeFileSync(stateFile, JSON.stringify(state, null, 2));
+/** Lands whole: renamed into place, so a reader never sees half a file. */
+function write(state: FakeGitHub) {
+  const temp = `${stateFile}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(state, null, 2));
+  renameSync(temp, stateFile);
+}
+
+/**
+ * The app runs gh calls at once and each one rewrites the state, so they take
+ * turns: one that read before another wrote would undo it (a merge, a check).
+ * The test's changes take the same turn (project-helpers.ts).
+ */
+function takeTurn() {
+  const lock = `${stateFile}.lock`;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  while (!tryMkdir(lock)) {
+    const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+    if (since !== undefined && Date.now() - since > STALE_LOCK_MS) {
+      rmSync(lock, { recursive: true, force: true });
+    }
+    Atomics.wait(pause, 0, 0, 5);
+  }
+  process.on("exit", () => rmSync(lock, { recursive: true, force: true }));
+}
+
+/** Whether this made the folder, so this call holds what it stands for. */
+function tryMkdir(path: string) {
+  try {
+    mkdirSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const flag = (args: string[], name: string) =>
   args.includes(name) ? (args[args.indexOf(name) + 1] ?? "") : "";
 /** `-f key=value` and `-F key=value` pairs, as gh api takes them. */
@@ -90,6 +132,7 @@ if (!stateFile) {
     "You are not logged into any GitHub hosts. To log in, run: gh auth login"
   );
 }
+takeTurn();
 const github = read();
 const argv = process.argv.slice(2);
 github.calls.push(argv);
