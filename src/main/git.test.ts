@@ -354,6 +354,14 @@ esac
       checks: "pending",
     });
     writeFileSync(committed, "2020-01-01T00:00:00Z");
+    // Committed long ago but pushed (and approved) just now: the grace counts from the approval.
+    expect(await pullRequestChecks(scratch, url, "a1b2", Date.now())).toEqual({
+      head: "a1b2",
+      checks: "pending",
+    });
+    expect(
+      await pullRequestChecks(scratch, url, "a1b2", Date.now() - 10 * 60_000)
+    ).toEqual({ head: "a1b2", checks: "pass" });
     // The checks asked about are the approved commit's, whatever the head is now.
     const asked = readFileSync(calls, "utf8").trim().split("\n").at(-1);
     expect(asked).toContain("owner=acme");

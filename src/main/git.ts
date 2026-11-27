@@ -436,12 +436,17 @@ const ROLLUP: Record<string, ChecksState> = {
  * Where the checks stand for one commit of a pull request (the one the chief
  * approved), as GitHub rolls them up, along with the pull request's head right
  * now. A commit without any checks passes, as it would on GitHub, once its CI
- * has had a couple of minutes to start. Null when gh can't tell.
+ * has had a couple of minutes to start. Those count from `approvedAt` when
+ * that's later than the commit: approving needed the commit to be the pull
+ * request's head, so it had been pushed by then, whereas a commit made long
+ * before its push has a commit time that says nothing about when CI began.
+ * Null when gh can't tell.
  */
 export async function pullRequestChecks(
   cwd: string,
   url: string,
-  sha: string
+  sha: string,
+  approvedAt = 0
 ): Promise<{ head: string; checks: ChecksState } | null> {
   const parts = PR_URL.exec(url)?.groups;
   if (!parts) {
@@ -487,7 +492,8 @@ export async function pullRequestChecks(
       // Anything GitHub adds later reads as still pending, never as passing.
       return { head, checks: ROLLUP[state] ?? "pending" };
     }
-    const age = Date.now() - Date.parse(commit?.committedDate ?? "");
+    const committed = Date.parse(commit?.committedDate ?? "") || 0;
+    const age = Date.now() - Math.max(committed, approvedAt);
     return { head, checks: age < CI_START_MS ? "pending" : "pass" };
   } catch {
     return null;

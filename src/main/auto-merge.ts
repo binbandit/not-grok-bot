@@ -213,7 +213,12 @@ export function createAutoMerge(context: Context) {
   /** Where the work is now: its pull request's head (with checks for the approved commit), or its branch here. */
   async function lookAt(bot: TaskBot, project: Project, sha: string) {
     if (viaPullRequest(project, bot)) {
-      return pullRequestChecks(project.repoPath, bot.task.prUrl ?? "", sha);
+      return pullRequestChecks(
+        project.repoPath,
+        bot.task.prUrl ?? "",
+        sha,
+        bot.task.review?.at
+      );
     }
     const head = await branchTip(project.repoPath, bot.task.branch);
     return head ? { head, checks: null } : null;
