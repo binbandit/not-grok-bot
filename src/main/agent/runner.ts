@@ -2,6 +2,7 @@ import type { Engine, TurnRequest } from "@/agent/engines/types";
 import { buildHistory, withTrigger } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
 import { buildInstructions } from "@/agent/instructions";
+import { createLightModels } from "@/agent/light-models";
 import { PAUSED, pausedMidway, stoppingWhenPaused } from "@/agent/pause";
 import { createProjectTools } from "@/agent/project-tools";
 import { createProviderTurns } from "@/agent/provider-turns";
@@ -121,6 +122,7 @@ export function createRunner(services: Services) {
   const leftOver = log.entries();
   // Hands a turn to the next provider in the team's order when one turns it away.
   const providerTurns = createProviderTurns(store, chat);
+  const lightModels = createLightModels(store, services.engines);
   /** Set when the app quits: interrupted jobs stay logged, to resume next launch. */
   let quitting = false;
   /** While paused, queued turns wait and running ones stop at their next step (see pause.ts). */
@@ -362,10 +364,11 @@ export function createRunner(services: Services) {
         bot,
         conversationId,
         signal,
-        prepare: (model, note) =>
+        prepare: async (model, note) =>
           prepare(
             bot,
-            model,
+            // A light routine (a quick check) runs on the provider's light model.
+            routineRun?.routine.light ? await lightModels.for(model) : model,
             conversationId,
             [trigger, note].filter(Boolean).join("\n\n") || null,
             signal,

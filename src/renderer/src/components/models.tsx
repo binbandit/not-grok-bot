@@ -24,6 +24,7 @@ import { bestProvider, foundLine } from "@/shared/first-run";
 import {
   describeModel,
   EFFORT_NAMES,
+  lightModel,
   modelFor,
   PROVIDER_NAMES,
 } from "@/shared/models";
@@ -237,10 +238,13 @@ export function ModelsSetup({
   submitLabel,
   onSaved,
   detected,
+  withLightModel = false,
 }: {
   submitLabel: string;
   onSaved?: (provider: ProviderId) => void;
   detected?: Detected | null;
+  /** Also ask for the gateway's light model (Settings, not onboarding). */
+  withLightModel?: boolean;
 }) {
   const saved = useStore((state) => state.settings.provider);
   const [picked, setPicked] = useState<ProviderId | null>(null);
@@ -274,6 +278,7 @@ export function ModelsSetup({
               onSaved?.("gateway");
             }}
             submitLabel={submitLabel}
+            withLightModel={withLightModel}
           />
         ) : (
           <SubscriptionSetup
@@ -524,6 +529,31 @@ export function ChoiceSelect({
       />
     </span>
   );
+}
+
+/**
+ * What a bot's routines think with, in words: its own model, and the light
+ * one its quick checks use (see lightModel). Null while the plan's models load.
+ */
+export function useRoutineModels(bot: Bot) {
+  const settings = useStore((state) => state.settings);
+  const main = modelFor(settings, bot);
+  const subscription = main.provider === "gateway" ? null : main.provider;
+  const { status } = useProviderStatus(subscription);
+  if (subscription && !status) {
+    return { main: describeModel(main), light: null };
+  }
+  const models = modelsOf(status);
+  const light = lightModel(main, settings, subscription ? models : null);
+  const name =
+    models.find((option) => option.id === light.model)?.label ??
+    (light.model || "the default model");
+  return {
+    main: describeModel(main),
+    light: light.effort ? `${name} at low effort` : name,
+    /** A gateway without a light model of its own uses the main one. */
+    sameAsMain: main.provider === "gateway" && light.model === main.model,
+  };
 }
 
 const isProvider = (value: string): value is ProviderId =>

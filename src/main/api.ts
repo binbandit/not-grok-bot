@@ -16,6 +16,7 @@ import { createModControls } from "@/mods/api";
 import { createPackControls } from "@/packs/api";
 import { isTaskBot } from "@/projects";
 import { studyTrigger } from "@/repo-knowledge";
+import { watchCommands, watchProblem } from "@/routine-watch";
 import { nextRun } from "@/scheduler";
 import { search } from "@/search";
 import type { Services } from "@/services";
@@ -40,6 +41,14 @@ export function createApi(
   }
 ): Handlers {
   const { store, chat, screens, workspace } = services;
+  /** Watch commands run in the bot's folder, so that's where they must only look. */
+  const watchProblemFor = (botId: string, commands: string[]) => {
+    const bot = store.bots.get(botId);
+    return watchProblem(
+      commands,
+      (bot ? services.workspaceFor(bot) : workspace).root
+    );
+  };
   const plans = createPlans(store);
   const checks = createProviderChecks(services.engines, plans);
 
@@ -350,7 +359,14 @@ export function createApi(
     saveRoutine: (id, draft) => {
       nextRun(draft.cron);
       const existing = id ? store.routines.get(id) : undefined;
+      const watch = draft.watch ? watchCommands(draft.watch) : existing?.watch;
+      const problem = draft.watch && watchProblemFor(draft.botId, watch ?? []);
+      if (problem) {
+        throw new Error(problem);
+      }
       const routine = store.routines.put({
+        // What it last saw stays with it.
+        ...existing,
         id: existing?.id ?? randomUUID(),
         botId: draft.botId,
         name: draft.name,
@@ -364,6 +380,8 @@ export function createApi(
           draft.state === undefined
             ? existing?.state
             : draft.state?.trim() || undefined,
+        watch: watch?.length ? watch : undefined,
+        light: draft.light ?? existing?.light,
       });
       services.syncRoutines();
       return routine;
@@ -380,6 +398,8 @@ export function createApi(
         runner.runRoutine(routine);
       }
     },
+
+    checkWatch: (botId, watch) => watchProblemFor(botId, watchCommands(watch)),
 
     describeCron: (cron) => {
       try {

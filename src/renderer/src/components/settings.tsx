@@ -589,7 +589,7 @@ const backToSkills = () =>
 function ModelsTab() {
   return (
     <>
-      <ModelsSetup submitLabel="Save" />
+      <ModelsSetup submitLabel="Save" withLightModel />
       <div className="mt-8">
         <TeamPlans />
       </div>

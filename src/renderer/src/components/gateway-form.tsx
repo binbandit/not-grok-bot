@@ -8,13 +8,18 @@ import { sameGateway } from "@/shared/gateway-endpoint";
 import type { GatewayPresetId } from "@/shared/types";
 import { GATEWAY_PRESETS, gatewayPreset } from "@/shared/types";
 
-/** Connect any OpenAI-compatible gateway. `onSaved` runs after a successful save. */
+/**
+ * Connect any OpenAI-compatible gateway. `onSaved` runs after a successful
+ * save. `withLightModel` also asks for the model light routines use.
+ */
 export function GatewayForm({
   submitLabel,
   onSaved,
+  withLightModel = false,
 }: {
   submitLabel: string;
   onSaved?: () => void;
+  withLightModel?: boolean;
 }) {
   const saved = useStore((state) => state.settings.gateway);
   const [preset, setPreset] = useState<GatewayPresetId>(saved.preset);
@@ -22,6 +27,7 @@ export function GatewayForm({
     saved.baseURL || GATEWAY_PRESETS[0].baseURL
   );
   const [model, setModel] = useState(saved.model);
+  const [lightModel, setLightModel] = useState(saved.lightModel ?? "");
   const [vision, setVision] = useState(saved.vision);
   // undefined means "keep the saved key".
   const [apiKey, setApiKey] = useState<string | undefined>(undefined);
@@ -37,7 +43,14 @@ export function GatewayForm({
   const [saving, setSaving] = useState(false);
   const listId = useId();
 
-  const draft: GatewayDraft = { preset, baseURL, model, vision, apiKey };
+  const draft: GatewayDraft = {
+    preset,
+    baseURL,
+    model,
+    vision,
+    apiKey,
+    ...(withLightModel ? { lightModel } : {}),
+  };
   const chosen = gatewayPreset(preset);
   const needsKey = chosen?.needsKey ?? false;
   // The saved key stays with the gateway it was saved for (main enforces it).
@@ -168,6 +181,25 @@ export function GatewayForm({
           </>
         )}
       </Field>
+
+      {withLightModel ? (
+        <Field
+          hint="For quick checks, like a CI Watcher's. Empty uses the model above."
+          label="Light model (optional)"
+        >
+          {(id) => (
+            <input
+              className={`${inputClass} font-mono text-[12.5px]`}
+              id={id}
+              list={listId}
+              onChange={(event) => setLightModel(event.target.value)}
+              placeholder={model ? `Same as ${model}` : "Same as the model"}
+              spellCheck={false}
+              value={lightModel}
+            />
+          )}
+        </Field>
+      ) : null}
 
       <div className="bg-surface mt-4 flex items-center justify-between rounded-xl px-3.5 py-2.5">
         <div>

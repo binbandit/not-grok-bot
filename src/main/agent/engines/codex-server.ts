@@ -14,6 +14,10 @@ export type CodexAccount =
 export type CodexModel = {
   id: string;
   displayName: string;
+  /** How Codex sums the model up ("Fast and affordable model for easier tasks"). */
+  description?: string;
+  /** The model Codex suggests moving to, for one it has superseded. */
+  upgrade?: string | null;
   hidden: boolean;
   isDefault: boolean;
   /**

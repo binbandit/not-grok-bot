@@ -7,6 +7,7 @@ import {
   ROUTINE_STATE_LIMIT,
   routineTrigger,
 } from "@/agent/quiet-runs";
+import { afterRun } from "@/routine-watch";
 import type { Services } from "@/services";
 import type { Routine } from "@/shared/types";
 import { directConversationId } from "@/store";
@@ -45,6 +46,15 @@ export function startRoutineRun(
     trigger: routineTrigger(routine, store.settings().userName || "your human"),
     finish(aborted: boolean) {
       const items = hold.ids().flatMap((id) => store.items.get(id) ?? []);
+      // A run that got through has seen what woke it; a stopped or failed one wakes again next time.
+      const latest = store.routines.get(routine.id);
+      if (
+        latest?.watched?.waking &&
+        !aborted &&
+        !items.some((item) => item.kind === "error")
+      ) {
+        store.routines.put({ ...latest, watched: afterRun(latest.watched) });
+      }
       if (
         !isQuietRun({ saidNothingNew: run.nothingNew !== null, items, aborted })
       ) {

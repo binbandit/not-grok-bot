@@ -23,7 +23,9 @@ test("enabled routines fire on their schedule; paused ones don't", async () => {
   const fired: string[] = [];
   store.routines.put(routine({ id: "on", name: "On" }));
   store.routines.put(routine({ id: "off", name: "Off", enabled: false }));
-  scheduler = createScheduler(store, (due) => fired.push(due.name));
+  scheduler = createScheduler(store, (due) => {
+    fired.push(due.name);
+  });
   scheduler.sync();
   await sleep(1500);
   expect(fired).toContain("On");
@@ -32,7 +34,9 @@ test("enabled routines fire on their schedule; paused ones don't", async () => {
 
 test("rescheduling picks up edits and drops deleted routines", async () => {
   const fired: string[] = [];
-  scheduler = createScheduler(store, (due) => fired.push(due.id));
+  scheduler = createScheduler(store, (due) => {
+    fired.push(due.id);
+  });
   store.routines.delete("on");
   store.routines.put(routine({ id: "off", enabled: true }));
   scheduler.sync();

@@ -86,6 +86,8 @@ export function saveGateway(store: Store, draft: GatewayDraft) {
       model: draft.model.trim(),
       vision: draft.vision,
       hasApiKey: key !== "",
+      lightModel:
+        (draft.lightModel ?? settings.gateway.lightModel)?.trim() || undefined,
     },
   });
 }

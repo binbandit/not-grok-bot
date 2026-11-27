@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { addBot, freshMark } from "@/bots";
 import { remoteUrl } from "@/git";
-import type { TeammateTemplateId } from "@/shared/teammate-templates";
+import type {
+  TeammateTemplate,
+  TeammateTemplateId,
+} from "@/shared/teammate-templates";
 import { fillTemplate, TEAMMATE_TEMPLATES } from "@/shared/teammate-templates";
 import type { Bot, Project } from "@/shared/types";
 import type { Store } from "@/store";
@@ -70,7 +73,8 @@ export async function hireTeammate(
     mark: taken ? freshMark(store, template.mark.shape) : template.mark,
     projectId: project.id,
   });
-  for (const routine of template.routines) {
+  const routines: TeammateTemplate["routines"] = template.routines;
+  for (const routine of routines) {
     store.routines.put({
       id: randomUUID(),
       botId: hired.id,
@@ -80,7 +84,59 @@ export async function hireTeammate(
       enabled: true,
       lastRunAt: null,
       createdAt: Date.now(),
+      watch: watchOf(routine, facts),
+      light: routine.light,
     });
   }
   return { bot: hired, isNew: true };
+}
+
+type Facts = Parameters<typeof fillTemplate>[1];
+type TemplateRoutine = TeammateTemplate["routines"][number];
+const TEMPLATE_ROUTINES = TEAMMATE_TEMPLATES.flatMap(
+  ({ routines }: TeammateTemplate) => routines
+);
+
+/** A template routine's watch, filled in for its project. */
+const watchOf = (routine: TemplateRoutine, facts: Facts) =>
+  routine.watch?.map((command) => fillTemplate(command, facts));
+
+/** Set once the routines teammates got before routines could watch have been given their watch. */
+const WATCHES_ADDED = "templateWatchesAdded";
+
+/**
+ * Teammates hired before routines could watch got routines that wake the
+ * model on every tick. One still exactly as its template wrote it (same name
+ * and instructions, for the project as it is now) gets the template's watch.
+ * Anything changed since is left as it is, and so is the model it runs on.
+ * Runs once.
+ */
+export function addTemplateWatches(store: Store) {
+  if (store.readState<boolean>(WATCHES_ADDED)) {
+    return;
+  }
+  for (const project of store.projects.all()) {
+    const chief = store.bots.get(project.chiefBotId);
+    if (!chief) {
+      continue;
+    }
+    const facts = {
+      repo: project.name,
+      base: project.baseBranch,
+      chief: chief.name,
+    };
+    const teammates = new Set(teammatesOf(store, project).map((bot) => bot.id));
+    for (const routine of store.routines.all()) {
+      const template = TEMPLATE_ROUTINES.find(
+        (candidate) =>
+          candidate.name === routine.name &&
+          fillTemplate(candidate.instructions, facts) === routine.instructions
+      );
+      const watch = template && watchOf(template, facts);
+      if (watch && !routine.watch && teammates.has(routine.botId)) {
+        store.routines.put({ ...routine, watch });
+      }
+    }
+  }
+  store.writeState(WATCHES_ADDED, true);
 }

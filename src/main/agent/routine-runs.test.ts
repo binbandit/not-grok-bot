@@ -123,3 +123,23 @@ test("routine state is saved for the next run, within its limit", async () => {
 test("routine tools exist only during a routine run", () => {
   expect(createRoutineTools({ store }, undefined)).toEqual({});
 });
+
+test("a watched routine's run that got through has seen what woke it; a failed or stopped one hasn't", () => {
+  const woken = { ...routine, watched: { at: 1, seen: "A", waking: "B" } };
+  store.routines.put(woken);
+  const failed = startRoutineRun({ store, chat }, woken);
+  chat.post({
+    kind: "error",
+    conversationId,
+    botId: "b1",
+    text: "The AI gateway is rate limiting requests",
+  });
+  failed.finish(false);
+  startRoutineRun({ store, chat }, woken).finish(true);
+  expect(store.routines.get("watch-ci")?.watched).toEqual(woken.watched);
+
+  const done = startRoutineRun({ store, chat }, woken);
+  say("Main is red: the build job fails at Run tests.");
+  done.finish(false);
+  expect(store.routines.get("watch-ci")?.watched).toEqual({ at: 1, seen: "B" });
+});

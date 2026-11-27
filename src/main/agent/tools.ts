@@ -7,6 +7,7 @@ import { z } from "zod";
 import { waitFor } from "@/agent/waiters";
 import { formatSnapshot } from "@/computer/page-script";
 import { redact } from "@/redact";
+import { watchCommands, watchProblem } from "@/routine-watch";
 import type { Services } from "@/services";
 import { commandRuleFor } from "@/shared/approval-rules";
 import type { Bot, EventIcon } from "@/shared/types";
@@ -384,16 +385,33 @@ export function createTools(services: Services, run: Run): ToolSet {
     }),
     create_routine: tool({
       description:
-        "Schedule work you will do on your own. The cron expression has 5 fields (minute hour day month weekday) in local time, e.g. '41 8 * * 0' for Sundays at 8:41.",
+        "Schedule work you will do on your own, or update the routine with this name. The cron expression has 5 fields (minute hour day month weekday) in local time, e.g. '41 8 * * 0' for Sundays at 8:41.",
       inputSchema: z.object({
         name: z.string().describe('Short name, e.g. "Weekly meal prep"'),
         cron: z.string(),
         instructions: z
           .string()
           .describe("What to do on each run, written to your future self"),
+        watch: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "For frequent checks: read-only commands (no pipes or &&) whose output changes only on news, e.g. gh pr list --state open --json number,headRefOid. Before each run the app runs them and wakes you only if their output changed since your last run, so leave out fields that change without news (timestamps, in-progress states). [] removes it."
+          ),
+        light: z
+          .boolean()
+          .optional()
+          .describe(
+            "Run on a light, cheaper model at low effort, for quick checks."
+          ),
       }),
-      execute: ({ name, cron, instructions }) => {
+      execute: ({ name, cron, instructions, watch, light }) => {
         new Cron(cron, { paused: true }).stop();
+        const commands = watch && watchCommands(watch);
+        const problem = commands && watchProblem(commands, workspace.root);
+        if (problem) {
+          return `Not saved: ${problem}`;
+        }
         // Asking twice for the same routine updates it rather than doubling it.
         const existing = store.routines
           .all()
@@ -402,7 +420,10 @@ export function createTools(services: Services, run: Run): ToolSet {
               routine.botId === bot.id &&
               routine.name.toLowerCase() === name.toLowerCase()
           );
+        const kept = commands ?? existing?.watch;
         store.routines.put({
+          // Its notes and what it last saw stay, and so do a watch and model choice not asked about.
+          ...existing,
           id: existing?.id ?? randomUUID(),
           botId: bot.id,
           name,
@@ -411,7 +432,8 @@ export function createTools(services: Services, run: Run): ToolSet {
           enabled: true,
           lastRunAt: existing?.lastRunAt ?? null,
           createdAt: existing?.createdAt ?? Date.now(),
-          state: existing?.state,
+          watch: kept?.length ? kept : undefined,
+          light: light ?? existing?.light,
         });
         services.syncRoutines();
         event("routine", `${existing ? "Updated" : "New"} routine "${name}"`);

@@ -45,6 +45,15 @@ export function separatorTime(time: number, now = Date.now()) {
   return `${new Date(time).toLocaleDateString([], { month: "short", day: "numeric" })}, ${clock(time)}`;
 }
 
+/** When something last happened, inside a sentence: "3:40 PM", "yesterday 9:12 AM", "Sunday 7:00 PM", "Nov 20, 7:00 PM". */
+export function atTime(time: number, now = Date.now()) {
+  const days = Math.round((startOfDay(now) - startOfDay(time)) / DAY);
+  if (days <= 0) {
+    return clock(time);
+  }
+  return days === 1 ? `yesterday ${clock(time)}` : separatorTime(time, now);
+}
+
 /** How long a bot thought: "Thought for 12s", "Thought for 1m 5s", or "Thought for a moment". */
 export function thoughtFor(ms: number) {
   const seconds = Math.round(ms / 1000);

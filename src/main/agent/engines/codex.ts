@@ -24,6 +24,7 @@ import type {
 import { findExecutable } from "@/env";
 import { describeError } from "@/errors";
 import type { ProviderModel } from "@/shared/api";
+import { lightCodexModel } from "@/shared/models";
 import type { Effort } from "@/shared/types";
 import { EFFORTS } from "@/shared/types";
 
@@ -422,6 +423,7 @@ export function createCodexEngine(home: string, version: string) {
         const { data } = await codex.request("model/list", {});
         const models = data.filter((model) => !model.hidden);
         const fallback = models.find((model) => model.isDefault);
+        const light = lightCodexModel(models);
         return {
           state: "ready",
           account:
@@ -433,14 +435,15 @@ export function createCodexEngine(home: string, version: string) {
             fallback
               ? { ...asProviderModel(fallback, "Codex's default"), id: "" }
               : { id: "", label: "Codex's default" },
-            ...models.map((model) =>
-              asProviderModel(
+            ...models.map((model) => ({
+              ...asProviderModel(
                 model,
                 model.isDefault
                   ? `${model.displayName} (default)`
                   : model.displayName
-              )
-            ),
+              ),
+              light: model.id === light,
+            })),
           ],
         };
       } catch (error) {

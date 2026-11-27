@@ -15,8 +15,27 @@ export type TeammateTemplate = {
   mark: Mark;
   /** It works through gh, so its repo needs a GitHub remote. */
   github: boolean;
-  routines: readonly { name: string; cron: string; instructions: string }[];
+  routines: readonly {
+    name: string;
+    cron: string;
+    instructions: string;
+    /** Read-only commands whose output changes only on news, so a check with nothing new never wakes the model. */
+    watch?: readonly string[];
+    /** A quick check, on the provider's light model. */
+    light?: boolean;
+  }[];
 };
+
+// What the watches print is chosen to change only on news. CI: each
+// workflow's latest finished run on the base branch (so a red build, a new
+// failure and a recovery all show, but runs starting or passing again don't),
+// and the open pull requests with failing checks. Reviews: ready pull requests
+// and their head commits. Triage: which issues are open (not when they were
+// updated: comments, and the triager's own labels, aren't news to it).
+const LATEST_RUNS = `gh run list --branch {base} --limit 30 --json databaseId,workflowName,conclusion --jq 'map(select(.conclusion | IN("success", "failure", "timed_out", "startup_failure"))) | group_by(.workflowName) | map(max_by(.databaseId) | [.workflowName, .conclusion, (if .conclusion == "success" then 0 else .databaseId end)])'`;
+const FAILING_PRS = `gh pr list --state open --limit 30 --json number,headRefOid,statusCheckRollup --jq 'map({pr: .number, head: .headRefOid, failing: [.statusCheckRollup[] | select((.conclusion // .state) | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR")) | .name // .context] | sort}) | map(select(.failing != []))'`;
+const READY_PRS = `gh pr list --state open --limit 50 --json number,headRefOid,isDraft --jq 'map(select(.isDraft | not) | [.number, .headRefOid])'`;
+const OPEN_ISSUES = "gh issue list --state open --limit 50 --json number";
 
 export const TEAMMATE_TEMPLATES = [
   {
@@ -46,6 +65,8 @@ When a branch that was red goes green again, say so in one line. Stay quiet abou
 2. gh pr list --state open --limit 30 --json number,title,headRefName,statusCheckRollup
 3. For each finished run that failed and isn't in your notes, read gh run view <id> --log-failed to find the failing job, step and error.
 Report new failures and recoveries as your instructions say. On the first run, with no notes yet, report only what's failing right now. Save the ids of the runs you've reported and the latest run you looked at on each branch.`,
+        watch: [LATEST_RUNS, FAILING_PRS],
+        light: true,
       },
     ],
   },
@@ -70,6 +91,7 @@ Under each review, draft the comments you'd leave on GitHub, each with its file 
         instructions: `1. gh pr list --state open --limit 50 --json number,title,author,headRefOid,isDraft,updatedAt
 2. Review each pull request that isn't a draft and is new, or whose head commit (headRefOid) changed since your notes, as your instructions say. Put several reviews in one message.
 On the first run, with no notes yet, don't review everything that's open: list the open pull requests in a line or two and ask whether I want reviews of any. Save each open pull request's number with the head commit you reviewed (or saw, on the first run), and drop closed ones.`,
+        watch: [READY_PRS],
       },
     ],
   },
@@ -95,6 +117,8 @@ Send one digest per run, not a message per issue. Adding labels (gh issue edit -
         instructions: `1. gh issue list --state open --limit 50 --json number,title,labels,createdAt,author
 2. Triage the issues that aren't in your notes, as your instructions say.
 On the first run, with no notes yet, don't triage the backlog: tell me how many issues are open and which look most urgent, and ask whether to work through the rest. Save the numbers of the issues you've triaged (or seen, on the first run), and drop closed ones.`,
+        watch: [OPEN_ISSUES],
+        light: true,
       },
     ],
   },

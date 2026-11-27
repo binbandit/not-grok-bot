@@ -10,7 +10,15 @@ export function nextRun(cron: string): number | null {
   return next ? next.getTime() : null;
 }
 
-export function createScheduler(store: Store, run: (routine: Routine) => void) {
+/**
+ * Runs each enabled routine on its schedule. `run` may take a while (checking
+ * what a routine watches); a routine whose last run is still going skips the
+ * tick rather than piling up.
+ */
+export function createScheduler(
+  store: Store,
+  run: (routine: Routine) => void | Promise<void>
+) {
   let jobs: Cron[] = [];
 
   function sync() {
@@ -26,7 +34,7 @@ export function createScheduler(store: Store, run: (routine: Routine) => void) {
             new Cron(routine.cron, { protect: true }, () => {
               const latest = store.routines.get(routine.id);
               if (latest?.enabled) {
-                run(latest);
+                return run(latest);
               }
             }),
           ];

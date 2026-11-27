@@ -30,6 +30,7 @@ import { findExecutable } from "@/env";
 import { describeError } from "@/errors";
 import { log } from "@/logs";
 import type { ProviderModel } from "@/shared/api";
+import { lightCopilotModel } from "@/shared/models";
 import type { Effort } from "@/shared/types";
 import { EFFORTS } from "@/shared/types";
 
@@ -479,18 +480,26 @@ export function createCopilotEngine(home: string, version: string) {
         }
         // Asked fresh each time (the SDK's listModels caches), so a plan change shows.
         const { models, auto } = await copilot.rpc.models.list({});
+        const usable = models.filter(
+          (model) => model.id !== "auto" && model.policy?.state !== "disabled"
+        );
+        const light = lightCopilotModel(
+          usable.map((model) => ({
+            id: model.id,
+            multiplier: model.billing?.multiplier,
+            category: model.modelPickerCategory,
+          }))
+        );
         return {
           state: "ready",
           account: accountOf(auth),
           models: [
             // An empty ID lets Copilot pick, which is Auto when the plan has it.
             { id: "", label: auto ? "Auto" : "Copilot's default" },
-            ...models
-              .filter(
-                (model) =>
-                  model.id !== "auto" && model.policy?.state !== "disabled"
-              )
-              .map(asProviderModel),
+            ...usable.map((model) => ({
+              ...asProviderModel(model),
+              light: model.id === light,
+            })),
           ],
         };
       } catch (error) {

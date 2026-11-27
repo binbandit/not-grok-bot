@@ -39,6 +39,7 @@ import { keepWindowFilesToApp, registerModScheme } from "@/mods/protocol";
 import { createMods } from "@/mods/runtime";
 import { createProfile } from "@/profile";
 import { createProjects } from "@/projects";
+import { createRoutineWatch } from "@/routine-watch";
 import { createScheduler } from "@/scheduler";
 import type { Emit, Services } from "@/services";
 import type { Handlers, MenuCommand } from "@/shared/api";
@@ -46,6 +47,7 @@ import { SOCKET_NAME } from "@/shared/local-api";
 import type { Bot, Conversation } from "@/shared/types";
 import type { Store } from "@/store";
 import { openStore } from "@/store";
+import { addTemplateWatches } from "@/teammates";
 
 // Holding Option as the app opens means safe mode, so look at the keys first thing.
 const safeModeCheck = safeModeRequested();
@@ -369,8 +371,14 @@ app.whenReady().then(async () => {
     isAwaited: (item) => runner.isAwaited(item),
     notify,
   });
+  // A routine that watches something wakes its bot only when that changed.
+  const routineWatch = createRoutineWatch({
+    store,
+    workspaceFor: (bot) => workspaceFor(bot),
+    wake: (routine) => runner.runRoutine(routine),
+  });
   const scheduler = createScheduler(store, (routine) =>
-    runner.runRoutine(routine)
+    routineWatch.due(routine)
   );
   const screens = createScreens(emit, join(workspace.root, "downloads"));
   const syncRoutines = () => scheduler.sync();
@@ -473,6 +481,7 @@ app.whenReady().then(async () => {
   scheduler.sync();
   settleUnfinished(store);
   migrateBotModels(store);
+  addTemplateWatches(store);
   runner.resumeUnfinished();
   alwaysOn = createAlwaysOn({
     store,

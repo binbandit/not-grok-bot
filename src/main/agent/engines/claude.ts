@@ -36,6 +36,7 @@ import type {
 import { findExecutable } from "@/env";
 import { describeError } from "@/errors";
 import type { ProviderModel } from "@/shared/api";
+import { lightClaudeModel } from "@/shared/models";
 import type { Effort } from "@/shared/types";
 import { EFFORTS } from "@/shared/types";
 
@@ -60,7 +61,7 @@ const FALLBACK_MODELS: ProviderModel[] = [
   { id: "default", label: "Recommended for your plan" },
   { id: "opus", label: "Opus" },
   { id: "sonnet", label: "Sonnet" },
-  { id: "haiku", label: "Haiku" },
+  { id: "haiku", label: "Haiku", light: true },
 ];
 
 function claudePath() {
@@ -276,7 +277,12 @@ async function planModels(): Promise<ProviderModel[]> {
         })
       ),
     ]);
-    return models.length > 0 ? models.map(asProviderModel) : FALLBACK_MODELS;
+    if (models.length === 0) {
+      return FALLBACK_MODELS;
+    }
+    const listed = models.map(asProviderModel);
+    const light = lightClaudeModel(listed);
+    return listed.map((model) => ({ ...model, light: model.id === light }));
   } catch {
     // The plan works without the list; the aliases always resolve.
     return FALLBACK_MODELS;

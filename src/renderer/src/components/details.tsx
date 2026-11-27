@@ -15,7 +15,7 @@ import { useShallow } from "zustand/react/shallow";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import { Slot } from "@/components/mod-ui";
-import { BotModelRows } from "@/components/models";
+import { BotModelRows, useRoutineModels } from "@/components/models";
 import { ProjectCard } from "@/components/project-card";
 import { ShareBotRow, ShareTeamRow } from "@/components/share-bot";
 import { conversationTitle, exportChat } from "@/components/sidebar";
@@ -32,7 +32,7 @@ import {
   textareaClass,
 } from "@/components/ui";
 import { api } from "@/lib/bridge";
-import { describeCron } from "@/lib/format";
+import { atTime, describeCron } from "@/lib/format";
 import { actions, useStore } from "@/lib/store";
 import { modBot } from "@/shared/mod-views";
 import type { Bot, Conversation, MarkColor, Routine } from "@/shared/types";
@@ -181,6 +181,11 @@ function RoutineEditor({
   const [custom, setCustom] = useState(existing?.cron ?? "0 8 * * *");
   const [notes, setNotes] = useState(existing?.state ?? "");
   const [preview, setPreview] = useState("");
+  const savedWatch = existing?.watch?.join("\n") ?? "";
+  const [watch, setWatch] = useState(savedWatch);
+  const [watchProblem, setWatchProblem] = useState<string | null>(null);
+  const [light, setLight] = useState(existing?.light ?? false);
+  const models = useRoutineModels(bot);
 
   const [hour = "8", minute = "0"] = time
     .split(":")
@@ -212,12 +217,28 @@ function RoutineEditor({
     };
   }, [cron]);
 
+  // Watch commands must be ones the app runs without asking, in the bot's folder; main decides.
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => {
+      void api
+        .checkWatch(bot.id, watch.split("\n"))
+        .then((problem) => live && setWatchProblem(problem));
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [bot.id, watch]);
+
   const save = async () => {
     await api.saveRoutine(routineId, {
       botId: bot.id,
       name: name.trim(),
       instructions: instructions.trim(),
       cron,
+      watch: watch.split("\n"),
+      light,
       // Runs keep updating the notes, so only an edit here replaces them.
       ...(notes === (existing?.state ?? "") ? {} : { state: notes || null }),
     });
@@ -229,7 +250,7 @@ function RoutineEditor({
       <PanelHeader
         action={
           <Button
-            disabled={!(name.trim() && instructions.trim())}
+            disabled={!(name.trim() && instructions.trim()) || !!watchProblem}
             onClick={() => void save()}
             size="sm"
             variant="primary"
@@ -322,6 +343,42 @@ function RoutineEditor({
             />
           )}
         </Field>
+        <Field
+          hint={
+            <WatchHint
+              bot={bot}
+              problem={watchProblem}
+              // What it last saw only describes the commands it saw it with.
+              routine={watch === savedWatch ? existing : undefined}
+            />
+          }
+          label="Watch for news"
+        >
+          {(id) => (
+            <textarea
+              className={`${textareaClass} font-mono text-[12.5px]`}
+              id={id}
+              onChange={(event) => setWatch(event.target.value)}
+              placeholder="gh pr list --state open --json number,headRefOid"
+              rows={3}
+              spellCheck={false}
+              value={watch}
+            />
+          )}
+        </Field>
+        <Field hint={modelHint(light, models)} label="Model">
+          {(id) => (
+            <select
+              className={inputClass}
+              id={id}
+              onChange={(event) => setLight(event.target.value === "light")}
+              value={light ? "light" : "main"}
+            >
+              <option value="main">Main model</option>
+              <option value="light">Light model</option>
+            </select>
+          )}
+        </Field>
         {existing?.state ? (
           <Field
             hint={`What ${bot.name} noted last time, so it only reports what's new. Clear it to start fresh.`}
@@ -355,6 +412,59 @@ function RoutineEditor({
           </div>
         )}
       </div>
+    </>
+  );
+}
+
+/** What a routine runs on, in words. */
+function modelHint(
+  light: boolean,
+  models: ReturnType<typeof useRoutineModels>
+) {
+  if (!light) {
+    return models.main;
+  }
+  if (models.light === null) {
+    return "Checking…";
+  }
+  return models.sameAsMain
+    ? `${models.light}, until you set a light model in Settings → Models.`
+    : `${models.light}, for quick checks.`;
+}
+
+/**
+ * Under a routine's watch: why the app can't run it, when it last checked
+ * and last woke the bot (or why it couldn't check), or what a watch is for.
+ */
+function WatchHint({
+  bot,
+  problem,
+  routine,
+}: {
+  bot: Bot;
+  problem: string | null;
+  routine?: Routine;
+}) {
+  if (problem) {
+    return <span className="text-danger">{problem}</span>;
+  }
+  const watched = routine?.watch ? routine.watched : undefined;
+  if (!watched) {
+    return `Commands that only look, one per line. Before each run the app runs them itself, and wakes ${bot.name} only when what they print has changed.`;
+  }
+  if (watched.error) {
+    return (
+      <span className="text-danger selectable">
+        Couldn't check at {atTime(watched.at)}: {watched.error}
+      </span>
+    );
+  }
+  return (
+    <>
+      Checked at {atTime(watched.at)}.{" "}
+      {routine?.lastRunAt
+        ? `Last woke at ${atTime(routine.lastRunAt)}.`
+        : "Hasn't needed to wake yet."}
     </>
   );
 }
@@ -409,6 +519,10 @@ function RoutineRow({
         <div className="truncate font-medium">{routine.name}</div>
         <div className="text-fg-2 truncate text-[12px]">
           {describeCron(routine.cron)}
+          {routine.light ? " · Light model" : null}
+          {routine.watched?.error ? (
+            <span className="text-danger"> · Couldn't check</span>
+          ) : null}
         </div>
       </button>
       <Toggle

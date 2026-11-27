@@ -4,8 +4,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 // A stand-in for the GitHub CLI in the e2e tests, backed by a bare repo as
 // origin and a JSON file the test reads and changes (FAKE_GH_STATE). It
 // speaks just the gh the app uses: opening, reading and merging pull requests,
-// the repo's merge methods, the GraphQL query for a commit's checks, and who's
-// signed in (for their photo).
+// the repo's merge methods, the GraphQL query for a commit's checks, who's
+// signed in (for their photo), and listing runs, pull requests and issues (for
+// routines that watch them).
 
 export type FakePullRequest = {
   number: number;
@@ -28,6 +29,18 @@ export type FakeGitHub = {
   calls: string[][];
   /** Who's signed in, as `gh api user` answers. */
   user?: { login: string; name?: string; avatar_url: string };
+  /** Workflow runs, newest first, as `gh run list` answers. */
+  runs?: FakeRun[];
+  /** Open issues, as `gh issue list` answers. */
+  issues?: { number: number; title: string }[];
+};
+
+export type FakeRun = {
+  databaseId: number;
+  workflowName: string;
+  headBranch: string;
+  status: "queued" | "in_progress" | "completed";
+  conclusion: "" | "success" | "failure" | "cancelled";
 };
 
 const URL_BASE = "https://github.com/acme/demo/pull/";
@@ -175,6 +188,39 @@ if (group === "pr" && action === "create") {
         },
       },
     })
+  );
+} else if (
+  (group === "run" || group === "pr" || group === "issue") &&
+  action === "list"
+) {
+  // Like gh, each item has just the --json fields asked for. --jq is ignored.
+  const all: Record<string, unknown>[] =
+    group === "run"
+      ? (github.runs ?? []).filter(
+          (run) =>
+            !flag(argv, "--branch") || run.headBranch === flag(argv, "--branch")
+        )
+      : group === "pr"
+        ? github.prs
+            .filter((pr) => pr.state === "OPEN")
+            .map((pr) => ({
+              number: pr.number,
+              headRefOid: headOf(pr),
+              headRefName: pr.head,
+              isDraft: false,
+              statusCheckRollup: [],
+            }))
+        : (github.issues ?? []);
+  const limit = Number(flag(argv, "--limit") || 30);
+  const wanted = flag(argv, "--json").split(",");
+  process.stdout.write(
+    JSON.stringify(
+      all
+        .slice(0, limit)
+        .map((item) =>
+          Object.fromEntries(wanted.map((key) => [key, item[key] ?? null]))
+        )
+    )
   );
 } else {
   fail(`fake gh doesn't know: gh ${argv.join(" ")}`);

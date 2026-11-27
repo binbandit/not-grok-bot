@@ -362,6 +362,29 @@ export type Routine = {
    * requests it reviewed), so each check reports only what's new.
    */
   state?: string;
+  /**
+   * Read-only commands (gh pr list, gh run list) whose output changes only
+   * when there's news. The app runs them before each scheduled run, without
+   * the model, and wakes the bot only when what they print has changed since
+   * its last run. See routine-watch.ts.
+   */
+  watch?: string[];
+  /** Runs on its provider's light model at low effort, for quick checks. */
+  light?: boolean;
+  /** What the app saw the last time it ran `watch`. */
+  watched?: WatchCheck;
+};
+
+/** The app's last look at what a routine watches, and what its bot has already seen. */
+export type WatchCheck = {
+  /** When the app last ran the watch commands. */
+  at: number;
+  /** Why the last check failed (offline, gh signed out); the bot isn't woken until one works. */
+  error?: string;
+  /** A fingerprint of what they printed before the bot's last finished run. */
+  seen?: string;
+  /** What they printed before the run that's waiting or running now; it becomes `seen` once that run finishes. */
+  waking?: string;
 };
 
 export type Memory = {
@@ -502,6 +525,8 @@ export type GatewaySettings = {
   model: string;
   /** Whether screenshots may be sent to the model. */
   vision: boolean;
+  /** A cheaper model for light routines (quick checks); empty uses `model`. */
+  lightModel?: string;
   /** The key itself never leaves the main process. */
   hasApiKey: boolean;
 };

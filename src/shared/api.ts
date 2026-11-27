@@ -32,10 +32,12 @@ import type {
 
 export type BotDraft = Pick<Bot, "name" | "role" | "instructions" | "mark"> &
   Partial<Pick<Bot, "workspace">>;
+/** Leaving `watch` or `light` out keeps what the routine has; an empty `watch` removes it. */
 export type RoutineDraft = Pick<
   Routine,
   "botId" | "name" | "instructions" | "cron"
->;
+> &
+  Partial<Pick<Routine, "watch" | "light">>;
 export type SkillDraft = Pick<Skill, "name" | "description" | "body">;
 export type ConnectorDraft = DistributiveOmit<Connector, "id">;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
@@ -49,6 +51,8 @@ export type GatewayDraft = {
   vision: boolean;
   /** `undefined` keeps the saved key, `""` clears it. */
   apiKey?: string;
+  /** For light routines; `undefined` keeps the saved one, `""` clears it. */
+  lightModel?: string;
 };
 
 export type GatewayTest =
@@ -62,6 +66,8 @@ export type ProviderModel = {
   efforts?: Effort[];
   /** What it uses when no effort is picked, when the provider says. */
   defaultEffort?: Effort;
+  /** The provider's pick for light routines (quick checks); see lightModel in models.ts. */
+  light?: boolean;
 };
 
 /** Whether a subscription can be used from this Mac, and with which models. */
@@ -307,6 +313,8 @@ export type Api = {
   ) => Promise<Routine>;
   deleteRoutine: (id: string) => Promise<void>;
   runRoutine: (id: string) => Promise<void>;
+  /** Why the app couldn't run these watch commands for the bot on its own, or null when it can. */
+  checkWatch: (botId: string, watch: string[]) => Promise<string | null>;
   describeCron: (
     cron: string
   ) => Promise<{ ok: true; next: number } | { ok: false; error: string }>;
