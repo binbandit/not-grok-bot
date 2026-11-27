@@ -4,7 +4,7 @@ import type { CDPSession, ElectronApplication, Page } from "@playwright/test";
 import { test } from "@playwright/test";
 import { installProbe } from "./bench-probe";
 import type { BenchProfile } from "./bench-profile";
-import { seedProfile } from "./bench-profile";
+import { SEEDED_AT, seedProfile } from "./bench-profile";
 import { launchApp, onboard } from "./helpers";
 import { LONG_REPLY } from "./mock-gateway";
 import { scratchRepo } from "./project-helpers";
@@ -473,10 +473,17 @@ async function measurePanels(page: Page, cdp: CDPSession) {
   };
 }
 
-/** The main screens in light and dark, for comparing before and after a change. */
+/**
+ * The main screens in light and dark, for comparing before and after a
+ * change: on the profile as seeded, with the window's clock a minute after
+ * it was, so times read the same on every run.
+ */
 async function screenshots(page: Page, profile: BenchProfile) {
   const dir = join(resultsDir, `shots-${label}`);
   mkdirSync(dir, { recursive: true });
+  await page.clock.setFixedTime(SEEDED_AT + 60_000);
+  await page.reload();
+  await usable(page, profile);
   const [atlas] = profile.longChats;
   if (!atlas) {
     return;
@@ -534,9 +541,15 @@ test("the UI stays fast with a big team", async () => {
       seedProfile(join(launched.dataDir, "not-grok-bot.db"), repos)
     );
     results.launch = launch;
+    let { app, page } = session;
+    if (process.env.BENCH_SHOTS) {
+      await screenshots(page, profile);
+      // The screenshots' clock stays with their window, so measure on a fresh one.
+      ({ app, page } = await launched.restart());
+      await usable(page, profile);
+    }
 
     // From here on with the probe, which has to be in before React loads.
-    const { app, page } = session;
     await app.context().addInitScript(installProbe);
     await page.reload();
     await usable(page, profile);
@@ -577,10 +590,6 @@ test("the UI stays fast with a big team", async () => {
     Object.assign(results, await measureStreaming(page, cdp, profile));
     Object.assign(results, await measurePanels(page, cdp));
     results.memoryAtEnd = await memory(app, cdp);
-
-    if (process.env.BENCH_SHOTS) {
-      await screenshots(page, profile);
-    }
   } finally {
     mkdirSync(resultsDir, { recursive: true });
     writeFileSync(

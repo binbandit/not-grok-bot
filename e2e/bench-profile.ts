@@ -244,9 +244,17 @@ export type BenchProfile = {
 };
 
 /**
+ * When the seeded team's latest messages were written: a fixed moment, so
+ * screenshots taken with the window's clock set to it show the same times
+ * whenever the benchmark runs.
+ */
+export const SEEDED_AT = new Date(2026, 10, 26, 15, 0).getTime();
+
+/**
  * Adds 40 bots, 8 projects of a chief and 15 task bots each, two group chats
- * and two 2,000-message chats to the database at `file`. `repos` are the
- * projects' git repos.
+ * and two 2,000-message chats to the database at `file`, the newest at
+ * SEEDED_AT, and moves the chats already there back a couple of days so
+ * Atlas's is the one the app opens. `repos` are the projects' git repos.
  */
 export function seedProfile(file: string, repos: string[]): BenchProfile {
   const pick = random(42);
@@ -257,7 +265,7 @@ export function seedProfile(file: string, repos: string[]): BenchProfile {
   const putItem = db.prepare(
     "INSERT INTO items (id, conversation_id, created_at, data) VALUES (?, ?, ?, ?)"
   );
-  const now = Date.now();
+  const now = SEEDED_AT;
   const start = now - 30 * 86_400_000;
   const mark = (n: number) => ({
     color: COLORS[n % COLORS.length] ?? "blue",
@@ -424,13 +432,16 @@ export function seedProfile(file: string, repos: string[]): BenchProfile {
         remote: null,
         chiefBotId: chief.id,
         // No standup or digest is due during the run.
-        standupAt: now,
-        digestedAt: now,
+        standupAt: Date.now(),
+        digestedAt: Date.now(),
         createdAt: start,
       };
     });
 
   db.exec("BEGIN");
+  db.prepare(
+    "UPDATE docs SET data = json_set(data, '$.updatedAt', ?) WHERE collection = 'conversations'"
+  ).run(now - 2 * 86_400_000);
   for (const bot of bots) {
     putDoc.run("bots", bot.id, JSON.stringify(bot));
   }
