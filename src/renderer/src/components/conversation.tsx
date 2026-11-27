@@ -1,5 +1,5 @@
 import { Info, Monitor } from "lucide-react";
-import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { Composer } from "@/components/composer";
 import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import {
@@ -21,6 +21,7 @@ import { QuietRunLine } from "@/components/quiet-run";
 import { conversationTitle } from "@/components/sidebar";
 import { cx, IconButton } from "@/components/ui";
 import { separatorTime } from "@/lib/format";
+import { useSlot } from "@/lib/mod-ui";
 import { actions, useAuthor, useStore } from "@/lib/store";
 import { modConversation, modMessage } from "@/shared/mod-views";
 import type { Bot, Conversation, EventItem, Item } from "@/shared/types";
@@ -321,6 +322,106 @@ function TimelineItem({
   }
 }
 
+/** Whether a rebuilt row shows the same as before: rows are made anew on every change, the items in them aren't. */
+function sameRow(before: Row, after: Row) {
+  switch (before.kind) {
+    case "item":
+      return after.kind === "item" && before.item === after.item;
+    case "activity":
+      return (
+        after.kind === "activity" &&
+        before.items.length === after.items.length &&
+        before.items.every((item, i) => item === after.items[i])
+      );
+    case "separator":
+      return after.kind === "separator" && before.time === after.time;
+  }
+}
+
+/** A mod's footer under a message. It follows the chat and the team, so it's only there while a mod fills the slot. */
+function MessageFooter({ item }: { item: Item }) {
+  const conversation = useStore((state) =>
+    state.conversations.find(({ id }) => id === item.conversationId)
+  );
+  const bots = useStore((state) => state.bots);
+  if (!conversation) {
+    return null;
+  }
+  return (
+    <Slot
+      name="message.footer"
+      props={() => ({
+        message: modMessage(item),
+        conversation: modConversation(conversation, bots),
+      })}
+      wrap={cx("mt-1 flex", item.kind === "user" && "justify-end")}
+    />
+  );
+}
+
+type RowProps = {
+  row: Row;
+  previousAuthor: string | null;
+  nextAuthor: string | null;
+  directBotId: string | null;
+  quoted: Item | undefined;
+  /** Whether a mod adds a footer under each message. */
+  footers: boolean;
+};
+
+/**
+ * One row of the timeline. A long chat has thousands, and a word streaming
+ * into the last one mustn't redraw the rest, so a row only renders again
+ * when what it shows changed.
+ */
+const TimelineRow = memo(
+  function TimelineRowView({
+    row,
+    previousAuthor,
+    nextAuthor,
+    directBotId,
+    quoted,
+    footers,
+  }: RowProps) {
+    if (row.kind === "separator") {
+      return (
+        <div className="text-fg-3 mt-4 mb-1 text-center text-[11.5px]">
+          {separatorTime(row.time)}
+        </div>
+      );
+    }
+    if (row.kind === "activity") {
+      return (
+        <div className="mt-1.5">
+          <ActivityLine items={row.items} />
+        </div>
+      );
+    }
+    const author = authorOf(row);
+    const gap =
+      author !== null && author === previousAuthor ? "mt-[3px]" : "mt-2.5";
+    return (
+      <div className={gap}>
+        <TimelineItem
+          directBotId={directBotId}
+          item={row.item}
+          nextAuthor={nextAuthor}
+          previousAuthor={previousAuthor}
+          quoted={quoted}
+        />
+        {footers ? <MessageFooter item={row.item} /> : null}
+      </div>
+    );
+  },
+  (before, after) =>
+    sameRow(before.row, after.row) &&
+    before.previousAuthor === after.previousAuthor &&
+    before.nextAuthor === after.nextAuthor &&
+    before.directBotId === after.directBotId &&
+    before.quoted === after.quoted &&
+    before.footers === after.footers
+);
+
 export function ConversationView({
   conversation,
 }: {
@@ -331,6 +432,7 @@ export function ConversationView({
   const workingIds = useStore((state) => state.working[conversation.id]);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const footers = useSlot("message.footer").length > 0;
 
   const members = conversation.botIds.flatMap(
     (id) => bots.find((bot) => bot.id === id) ?? []
@@ -389,51 +491,23 @@ export function ConversationView({
           {items && items.length === 0 && typing.length === 0 && (
             <EmptyState conversation={conversation} members={members} />
           )}
-          {rows.map((row, index) => {
-            const author = authorOf(row);
-            const gap =
-              author !== null && author === authorOf(rows[index - 1])
-                ? "mt-[3px]"
-                : "mt-2.5";
-            return (
-              <Fragment key={row.key}>
-                {row.kind === "separator" ? (
-                  <div className="text-fg-3 mt-4 mb-1 text-center text-[11.5px]">
-                    {separatorTime(row.time)}
-                  </div>
-                ) : row.kind === "activity" ? (
-                  <div className="mt-1.5">
-                    <ActivityLine items={row.items} />
-                  </div>
-                ) : (
-                  <div className={gap}>
-                    <TimelineItem
-                      directBotId={directBotId}
-                      item={row.item}
-                      nextAuthor={authorOf(rows[index + 1])}
-                      previousAuthor={authorOf(rows[index - 1])}
-                      quoted={
-                        row.item.kind === "user" && row.item.replyTo
-                          ? byId.get(row.item.replyTo)
-                          : undefined
-                      }
-                    />
-                    <Slot
-                      name="message.footer"
-                      props={() => ({
-                        message: modMessage(row.item),
-                        conversation: modConversation(conversation, bots),
-                      })}
-                      wrap={cx(
-                        "mt-1 flex",
-                        row.item.kind === "user" && "justify-end"
-                      )}
-                    />
-                  </div>
-                )}
-              </Fragment>
-            );
-          })}
+          {rows.map((row, index) => (
+            <TimelineRow
+              directBotId={directBotId}
+              footers={footers}
+              key={row.key}
+              nextAuthor={authorOf(rows[index + 1])}
+              previousAuthor={authorOf(rows[index - 1])}
+              quoted={
+                row.kind === "item" &&
+                row.item.kind === "user" &&
+                row.item.replyTo
+                  ? byId.get(row.item.replyTo)
+                  : undefined
+              }
+              row={row}
+            />
+          ))}
           {typing.map((botId) => (
             <div className="mt-2.5" key={botId}>
               <TypingBubble botId={botId} />

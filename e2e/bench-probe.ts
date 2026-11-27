@@ -5,10 +5,11 @@
 
 export type BenchState = {
   commits: number;
-  /** Component renders counted while `counting` is on, in all and by name. */
+  /** Component renders counted since `count(true)`, in all and by name. */
   renders: number;
   byName: Record<string, number>;
-  counting: boolean;
+  /** Starts counting renders from what's on screen now, or stops. */
+  count: (on: boolean) => void;
   longTasks: { start: number; duration: number }[];
   /** Frames that took over 50 ms to produce, and what ran in them. */
   longFrames: { duration: number; blocking: number; scripts: string[] }[];
@@ -36,7 +37,15 @@ export function installProbe() {
     commits: 0,
     renders: 0,
     byName: {},
-    counting: false,
+    count: (on) => {
+      counting = on;
+      bench.renders = 0;
+      bench.byName = {};
+      // What's already there isn't a render of the commits to come.
+      if (on && lastRoot) {
+        walk(lastRoot.current, false);
+      }
+    },
     longTasks: [],
     longFrames: [],
     keys: [],
@@ -46,6 +55,7 @@ export function installProbe() {
     },
   };
   window.__bench = bench;
+  let counting = false;
 
   // Function, class, forwardRef and simple memo components: the fibers that run user code.
   const COMPONENT_TAGS = new Set([0, 1, 11, 15]);
@@ -66,7 +76,7 @@ export function installProbe() {
     return type?.displayName ?? type?.name ?? type?.render?.name ?? "?";
   };
   /** A component rendered in this commit if its props or hook state are new since we last saw it. */
-  const walk = (root: Fiber) => {
+  const walk = (root: Fiber, tally = true) => {
     const stack: Fiber[] = [root];
     while (stack.length > 0) {
       const fiber = stack.pop() as Fiber;
@@ -74,9 +84,10 @@ export function installProbe() {
         const before =
           seen.get(fiber) ?? (fiber.alternate && seen.get(fiber.alternate));
         if (
-          !before ||
-          before.props !== fiber.memoizedProps ||
-          before.state !== fiber.memoizedState
+          tally &&
+          (!before ||
+            before.props !== fiber.memoizedProps ||
+            before.state !== fiber.memoizedState)
         ) {
           bench.renders++;
           const name = nameOf(fiber);
@@ -97,6 +108,7 @@ export function installProbe() {
     }
   };
   const renderers = new Map<number, unknown>();
+  let lastRoot: { current: Fiber } | null = null;
   Object.assign(window, {
     __REACT_DEVTOOLS_GLOBAL_HOOK__: {
       supportsFiber: true,
@@ -110,7 +122,8 @@ export function installProbe() {
       },
       onCommitFiberRoot(_id: number, root: { current: Fiber }) {
         bench.commits++;
-        if (bench.counting) {
+        lastRoot = root;
+        if (counting) {
           walk(root.current);
         }
       },

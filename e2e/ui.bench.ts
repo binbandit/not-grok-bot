@@ -410,15 +410,15 @@ async function measureStreaming(
   });
   await settle(page, 1000);
   // Counting what each commit rendered slows it, so it's timed apart.
-  await page.evaluate(() => {
-    window.__bench.counting = true;
-    window.__bench.renders = 0;
-    window.__bench.byName = {};
-  });
+  await page.evaluate(() => window.__bench.count(true));
   const counted = await underLoad(page, cdp, () => streamAll(page, profile));
   const renders = await page.evaluate(() => {
-    window.__bench.counting = false;
-    return { total: window.__bench.renders, byName: window.__bench.byName };
+    const tally = {
+      total: window.__bench.renders,
+      byName: window.__bench.byName,
+    };
+    window.__bench.count(false);
+    return tally;
   });
   await settle(page, 1000);
   const tokens = STREAMED_WORDS * profile.streamers.length;

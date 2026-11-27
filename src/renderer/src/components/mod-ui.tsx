@@ -234,21 +234,25 @@ type ViewState = { bots: Bot[]; projects: Project[] };
 
 /**
  * Makes a built-in piece swappable with ngb.replace. `view` turns its props
- * into what mods are handed. Without a replacement it's the piece itself.
+ * into what mods are handed. Without a replacement it's the piece itself,
+ * and doesn't follow the team: every message bubble and sidebar row is one,
+ * so that would redraw them all whenever a bot changes.
  */
 export function replaceable<N extends ReplaceableName, P extends object>(
   name: N,
   Original: ComponentType<P>,
   view: (props: P, state: ViewState) => UiReplaceable[N]
 ) {
-  function Replaceable(props: P) {
-    const replacement: Replacement<N> | undefined = useReplacement(name);
+  function Replaced({
+    replacement,
+    props,
+  }: {
+    replacement: Replacement<N>;
+    props: P;
+  }) {
     const bots = useStore((state) => state.bots);
     const projects = useStore((state) => state.projects);
     const original = createElement(Original, props);
-    if (!replacement) {
-      return original;
-    }
     const viewed: UiReplaceable[ReplaceableName] = view(props, {
       bots,
       projects,
@@ -268,6 +272,14 @@ export function replaceable<N extends ReplaceableName, P extends object>(
           {createElement(replacement.value, handed)}
         </ModBoundary>
       </OriginalContext>
+    );
+  }
+  function Replaceable(props: P) {
+    const replacement: Replacement<N> | undefined = useReplacement(name);
+    return replacement ? (
+      <Replaced props={props} replacement={replacement} />
+    ) : (
+      createElement(Original, props)
     );
   }
   Replaceable.displayName = `Replaceable(${name})`;

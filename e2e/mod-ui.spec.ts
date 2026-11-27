@@ -221,3 +221,37 @@ test("safe mode skips ui.js too", async () => {
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+/** A footer under each bot message that says whether its chat is pinned. */
+const PIN_FOOTER_UI = `
+export default function setup(ngb) {
+  ngb.slot("message.footer", ({ message, conversation }) =>
+    message.kind === "bot"
+      ? ngb.h("span", { "data-testid": "pin-footer" }, conversation.pinned ? "In a pinned chat" : "In a chat")
+      : null
+  );
+}
+`;
+
+test("a message footer follows its chat as the chat changes", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ngb-home-"));
+  writeMod(home, "pin-footer", {
+    "mod.json": JSON.stringify({ name: "Pin footer" }),
+    "ui.js": PIN_FOOTER_UI,
+  });
+  const { page, gateway, close } = await launchApp({ env: { NGB_HOME: home } });
+  try {
+    await onboard(page, gateway.url);
+    const footer = page.getByTestId("timeline").getByTestId("pin-footer");
+    await expect(footer).toHaveText("In a chat");
+    // The message stays as it was; only its chat changes.
+    await page.locator("aside [data-conversation]").first().click({
+      button: "right",
+    });
+    await page.getByRole("menuitem", { name: "Pin" }).click();
+    await expect(footer).toHaveText("In a pinned chat");
+  } finally {
+    await close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
