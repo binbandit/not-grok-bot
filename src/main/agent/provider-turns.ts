@@ -85,7 +85,9 @@ export function createProviderTurns(store: Store, chat: Chat) {
     chat.post({
       kind: "event",
       conversationId: turn.conversationId,
-      botId: turn.bot.id,
+      // The app's note, not the bot's: as the bot's own line it would read in
+      // the turn's history as if the bot had already answered.
+      botId: null,
       icon: "info",
       text: handOffLine(from, out, to),
     });
