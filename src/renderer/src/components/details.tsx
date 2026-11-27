@@ -185,7 +185,7 @@ function RoutineEditor({
   const [watch, setWatch] = useState(savedWatch);
   const [watchProblem, setWatchProblem] = useState<string | null>(null);
   const [light, setLight] = useState(existing?.light ?? false);
-  const models = useRoutineModels(bot);
+  const models = useRoutineModels(bot, light);
 
   const [hour = "8", minute = "0"] = time
     .split(":")

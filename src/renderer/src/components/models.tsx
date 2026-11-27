@@ -533,26 +533,27 @@ export function ChoiceSelect({
 
 /**
  * What a bot's routines think with, in words: its own model, and the light
- * one its quick checks use (see lightModel). Null while the plan's models load.
+ * one its quick checks use (see lightModel). Asking the plan for its models
+ * takes a moment, so it's only asked once `light` is chosen; null until then.
  */
-export function useRoutineModels(bot: Bot) {
+export function useRoutineModels(bot: Bot, light: boolean) {
   const settings = useStore((state) => state.settings);
   const main = modelFor(settings, bot);
   const subscription = main.provider === "gateway" ? null : main.provider;
-  const { status } = useProviderStatus(subscription);
+  const { status } = useProviderStatus(light ? subscription : null);
   if (subscription && !status) {
     return { main: describeModel(main), light: null };
   }
   const models = modelsOf(status);
-  const light = lightModel(main, settings, subscription ? models : null);
+  const quick = lightModel(main, settings, subscription ? models : null);
   const name =
-    models.find((option) => option.id === light.model)?.label ??
-    (light.model || "the default model");
+    models.find((option) => option.id === quick.model)?.label ??
+    (quick.model || "the default model");
   return {
     main: describeModel(main),
-    light: light.effort ? `${name} at low effort` : name,
+    light: quick.effort ? `${name} at low effort` : name,
     /** A gateway without a light model of its own uses the main one. */
-    sameAsMain: main.provider === "gateway" && light.model === main.model,
+    sameAsMain: main.provider === "gateway" && quick.model === main.model,
   };
 }
 
