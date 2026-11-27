@@ -125,7 +125,7 @@ test("first run starts on the plan it finds signed in, with the others as backup
 
     await page.getByPlaceholder("Your name").fill("Sam");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByRole("button", { name: "Start Chat" }).click();
+    await page.getByRole("button", { name: "Start chat" }).click();
     await expect(
       page.getByTestId("timeline").getByText("Hello from Claude.")
     ).toBeVisible();

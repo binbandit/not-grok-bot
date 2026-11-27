@@ -67,7 +67,7 @@ test("a bot thinks with a ChatGPT plan through Codex", async () => {
     ]);
     await model.selectOption("gpt-fake-mini");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByRole("button", { name: "Start Chat" }).click();
+    await page.getByRole("button", { name: "Start chat" }).click();
     const timeline = page.getByTestId("timeline");
     await expect(
       timeline.getByText("Hi! What should I start on?")

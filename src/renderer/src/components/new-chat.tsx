@@ -131,7 +131,7 @@ export function NewChatModal() {
           <span className="bg-accent text-accent-fg flex size-7 items-center justify-center rounded-full">
             <Plus size={16} />
           </span>
-          Create new Bot
+          Create a bot
         </Row>
         <Row className="font-medium" onClick={() => void addProject()}>
           <span className="bg-surface-strong text-fg flex size-7 items-center justify-center rounded-full">

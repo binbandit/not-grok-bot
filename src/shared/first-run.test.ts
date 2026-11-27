@@ -54,9 +54,8 @@ describe("foundLine", () => {
   });
 
   test("an app that only needs a sign-in, or none at all", () => {
-    expect(foundLine(found({ codex: signedOut }), "codex")).toBe(
-      "Codex is on this Mac. Sign in once, and bots will think with your ChatGPT plan."
-    );
+    // Its sign-in row is the one thing to do, so this doesn't say it again.
+    expect(foundLine(found({ codex: signedOut }), "codex")).toBeNull();
     expect(foundLine(found({}), "gateway")).toStartWith(
       "Claude Code, Codex and Copilot CLI aren't on this Mac."
     );

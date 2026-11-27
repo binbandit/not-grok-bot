@@ -26,7 +26,7 @@ test("onboard, meet a bot, and answer its question", async () => {
       file?.submenu?.items.find((item) => item.label === "New Chat")?.click();
     });
     await expect(
-      page.getByRole("dialog").getByText("Create new Bot")
+      page.getByRole("dialog").getByText("Create a bot")
     ).toBeVisible();
   } finally {
     await close();

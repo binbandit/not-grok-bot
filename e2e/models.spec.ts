@@ -91,7 +91,7 @@ test("the saved gateway key only goes to the gateway it was saved for", async ()
     await page.getByRole("button", { name: "Test connection" }).click();
     await expect(page.getByText(CONNECTED)).toBeVisible();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByRole("button", { name: "Start Chat" }).click();
+    await page.getByRole("button", { name: "Start chat" }).click();
 
     await page.getByRole("button", { name: "Settings" }).click();
     await page.getByRole("button", { name: "Models" }).click();

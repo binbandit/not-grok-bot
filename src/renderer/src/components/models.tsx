@@ -374,7 +374,9 @@ function SubscriptionSetup({
   return (
     <div>
       {about ? (
-        <p className="text-fg-2 mb-3 px-1 text-[13px]">{ABOUT[provider]}</p>
+        <p className="text-fg-2 mb-3 px-1 text-[13px] text-pretty">
+          {ABOUT[provider]}
+        </p>
       ) : null}
       <div className="bg-surface flex min-h-12 items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13px]">
         <div className="min-w-0 flex-1">

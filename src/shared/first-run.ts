@@ -40,14 +40,17 @@ const listed = (names: string[]) =>
     ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
     : (names[0] ?? "");
 
-/** What onboarding says it found, for the provider it picked. */
-export function foundLine(detected: Detected, best: ProviderId) {
+/**
+ * What onboarding says it found, for the provider it picked. Nothing when the
+ * app it found only needs a sign-in: the sign-in row below says just that.
+ */
+export function foundLine(detected: Detected, best: ProviderId): string | null {
   if (best === "gateway") {
     return "Claude Code, Codex and Copilot CLI aren't on this Mac. Connect an AI gateway, or install one of them and open the app again.";
   }
   const plan = PROVIDER_NAMES[best];
   if (detected[best].state !== "ready") {
-    return `${APPS[best]} is on this Mac. Sign in once, and bots will think with your ${plan} plan.`;
+    return null;
   }
   const backups = backupsFor(detected, best).map((id) => PROVIDER_NAMES[id]);
   const takeOver =
