@@ -19,10 +19,6 @@ const FAKE_APPS = {
 };
 
 /**
- * Launchers for the fakes in `bin`. The app hands a plan's CLI only the
- * environment it needs, so a fake's FAKE_* settings ride in its launcher.
- */
-/**
  * A GitHub CLI that's signed out, after any fake gh a test brings, so the real
  * one on this Mac (and the human's GitHub account) never answers a test.
  */
@@ -35,6 +31,10 @@ function installSignedOutGh(bin: string) {
   );
 }
 
+/**
+ * Launchers for the fakes in `bin`. The app hands a plan's CLI only the
+ * environment it needs, so a fake's FAKE_* settings ride in its launcher.
+ */
 function installFakeApps(bin: string, settings: Record<string, string>) {
   mkdirSync(bin);
   const exports = Object.entries(settings)
