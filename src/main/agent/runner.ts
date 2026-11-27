@@ -1,3 +1,9 @@
+import {
+  heldNote,
+  humanStepped,
+  isBackgroundJob,
+  waitedMidway,
+} from "@/agent/background-work";
 import type { Engine, TurnPart, TurnRequest } from "@/agent/engines/types";
 import { historyLines } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
@@ -5,7 +11,7 @@ import { buildInstructions, turnNote } from "@/agent/instructions";
 import { createLightModels } from "@/agent/light-models";
 import { PAUSED, pausedMidway, stoppingWhenPaused } from "@/agent/pause";
 import { createProjectTools } from "@/agent/project-tools";
-import { createProviderTurns } from "@/agent/provider-turns";
+import { createProviderTurns, WaitingForPlan } from "@/agent/provider-turns";
 import type { RoutineRun } from "@/agent/routine-runs";
 import { createRoutineTools, startRoutineRun } from "@/agent/routine-runs";
 import { createThoughts } from "@/agent/thoughts";
@@ -52,6 +58,9 @@ const PAUSED_KEY = "paused";
 /** Added to a job picked back up after the app closed partway through it. */
 const RESUME_NOTE =
   "[The app closed while you were in the middle of this. Your messages and tool results above show how far you got. Check where things stand, then carry on without redoing finished steps.]";
+
+/** A routine run in progress, which decides at its end whether it was quiet. */
+type RoutineCheck = ReturnType<typeof startRoutineRun>;
 
 /** How a queued turn ended, for whoever waits on it (such as `ngb ask`). */
 export type TurnEnd =
@@ -151,7 +160,7 @@ export function createRunner(services: Services) {
   /** While paused, queued turns wait and running ones stop at their next step (see pause.ts). */
   let paused = store.readState<boolean>(PAUSED_KEY) ?? false;
   /** Routine runs a pause stopped partway. Each carries on with its own check, so a quiet run still folds into one line. */
-  const pausedChecks = new Map<string, ReturnType<typeof startRoutineRun>>();
+  const pausedChecks = new Map<string, RoutineCheck>();
   const busy = new Set<string>();
   const running = new Map<
     string,
@@ -173,12 +182,15 @@ export function createRunner(services: Services) {
     ends.get(job.id)?.resolve(outcome);
     ends.delete(job.id);
   };
+  /** When each held job may try again: background work waiting for its plan, or for tomorrow. */
+  const parkedUntil = new Map<string, number>();
   /** Jobs dropped before they ran: they're done, and nothing resumes them. */
   const drop = (jobs: LoggedJob[]) => {
     log.finish(...jobs.map((job) => job.id));
     for (const job of jobs) {
       pausedChecks.get(job.id)?.finish(true);
       pausedChecks.delete(job.id);
+      parkedUntil.delete(job.id);
       end(job, { status: "stopped", botId: job.botId });
     }
   };
@@ -270,7 +282,8 @@ export function createRunner(services: Services) {
     chain: string[],
     routineRun?: RoutineRun,
     pausable?: AbortController,
-    job?: LoggedJob
+    job?: LoggedJob,
+    background = false
   ): Promise<{ engine: Engine; request: TurnRequest }> {
     const settings = store.settings();
     // Claude and ChatGPT models always see images; a gateway model only if it says so.
@@ -351,7 +364,7 @@ export function createRunner(services: Services) {
       waitingOnMe: chain,
       markReported: () => reportedAt.set(bot.id, Date.now()),
       delegate: (to, message) =>
-        delegate(bot, to, message, signal, [...chain, bot.id]),
+        delegate(bot, to, message, signal, [...chain, bot.id], background),
       wake,
     };
 
@@ -423,7 +436,8 @@ export function createRunner(services: Services) {
    * Runs one bot turn and returns everything it said. A turn the human didn't
    * start is silent for a project's bots: task bots and chiefs talking among
    * themselves shouldn't buzz the human once per task. A `pausable` turn stops
-   * at its next step when the team is paused.
+   * at its next step when the team is paused. A `background` one never moves
+   * to another plan: `waiting` says its own was out (see background-work.ts).
    */
   async function execute(
     bot: Bot,
@@ -434,16 +448,27 @@ export function createRunner(services: Services) {
     routineRun?: RoutineRun,
     silent = false,
     pausable?: AbortController,
-    job?: LoggedJob
-  ) {
+    job?: LoggedJob,
+    background = false
+  ): Promise<{ reply: string; waiting: WaitingForPlan | null }> {
     const bubbles = createBubbles(chat, conversationId, bot.id, silent);
     const thoughts = createThoughts(chat, conversationId, bot.id);
+    const startedAt = Date.now();
     setWorking(conversationId, bot.id, 1);
     try {
       await providerTurns.run({
         bot,
         conversationId,
         signal,
+        // Once the human answers one of its approvals, they're watching this turn.
+        background: () =>
+          background &&
+          !humanStepped(
+            store.items.recent(conversationId, 40),
+            bot.id,
+            startedAt
+          ),
+        routineId: routineRun?.routine.id,
         prepare: async (model, note) =>
           prepare(
             bot,
@@ -455,7 +480,8 @@ export function createRunner(services: Services) {
             chain,
             routineRun,
             pausable,
-            job
+            job,
+            background
           ),
         onPart: (part) => {
           switch (part.type) {
@@ -488,9 +514,13 @@ export function createRunner(services: Services) {
     } catch (error) {
       thoughts.finish();
       bubbles.finish();
+      // Background work waiting for its plan picks up later.
+      if (error instanceof WaitingForPlan) {
+        return { reply: bubbles.texts.join("\n\n"), waiting: error };
+      }
       // Quitting and pausing aren't the human pressing Stop: the turn picks up later.
       if (signal.aborted && (quitting || signal.reason === PAUSED)) {
-        return bubbles.texts.join("\n\n");
+        return { reply: bubbles.texts.join("\n\n"), waiting: null };
       }
       chat.post(
         signal.aborted
@@ -513,7 +543,7 @@ export function createRunner(services: Services) {
       bubbles.finish();
       setWorking(conversationId, bot.id, -1);
     }
-    return bubbles.texts.join("\n\n");
+    return { reply: bubbles.texts.join("\n\n"), waiting: null };
   }
 
   /**
@@ -525,7 +555,9 @@ export function createRunner(services: Services) {
     to: Bot,
     message: string,
     signal: AbortSignal,
-    chain: string[]
+    chain: string[],
+    /** Whether the asking turn is background work, which theirs is part of. */
+    background: boolean
   ): Promise<Delegated> {
     if (chain.length > MAX_DELEGATION_DEPTH) {
       return Promise.resolve({
@@ -547,20 +579,31 @@ export function createRunner(services: Services) {
       { kind: "bot", conversationId, botId: from.id, text: message },
       { silent: to.projectId !== undefined }
     );
-    // One bot never runs twice at once (two runs would trip over the same files and
-    // screen). A busy bot gets the message queued and answers when it's free.
-    if (busy.has(to.id)) {
+    /** Queues the message for a turn of their own later, with `note` for the sender. */
+    const queueIt = (note: string): Delegated => {
       enqueue({
         botId: to.id,
         conversationId,
         kind: "message",
         trigger: `[${from.name} sent you the message above while you were busy. If what you've done since already answers it, end your turn without replying. Otherwise handle it now and send ${from.name} your answer with message_bot.]`,
         hops: 0,
+        background,
       });
-      return Promise.resolve({
-        status: "queued",
-        note: `${to.name} is busy right now. Your message is queued and they'll message you back if it still needs an answer. Carry on with your own work, or end your turn.`,
-      });
+      return { status: "queued", note };
+    };
+    // One bot never runs twice at once (two runs would trip over the same files and
+    // screen). A busy bot gets the message queued and answers when it's free.
+    if (busy.has(to.id)) {
+      return Promise.resolve(
+        queueIt(
+          `${to.name} is busy right now. Your message is queued and they'll message you back if it still needs an answer. Carry on with your own work, or end your turn.`
+        )
+      );
+    }
+    // So does one whose background work is held: its plan is out, or today's cap is used.
+    const held = background ? providerTurns.hold(to) : null;
+    if (held) {
+      return Promise.resolve(queueIt(heldNote(to.name, held)));
     }
     const trigger = `[${from.name} just sent you the message above and is waiting on your reply. Earlier messages in this chat are already handled. Do what this one asks yourself, then answer in one short message. Don't hand the work back to them.]`;
     // Written down like any turn, so it's picked back up if the app closes partway.
@@ -589,9 +632,23 @@ export function createRunner(services: Services) {
       controller.signal,
       chain,
       undefined,
-      to.projectId !== undefined
+      to.projectId !== undefined,
+      undefined,
+      undefined,
+      background
     )
-      .then((reply): Delegated => ({ status: "replied", reply }))
+      .then(({ reply, waiting }): Delegated => {
+        if (!waiting) {
+          return { status: "replied", reply };
+        }
+        // Their plan ran out partway: the message waits in line until it's back.
+        const hold = providerTurns.hold(to);
+        return queueIt(
+          hold
+            ? heldNote(to.name, hold)
+            : `${to.name} couldn't take it right now. Your message is queued and they'll message you back if it still needs an answer.`
+        );
+      })
       .finally(() => {
         if (!quitting) {
           log.finish(logged.id);
@@ -612,6 +669,9 @@ export function createRunner(services: Services) {
       drop([job]);
       return;
     }
+    if (heldBack(botId, bot, job)) {
+      return;
+    }
     const controller = new AbortController();
     running.set(botId, {
       conversationId: job.conversationId,
@@ -624,7 +684,7 @@ export function createRunner(services: Services) {
       ? (pausedChecks.get(job.id) ?? startRoutineRun(services, routine))
       : null;
     pausedChecks.delete(job.id);
-    const reply = await execute(
+    const { reply, waiting } = await execute(
       bot,
       job.conversationId,
       [check?.trigger, job.trigger].filter(Boolean).join("\n\n") || null,
@@ -634,15 +694,16 @@ export function createRunner(services: Services) {
       bot.projectId !== undefined &&
         (job.kind === "wake" || job.kind === "message"),
       controller,
-      job
+      job,
+      isBackgroundJob(job)
     );
     running.delete(botId);
+    if (waiting) {
+      waitForPlan(botId, bot, job, waiting, check);
+      return;
+    }
     if (controller.signal.reason === PAUSED) {
-      // Still logged and still awaited: it goes back to the front of the queue for Resume.
-      if (check) {
-        pausedChecks.set(job.id, check);
-      }
-      queues.set(botId, [pausedMidway(job), ...(queues.get(botId) ?? [])]);
+      pausedPartway(botId, job, check);
       return;
     }
     check?.finish(controller.signal.aborted);
@@ -663,9 +724,76 @@ export function createRunner(services: Services) {
     }
   }
 
-  /** The next job a bot should take, unless the team is paused. */
-  const next = (botId: string) =>
-    paused ? undefined : queues.get(botId)?.shift();
+  /** The next job a bot should take, unless the team is paused: the first one that isn't held. */
+  function nextJob(botId: string) {
+    const queue = queues.get(botId);
+    if (paused || !queue) {
+      return;
+    }
+    const now = Date.now();
+    const index = queue.findIndex(
+      (queued) => (parkedUntil.get(queued.id) ?? 0) <= now
+    );
+    const [job] = index < 0 ? [] : queue.splice(index, 1);
+    if (job) {
+      parkedUntil.delete(job.id);
+    }
+    return job;
+  }
+
+  /** Still logged and still awaited: a turn a pause stopped goes back to the front of the queue for Resume. */
+  function pausedPartway(
+    botId: string,
+    job: LoggedJob,
+    check: RoutineCheck | null
+  ) {
+    if (check) {
+      pausedChecks.set(job.id, check);
+    }
+    queues.set(botId, [pausedMidway(job), ...(queues.get(botId) ?? [])]);
+  }
+
+  /** Parks background work that can't run now (its plan is out, or today's cap is used); whether it did. */
+  function heldBack(botId: string, bot: Bot, job: LoggedJob) {
+    const hold = isBackgroundJob(job) ? providerTurns.hold(bot) : null;
+    if (hold) {
+      park(botId, job, hold.retryAt);
+    }
+    return hold !== null;
+  }
+
+  /**
+   * Background work its plan turned away: back in line until the plan is
+   * back. Its routine run ends here, so the chat isn't held back for hours;
+   * it starts afresh then.
+   */
+  function waitForPlan(
+    botId: string,
+    bot: Bot,
+    job: LoggedJob,
+    waiting: WaitingForPlan,
+    check: RoutineCheck | null
+  ) {
+    check?.finish(true);
+    const parked = waiting.partway ? waitedMidway(job) : job;
+    log.requeue(parked);
+    park(botId, parked, providerTurns.hold(bot)?.retryAt ?? Date.now());
+  }
+
+  /**
+   * Holds background work at the front of its bot's line, after any already
+   * held, until `until`; the bot takes its other turns (the human's messages)
+   * meanwhile. A routine's later runs fold into the held one, so they don't pile up.
+   */
+  function park(botId: string, job: LoggedJob, until: number) {
+    const at = Math.max(until, Date.now() + 1000);
+    const queue = queues.get(botId) ?? [];
+    const free = queue.findIndex((queued) => !parkedUntil.has(queued.id));
+    queue.splice(free < 0 ? queue.length : free, 0, job);
+    queues.set(botId, queue);
+    parkedUntil.set(job.id, at);
+    setTimeout(() => void drain(botId), at - Date.now()).unref();
+  }
 
   async function drain(botId: string) {
     if (busy.has(botId) || paused) {
@@ -673,7 +801,7 @@ export function createRunner(services: Services) {
     }
     busy.add(botId);
     try {
-      for (let job = next(botId); job; job = next(botId)) {
+      for (let job = nextJob(botId); job; job = nextJob(botId)) {
         // biome-ignore lint/performance/noAwaitInLoops: a bot answers one turn at a time, in order.
         await runJob(botId, job);
       }

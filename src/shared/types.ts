@@ -48,6 +48,12 @@ export type Bot = {
   task?: BotTask;
   /** "home": works in the app's home folder (theme.css, mods) instead of the shared computer. */
   workspace?: "home";
+  /**
+   * Background work (routines, task work, teammates' queued messages) stops
+   * for the day after this many turns. Unset means no cap; turns the human
+   * starts never count and are never stopped.
+   */
+  backgroundCap?: number;
 };
 
 /** A git repository with a chief bot that hands work to temporary task bots. */

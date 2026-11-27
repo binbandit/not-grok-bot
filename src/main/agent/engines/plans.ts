@@ -4,8 +4,9 @@ import type {
   PlanWindow,
   SittingOut,
   UsageEntry,
+  UsageTotals,
 } from "@/shared/plans";
-import { dayKey } from "@/shared/plans";
+import { addUsage, dayKey, NO_USAGE } from "@/shared/plans";
 import type { ProviderId } from "@/shared/types";
 import type { Store } from "@/store";
 
@@ -16,8 +17,18 @@ import type { Store } from "@/store";
 const KEY = "plans";
 /** How many days of usage are kept. */
 const KEEP_DAYS = 90;
+/** Where today's background turns and routine runs are counted. */
+const WORK_KEY = "work";
 
 type Plans = Partial<Record<ProviderId, PlanState>>;
+
+/** One day's work by kind: background turns per bot (what a cap counts) and runs per routine. */
+export type DayWork = {
+  day: string;
+  background: Record<string, number>;
+  /** Each routine's runs (as `turns`) and what they used, by routine id. */
+  routines: Record<string, UsageTotals>;
+};
 
 export function createPlans(store: Store) {
   const read = () => store.readState<Plans>(KEY) ?? {};
@@ -32,6 +43,12 @@ export function createPlans(store: Store) {
     });
   };
   let prunedOn: string | null = null;
+  /** The day's background turns and routine runs; each day starts from nothing. */
+  const workOn = (at = new Date()): DayWork => {
+    const day = dayKey(at);
+    const work = store.readState<DayWork>(WORK_KEY);
+    return work?.day === day ? work : { day, background: {}, routines: {} };
+  };
 
   return {
     /** The providers sitting out turns, and until when. */
@@ -76,6 +93,40 @@ export function createPlans(store: Store) {
         store.usage.prune(dayKey(oldest));
       }
     },
+
+    /** Counts one attempt's work toward the day's background turns and its routine's runs. */
+    countWork(
+      entry: {
+        botId: string;
+        background: boolean;
+        routineId?: string;
+        used: UsageTotals;
+      },
+      at = new Date()
+    ) {
+      if (!(entry.background || entry.routineId)) {
+        return;
+      }
+      const work = workOn(at);
+      const { botId, routineId, used } = entry;
+      store.writeState(WORK_KEY, {
+        ...work,
+        background: entry.background
+          ? {
+              ...work.background,
+              [botId]: (work.background[botId] ?? 0) + used.turns,
+            }
+          : work.background,
+        routines: routineId
+          ? {
+              ...work.routines,
+              [routineId]: addUsage(work.routines[routineId] ?? NO_USAGE, used),
+            }
+          : work.routines,
+      } satisfies DayWork);
+    },
+
+    work: workOn,
 
     /** Today's usage and what's known of each plan, minus what has already passed. */
     info(now = new Date()): PlansInfo {

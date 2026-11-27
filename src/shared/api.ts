@@ -1,3 +1,4 @@
+import type { BotUsage } from "@/shared/background-work";
 import type {
   ImportChoices,
   ImportedPack,
@@ -207,6 +208,8 @@ export type Api = {
   detectProviders: () => Promise<Record<SubscriptionId, ProviderStatus>>;
   /** Today's usage per provider, project and bot, and what's known of each plan's limits. */
   plans: () => Promise<PlansInfo>;
+  /** One bot's day: what it used, its routines' runs, and whether its background work waits. */
+  botUsage: (botId: string) => Promise<BotUsage>;
   /** Signs in to ChatGPT for Codex in the browser; resolves once it's done. */
   signInCodex: () => Promise<{ ok: true } | { error: string }>;
   /** Signs Codex out of ChatGPT, so another account can sign in. */
@@ -225,7 +228,9 @@ export type Api = {
   ) => Promise<{ bot: Bot; conversation: Conversation }>;
   updateBot: (
     id: string,
-    patch: Partial<BotDraft & Pick<Bot, "connectorIds" | "model">>
+    patch: Partial<
+      BotDraft & Pick<Bot, "connectorIds" | "model" | "backgroundCap">
+    >
   ) => Promise<void>;
   /** Removing a task bot discards its work; removing a chief removes its project. */
   deleteBot: (id: string) => Promise<void>;

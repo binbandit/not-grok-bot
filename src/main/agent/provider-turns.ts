@@ -1,11 +1,14 @@
 import type { ToolSet } from "ai";
+import { backgroundHold } from "@/agent/background-work";
 import { refusalOf } from "@/agent/engines/failures";
 import {
   failedEverywhere,
   handOffLine,
+  isSittingOut,
   modelsToTry,
   sitOut,
   turnModels,
+  waitLine,
 } from "@/agent/engines/fallback";
 import { createPlans } from "@/agent/engines/plans";
 import type { ChatPart, Engine, TurnRequest } from "@/agent/engines/types";
@@ -20,18 +23,39 @@ import type { Store } from "@/store";
 // A turn runs on the bot's provider. When that one turns it away (its plan's
 // limit, a busy service, a sign-in), the next provider in the team's order
 // takes the same turn, the chat gets one quiet line saying so, and the one
-// that refused sits out later turns until it's back. Every attempt's usage
-// is counted on this Mac.
+// that refused sits out later turns until it's back. Background work never
+// moves on: it stops with WaitingForPlan, and the runner puts it back in line
+// until its own provider is back (see background-work.ts). Every attempt's
+// usage is counted on this Mac.
 
 /** Added to a turn picked up by another provider after the first got partway. */
 const PARTWAY_NOTE =
   "[Your last attempt at this turn stopped partway, so some of it may already be done. Check where things stand, then carry on without redoing finished steps.]";
+
+/** Why background work stopped: its own provider is out, and it waits for it rather than using another. */
+export class WaitingForPlan extends Error {
+  readonly provider: ProviderId;
+  readonly out: SittingOut;
+  /** Whether the turn got partway first, so picking it back up needs to say so. */
+  readonly partway: boolean;
+
+  constructor(provider: ProviderId, out: SittingOut, partway: boolean) {
+    super(`Waiting for ${provider} to be back`);
+    this.provider = provider;
+    this.out = out;
+    this.partway = partway;
+  }
+}
 
 /** What the runner gives a turn: how to set up each attempt, and where its chat parts go. */
 export type ProviderTurn = {
   bot: Bot;
   conversationId: string;
   signal: AbortSignal;
+  /** Whether nobody is waiting on it right now; asked again whenever it matters. */
+  background: () => boolean;
+  /** The routine this turn runs, whose runs are counted. */
+  routineId?: string;
   /** Sets up an attempt on `model`; `note` goes under the turn's trigger. */
   prepare: (
     model: ModelRef,
@@ -66,22 +90,24 @@ function noticing(tools: ToolSet, onCall: () => void): ToolSet {
 
 export function createProviderTurns(store: Store, chat: Chat) {
   const plans = createPlans(store);
-  /** The chats already told a provider is out, until it takes a turn again. */
+  /** The chats already told a provider is out (by hand-off or wait), until it takes a turn again. */
   const told = new Map<ProviderId, Set<string>>();
 
-  /** Says once per chat that a provider is out and who took the turn instead. */
+  /** Says once per chat that a provider is out, and who took the turn instead or that it waits (`to` null). */
   function tell(
     turn: ProviderTurn,
     from: ProviderId,
     out: SittingOut,
-    to: ProviderId
+    to: ProviderId | null
   ) {
     const chats = told.get(from) ?? new Set<string>();
     told.set(from, chats);
-    if (chats.has(turn.conversationId)) {
+    // Waiting and handing off are each worth saying once: a chat that heard one hasn't heard the other.
+    const key = to ? turn.conversationId : `wait:${turn.conversationId}`;
+    if (chats.has(key)) {
       return;
     }
-    chats.add(turn.conversationId);
+    chats.add(key);
     chat.post({
       kind: "event",
       conversationId: turn.conversationId,
@@ -89,7 +115,7 @@ export function createProviderTurns(store: Store, chat: Chat) {
       // the turn's history as if the bot had already answered.
       botId: null,
       icon: "info",
-      text: handOffLine(from, out, to),
+      text: to ? handOffLine(from, out, to) : waitLine(from, out),
     });
   }
 
@@ -97,13 +123,20 @@ export function createProviderTurns(store: Store, chat: Chat) {
     turn: ProviderTurn,
     provider: ProviderId,
     used: UsageTotals
-  ) =>
+  ) => {
     plans.record({
       provider,
       botId: turn.bot.id,
       projectId: turn.bot.projectId ?? null,
       ...used,
     });
+    plans.countWork({
+      botId: turn.bot.id,
+      background: turn.background(),
+      routineId: turn.routineId,
+      used,
+    });
+  };
 
   /**
    * Runs one attempt; resolves once the provider finished the turn. Any output
@@ -152,12 +185,16 @@ export function createProviderTurns(store: Store, chat: Chat) {
     record(turn, model.provider, used);
   }
 
-  /** After a failed attempt: whether `next` may take the turn. A provider that refused sits out. */
+  /**
+   * After a failed attempt: whether `next` may take the turn. A provider that
+   * refused sits out, and background work waits for it instead of moving on.
+   */
   function handOff(
     turn: ProviderTurn,
     model: ModelRef,
     error: unknown,
-    next: ModelRef | undefined
+    next: ModelRef | undefined,
+    partway: boolean
   ) {
     const refused = refusalOf(error);
     const on = `${model.provider} (${model.model || "default model"})`;
@@ -172,6 +209,14 @@ export function createProviderTurns(store: Store, chat: Chat) {
     }
     const out = sitOut(refused.refusal, refused.resetsAt, Date.now());
     plans.sitOut(model.provider, out);
+    if (turn.background()) {
+      log.warn(
+        "turn",
+        `${turn.bot.name}'s background turn was turned away on ${on} (${refused.refusal}); it waits for it`
+      );
+      tell(turn, model.provider, out, null);
+      throw new WaitingForPlan(model.provider, out, partway);
+    }
     log.warn(
       "turn",
       `${turn.bot.name}'s turn was turned away on ${on} (${refused.refusal})${next ? `; ${next.provider} takes it` : ""}`
@@ -183,14 +228,30 @@ export function createProviderTurns(store: Store, chat: Chat) {
   }
 
   return {
-    /** Runs a turn on the first provider that takes it. Throws why none did. */
+    /** Why a bot's background work can't run right now, if it can't (see background-work.ts). */
+    hold: (bot: Bot, now = new Date()) =>
+      backgroundHold({ plans, settings: store.settings() }, bot, now),
+
+    /**
+     * Runs a turn on the first provider that takes it. Throws why none did, or
+     * WaitingForPlan when it's background work and its own provider is out.
+     */
     async run(turn: ProviderTurn) {
       const models = turnModels(store.settings(), turn.bot);
+      const [own] = models;
+      const skipped = own && plans.sittingOut()[own.provider];
+      // Background work doesn't try anyone else; it waits for its own provider.
+      if (
+        own &&
+        skipped &&
+        isSittingOut(skipped, Date.now()) &&
+        turn.background()
+      ) {
+        throw new WaitingForPlan(own.provider, skipped, false);
+      }
       const queue = modelsToTry(models, plans.sittingOut(), Date.now());
       // The bot's own provider sitting out this turn is worth a line too.
-      const [own] = models;
       const [first] = queue;
-      const skipped = own && plans.sittingOut()[own.provider];
       if (own && skipped && first && first.provider !== own.provider) {
         tell(turn, own.provider, skipped, first.provider);
       }
@@ -210,7 +271,9 @@ export function createProviderTurns(store: Store, chat: Chat) {
             throw error;
           }
           failures.push({ provider: model.provider, error });
-          if (!handOff(turn, model, error, queue[index + 1])) {
+          if (
+            !handOff(turn, model, error, queue[index + 1], progress.partway)
+          ) {
             break;
           }
         }

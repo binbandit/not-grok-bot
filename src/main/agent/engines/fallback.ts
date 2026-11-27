@@ -5,8 +5,9 @@ import type { Bot, ModelRef, ProviderId, Settings } from "@/shared/types";
 
 // When a provider turns a turn away (its plan's limit, a busy service, a
 // sign-in), the next provider in the team's order takes it, and the one that
-// refused sits out later turns until it's back. These are the decisions; the
-// runner acts on them in provider-turns.ts.
+// refused sits out later turns until it's back. Background work is the
+// exception: it waits for its own provider instead (see background-work.ts).
+// These are the decisions; the runner acts on them in provider-turns.ts.
 
 /** How long a provider sits out when it didn't say when it's back. */
 const GUESSED_MS: Record<Refusal, number> = {
@@ -44,9 +45,13 @@ export function turnModels(
   ];
 }
 
+/** When a provider sitting out gets its next try: its reset, or sooner when that's far off. */
+export const backAt = (out: SittingOut) =>
+  Math.min(out.until, out.since + RETRY_MS);
+
 /** Whether a provider is sitting out a turn starting now. */
 export const isSittingOut = (out: SittingOut | undefined, now: number) =>
-  out !== undefined && now < Math.min(out.until, out.since + RETRY_MS);
+  out !== undefined && now < backAt(out);
 
 /**
  * Which of a turn's models to try, in order: those whose providers aren't
@@ -115,6 +120,16 @@ function whyOut(
           return `${PROVIDER_NAMES[provider]} isn't signed in`;
       }
   }
+}
+
+/** The quiet line a chat gets when background work waits for its own plan: "Claude's plan limit is reached until 4:30 PM, so this waits for it". */
+export function waitLine(
+  provider: ProviderId,
+  out: SittingOut,
+  now = new Date(),
+  locale?: string
+) {
+  return `${whyOut(provider, out, now, locale)}, so this waits for it`;
 }
 
 /** The quiet line a chat gets when a turn moves on: "Claude's plan limit is reached until 4:30 PM, so ChatGPT took this turn". */

@@ -24,6 +24,11 @@ export type Job = {
   /** Set on a job picked back up after being cut off, so it's only resumed once. */
   resumed?: boolean;
   /**
+   * Whether it's background work, when its kind alone doesn't say: a
+   * teammate's queued message is, if the turn that sent it was (see background-work.ts).
+   */
+  background?: boolean;
+  /**
    * The teammate waiting on this turn's reply through message_bot. If the app
    * closes partway, they've stopped waiting, so the resumed turn answers them
    * with a message instead.

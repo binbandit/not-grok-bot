@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { dialog, shell } from "electron";
 
+import { backgroundHold } from "@/agent/background-work";
 import { createProviderChecks } from "@/agent/engines/checks";
 import { createPlans } from "@/agent/engines/plans";
 import type { Runner } from "@/agent/runner";
@@ -22,6 +23,7 @@ import { search } from "@/search";
 import type { Services } from "@/services";
 import type { Handlers } from "@/shared/api";
 import { modelFor } from "@/shared/models";
+import { addUsage, NO_USAGE } from "@/shared/plans";
 import type { Item } from "@/shared/types";
 import { directConversationId } from "@/store";
 import { hireTeammate } from "@/teammates";
@@ -103,6 +105,30 @@ export function createApi(
     providerStatus: (provider) => checks.status(provider),
     detectProviders: () => checks.detect(),
     plans: () => plans.info(),
+    botUsage: (botId) => {
+      const now = new Date();
+      const work = plans.work(now);
+      const bot = store.bots.get(botId);
+      return {
+        today: plans
+          .info(now)
+          .usage.filter((entry) => entry.botId === botId)
+          .reduce(addUsage, NO_USAGE),
+        backgroundTurns: work.background[botId] ?? 0,
+        routines: Object.fromEntries(
+          store.routines
+            .all()
+            .flatMap(({ id, botId: owner }) =>
+              owner === botId && work.routines[id]
+                ? [[id, work.routines[id]]]
+                : []
+            )
+        ),
+        hold: bot
+          ? backgroundHold({ plans, settings: store.settings() }, bot, now)
+          : null,
+      };
+    },
     signInCodex: () => services.engines.codex.signIn(),
     signOutCodex: () => services.engines.codex.signOut(),
     signInClaude: () => services.engines.claude.signIn(),
