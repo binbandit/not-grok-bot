@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { MAX_PHOTO_BYTES, photoFrom, photoType } from "./photo";
+import { MAX_PHOTO_BYTES } from "@/shared/photo";
+import { photoFrom, photoType } from "./photo";
 
 const bytes = (...values: number[]) => new Uint8Array(values);
 const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));

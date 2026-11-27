@@ -2,6 +2,8 @@
 // Kept as one file in the data folder and handed to the window as a data URL,
 // so GIFs animate like any picture and nothing loads from outside the app.
 
+import { MAX_PHOTO_BYTES, TOO_BIG } from "@/shared/photo";
+
 /** The pictures Chromium draws, with the extension each is saved under. */
 export const PHOTO_TYPES = {
   "image/png": "png",
@@ -10,10 +12,6 @@ export const PHOTO_TYPES = {
   "image/webp": "webp",
 } as const;
 export type PhotoType = keyof typeof PHOTO_TYPES;
-
-/** Room for a long GIF, small enough to keep in memory and send to the window. */
-export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-export const TOO_BIG = "That picture is over 10 MB. Try a smaller one.";
 
 const startsWith = (bytes: Uint8Array, signature: number[], at = 0) =>
   signature.every((byte, index) => bytes[at + index] === byte);

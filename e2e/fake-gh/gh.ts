@@ -27,7 +27,7 @@ export type FakeGitHub = {
   /** Every call, as its arguments. */
   calls: string[][];
   /** Who's signed in, as `gh api user` answers. */
-  user?: { login: string; avatar_url: string };
+  user?: { login: string; name?: string; avatar_url: string };
 };
 
 const URL_BASE = "https://github.com/acme/demo/pull/";

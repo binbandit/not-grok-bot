@@ -139,7 +139,7 @@ function Welcome({ onNext }: { onNext: () => void }) {
         <Button className="w-full" onClick={onNext} size="lg" variant="primary">
           Get started
         </Button>
-        <p className="text-fg-3 mt-3 text-center text-[12px]">
+        <p className="text-fg-3 mt-3 text-center text-[12px] text-balance">
           Works with your Claude, ChatGPT or GitHub Copilot plan, or any AI
           gateway.
         </p>
@@ -168,7 +168,10 @@ function ConnectGateway({
   detected: Detected | null;
   onNext: () => void;
 }) {
-  const [name, setName] = useState(useStore.getState().settings.userName);
+  // The name the app already has (your GitHub name, say) until you type your own.
+  const known = useStore((state) => state.settings.userName);
+  const [typed, setTyped] = useState<string | null>(null);
+  const name = typed ?? known;
   return (
     <div className="flex h-full flex-col items-center overflow-y-auto">
       <div className="w-full max-w-[520px] py-16">
@@ -187,7 +190,7 @@ function ConnectGateway({
                 autoFocus
                 className={inputClass}
                 id={id}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => setTyped(event.target.value)}
                 placeholder="Your name"
                 value={name}
               />
@@ -252,7 +255,7 @@ function MeetFirstBot() {
   return (
     <div className="flex h-full flex-col items-center">
       <h1 className="mt-20 text-[26px] font-semibold tracking-[-0.02em]">
-        Meet Your First Bot
+        Meet your first bot
       </h1>
       <div className="flex flex-1 items-center gap-10">
         <IconButton
@@ -306,7 +309,7 @@ function MeetFirstBot() {
           size="lg"
           variant="primary"
         >
-          Start Chat
+          Start chat
         </Button>
         <button
           className="text-fg-2 hover:text-fg mx-auto mt-3 block text-[13.5px]"
@@ -316,7 +319,7 @@ function MeetFirstBot() {
           }}
           type="button"
         >
-          Create My Own
+          Create my own
         </button>
         <button
           className="text-fg-3 hover:text-fg-2 mx-auto mt-1.5 flex items-center gap-1.5 text-[12.5px]"

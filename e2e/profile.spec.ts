@@ -2,11 +2,21 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { ElectronApplication, Page } from "@playwright/test";
+import { basename, join } from "node:path";
+import type { ElectronApplication, Locator, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import type { FakeGitHub } from "./fake-gh/gh";
 import { launchApp, onboard } from "./helpers";
+
+// The page's own globals (e2e compiles without the DOM lib).
+declare const DataTransfer: new () => {
+  items: { add: (file: unknown) => void };
+};
+declare const File: new (
+  parts: Uint8Array[],
+  name: string,
+  options: { type: string }
+) => unknown;
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
 const SCREENSHOTS = process.env.NGB_SCREENSHOTS;
@@ -37,7 +47,27 @@ const willChoose = (app: ElectronApplication, path: string) =>
       Promise.resolve({ canceled: false, filePaths: [filePath] });
   }, path);
 
-test("your GitHub photo shows on its own, and a GIF of your own takes its place", async () => {
+/** Drops a file on `target` the way Finder would. */
+async function dropFile(
+  page: Page,
+  target: Locator,
+  path: string,
+  type: string
+) {
+  const transfer = await page.evaluateHandle(
+    ([base64, name, mime]) => {
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      const files = new DataTransfer();
+      files.items.add(new File([bytes], name, { type: mime }));
+      return files;
+    },
+    [readFileSync(path).toString("base64"), basename(path), type] as const
+  );
+  await target.dispatchEvent("dragover", { dataTransfer: transfer });
+  await target.dispatchEvent("drop", { dataTransfer: transfer });
+}
+
+test("your GitHub photo and name come in on their own, and a GIF you choose or drop takes their place", async () => {
   // GitHub's photo server, on this Mac.
   const asked: string[] = [];
   const avatars = createServer((request, response) => {
@@ -55,6 +85,7 @@ test("your GitHub photo shows on its own, and a GIF of your own takes its place"
     calls: [],
     user: {
       login: "sam",
+      name: "Sam Rivera",
       avatar_url: `http://127.0.0.1:${port}/u/7?v=4`,
     },
   };
@@ -65,7 +96,8 @@ test("your GitHub photo shows on its own, and a GIF of your own takes its place"
     env: { FAKE_GH_STATE: state },
   });
   try {
-    await onboard(page, gateway.url);
+    // What your bots call you comes from GitHub too.
+    await onboard(page, gateway.url, { name: null });
     const footer = page.locator("aside footer");
     await expect(footer.locator("img")).toHaveAttribute("src", PNG);
     // Sharp at twice the size it's shown.
@@ -74,6 +106,7 @@ test("your GitHub photo shows on its own, and a GIF of your own takes its place"
     await page.getByRole("button", { name: "Settings" }).click();
     const settings = page.getByRole("dialog");
     await expect(settings.getByText("Photo", { exact: true })).toBeVisible();
+    await expect(settings.getByLabel("Your name")).toHaveValue("Sam Rivera");
     await expect(
       settings.getByRole("button", { name: "Use GitHub photo" })
     ).toHaveCount(0);
@@ -116,6 +149,16 @@ test("your GitHub photo shows on its own, and a GIF of your own takes its place"
     await again.getByRole("button", { name: "Remove" }).click();
     await expect(fresh.page.locator("aside footer img")).toHaveCount(0);
     await shot(fresh.page, "photo-initials");
+    await dropFile(
+      fresh.page,
+      again.getByRole("button", { name: "Choose a photo" }),
+      join(FIXTURES, "photo.gif"),
+      "image/gif"
+    );
+    await expect(fresh.page.locator("aside footer img")).toHaveAttribute(
+      "src",
+      GIF
+    );
     await again.getByRole("button", { name: "Use GitHub photo" }).click();
     await expect(fresh.page.locator("aside footer img")).toHaveAttribute(
       "src",

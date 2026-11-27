@@ -172,6 +172,8 @@ export type Api = {
 
   /** Your photo: a picture or GIF you pick, your GitHub photo, or none. A problem comes back to show. */
   choosePhoto: () => Promise<{ error: string } | null>;
+  /** A picture dropped on the photo, as its bytes. */
+  setPhoto: (bytes: Uint8Array) => Promise<{ error: string } | null>;
   fetchGitHubPhoto: () => Promise<{ error: string } | null>;
   removePhoto: () => Promise<void>;
 

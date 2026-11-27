@@ -121,10 +121,22 @@ export async function launchApp({
   };
 }
 
-/** Walks through onboarding with the mock gateway and hires the first ready-made bot. */
-export async function onboard(page: Page, gatewayUrl: string) {
+/**
+ * Walks through onboarding with the mock gateway and hires the first
+ * ready-made bot. `name: null` keeps the name the app filled in itself.
+ */
+export async function onboard(
+  page: Page,
+  gatewayUrl: string,
+  { name = "Sam" }: { name?: string | null } = {}
+) {
   await page.getByRole("button", { name: "Get started" }).click();
-  await page.getByPlaceholder("Your name").fill("Sam");
+  const field = page.getByPlaceholder("Your name");
+  if (name === null) {
+    await expect(field).not.toHaveValue("");
+  } else {
+    await field.fill(name);
+  }
   // Onboarding may start on a plan it found on this Mac; these tests use the gateway.
   await page.getByRole("button", { name: "AI gateway", exact: true }).click();
   await page.getByRole("button", { name: "Custom" }).click();
@@ -135,7 +147,7 @@ export async function onboard(page: Page, gatewayUrl: string) {
   await page.getByRole("button", { name: "Test connection" }).click();
   await expect(page.getByText(CONNECTED)).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("button", { name: "Start Chat" }).click();
+  await page.getByRole("button", { name: "Start chat" }).click();
   await expect(
     page.getByTestId("timeline").getByText("Hi! What should I start on?")
   ).toBeVisible();

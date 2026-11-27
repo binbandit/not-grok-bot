@@ -11,9 +11,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { dialog, net } from "electron";
 import { log } from "@/logs";
-import { MAX_PHOTO_BYTES, PHOTO_TYPES, photoFrom, TOO_BIG } from "@/photo";
+import { PHOTO_TYPES, photoFrom } from "@/photo";
 import type { Emit } from "@/services";
 import type { Handlers } from "@/shared/api";
+import { MAX_PHOTO_BYTES, TOO_BIG } from "@/shared/photo";
 import type { PhotoSource } from "@/shared/types";
 import type { Store } from "@/store";
 
@@ -28,8 +29,8 @@ const GITHUB_SIZE = "256";
 const errorCode = (error: unknown) =>
   (error as { code?: unknown } | null)?.code;
 
-/** Your GitHub photo, through the GitHub CLI you're signed in to. */
-async function githubPhoto(): Promise<Uint8Array> {
+/** Who you are on GitHub, through the GitHub CLI you're signed in to. */
+async function githubUser(): Promise<{ name: string | null; avatar: string }> {
   let answer: string;
   try {
     answer = (await run("gh", ["api", "user"], { timeout: 15_000 })).stdout;
@@ -41,10 +42,21 @@ async function githubPhoto(): Promise<Uint8Array> {
       { cause: error }
     );
   }
-  const { avatar_url: avatar } = JSON.parse(answer) as { avatar_url?: unknown };
-  if (typeof avatar !== "string") {
+  const user = JSON.parse(answer) as { name?: unknown; avatar_url?: unknown };
+  if (typeof user.avatar_url !== "string") {
     throw new Error("GitHub didn't say where your photo is.");
   }
+  return {
+    name:
+      typeof user.name === "string" && user.name.trim()
+        ? user.name.trim()
+        : null,
+    avatar: user.avatar_url,
+  };
+}
+
+/** Your GitHub photo, from where GitHub says it is. */
+async function download(avatar: string): Promise<Uint8Array> {
   const url = new URL(avatar);
   // GitHub serves photos over https; the tests' stand-in serves them from this Mac.
   if (!(url.protocol === "https:" || url.hostname === "127.0.0.1")) {
@@ -117,17 +129,24 @@ export function createProfile({
     return null;
   }
 
-  async function fromGitHub() {
+  const problemOf = (error: unknown) => ({
+    error: error instanceof Error ? error.message : String(error),
+  });
+
+  async function fromGitHub(avatar?: string) {
     try {
-      return await keep(await githubPhoto(), "github");
+      return await keep(
+        await download(avatar ?? (await githubUser()).avatar),
+        "github"
+      );
     } catch (error) {
-      return { error: error instanceof Error ? error.message : String(error) };
+      return problemOf(error);
     }
   }
 
   const handlers: Pick<
     Handlers,
-    "choosePhoto" | "fetchGitHubPhoto" | "removePhoto"
+    "choosePhoto" | "setPhoto" | "fetchGitHubPhoto" | "removePhoto"
   > = {
     choosePhoto: async () => {
       const picked = await dialog.showOpenDialog({
@@ -151,7 +170,8 @@ export function createProfile({
       }
       return keep(await readFile(path), "mine");
     },
-    fetchGitHubPhoto: fromGitHub,
+    setPhoto: (bytes) => keep(bytes, "mine"),
+    fetchGitHubPhoto: () => fromGitHub(),
     removePhoto: async () => {
       await clear();
       show(null, "none");
@@ -169,20 +189,31 @@ export function createProfile({
 
     /**
      * Takes your GitHub photo when you haven't chosen another: on the first
-     * start, then at most once a day so a new one shows up on its own.
+     * start, then at most once a day so a new one shows up on its own. Before
+     * onboarding, your GitHub name fills in what your bots call you.
      */
     async refresh() {
-      if (store.settings().photo !== "github") {
-        return;
-      }
-      const name = await savedFile();
-      const age = name
-        ? Date.now() - (await stat(join(dir, name))).mtimeMs
+      const settings = store.settings();
+      const saved = await savedFile();
+      const age = saved
+        ? Date.now() - (await stat(join(dir, saved))).mtimeMs
         : Number.POSITIVE_INFINITY;
-      if (age < GITHUB_FRESH_MS) {
+      const wantsPhoto = settings.photo === "github" && age >= GITHUB_FRESH_MS;
+      const wantsName = !(settings.onboarded || settings.userName);
+      if (!(wantsPhoto || wantsName)) {
         return;
       }
-      const problem = await fromGitHub();
+      const user = await githubUser().catch((error: unknown) => {
+        log.info("profile", `Nothing from GitHub: ${problemOf(error).error}`);
+        return null;
+      });
+      if (!user) {
+        return;
+      }
+      if (wantsName && user.name && !store.settings().userName) {
+        store.saveSettings({ ...store.settings(), userName: user.name });
+      }
+      const problem = wantsPhoto ? await fromGitHub(user.avatar) : null;
       if (problem) {
         log.info("profile", `No GitHub photo: ${problem.error}`);
       }

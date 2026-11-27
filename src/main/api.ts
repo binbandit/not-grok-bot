@@ -514,6 +514,7 @@ export function createApi(
       shell.showItemInFolder(knownFolder(path).resolvePath(path)),
 
     choosePhoto: services.profile.choosePhoto,
+    setPhoto: services.profile.setPhoto,
     fetchGitHubPhoto: services.profile.fetchGitHubPhoto,
     removePhoto: services.profile.removePhoto,
     ...createDataControls(services, runner),

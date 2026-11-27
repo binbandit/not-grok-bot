@@ -1,7 +1,9 @@
+import type { DragEvent } from "react";
 import { useState } from "react";
-import { Button, Field } from "@/components/ui";
+import { Button, cx, Field } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { useStore } from "@/lib/store";
+import { MAX_PHOTO_BYTES, TOO_BIG } from "@/shared/photo";
 
 const WHITESPACE = /\s+/u;
 
@@ -45,12 +47,16 @@ export function UserPhoto({ size = 32 }: { size?: number }) {
 
 type Outcome = { error: string } | null;
 
-/** Settings' photo: pick a picture or GIF, go back to your GitHub photo, or use your initials. */
+const draggingFiles = (event: DragEvent) =>
+  event.dataTransfer.types.includes("Files");
+
+/** Settings' photo: pick or drop a picture or GIF, go back to your GitHub photo, or use your initials. */
 export function PhotoField() {
   const photo = useStore((state) => state.photo);
   const source = useStore((state) => state.settings.photo);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [over, setOver] = useState(false);
 
   const run = async (action: () => Promise<Outcome>) => {
     setBusy(true);
@@ -60,15 +66,32 @@ export function PhotoField() {
     setProblem(outcome ? outcome.error : null);
   };
 
+  // Handled here, so the window's own drop (bot packs) leaves it alone.
+  const drop = (event: DragEvent) => {
+    event.preventDefault();
+    setOver(false);
+    const [file] = event.dataTransfer.files;
+    if (!file) {
+      return;
+    }
+    void run(async () =>
+      file.size > MAX_PHOTO_BYTES
+        ? { error: TOO_BIG }
+        : api.setPhoto(new Uint8Array(await file.arrayBuffer()))
+    );
+  };
+
   return (
     <Field
       hint={
         problem ? (
           <span className="text-danger">{problem}</span>
+        ) : over ? (
+          "Drop it to make it your photo."
         ) : source === "github" ? (
-          "A picture or a GIF. Until you choose one, your GitHub photo is used."
+          "Choose or drop a picture or GIF. Until then, your GitHub photo is used."
         ) : (
-          "A picture or a GIF."
+          "Choose or drop a picture or GIF."
         )
       }
       label="Photo"
@@ -77,10 +100,21 @@ export function PhotoField() {
         <div className="flex items-center gap-4 px-1">
           <button
             aria-label="Choose a photo"
-            className="rounded-full transition hover:opacity-85 disabled:opacity-60"
+            className={cx(
+              "rounded-full ring-offset-2 ring-offset-bg transition hover:opacity-85 disabled:opacity-60",
+              over && "ring-link ring-2"
+            )}
             disabled={busy}
             id={id}
             onClick={() => void run(api.choosePhoto)}
+            onDragLeave={() => setOver(false)}
+            onDragOver={(event) => {
+              if (draggingFiles(event)) {
+                event.preventDefault();
+                setOver(true);
+              }
+            }}
+            onDrop={drop}
             type="button"
           >
             <UserPhoto size={64} />
