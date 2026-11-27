@@ -385,25 +385,24 @@ export function createTools(services: Services, run: Run): ToolSet {
     }),
     create_routine: tool({
       description:
-        "Schedule work you will do on your own, or update the routine with this name. The cron expression has 5 fields (minute hour day month weekday) in local time, e.g. '41 8 * * 0' for Sundays at 8:41.",
+        "Schedule work you will do on your own. The cron expression has 5 fields (minute hour day month weekday) in local time, e.g. '41 8 * * 0' for Sundays at 8:41.",
       inputSchema: z.object({
         name: z.string().describe('Short name, e.g. "Weekly meal prep"'),
         cron: z.string(),
         instructions: z
           .string()
           .describe("What to do on each run, written to your future self"),
+        // Every turn pays for these words, so they're few.
         watch: z
           .array(z.string())
           .optional()
           .describe(
-            "For frequent checks: read-only commands (no pipes or &&) whose output changes only on news, e.g. gh pr list --state open --json number,headRefOid. Before each run the app runs them and wakes you only if their output changed since your last run, so leave out fields that change without news (timestamps, in-progress states). [] removes it."
+            "Read-only commands (no pipes) whose output changes only on news, e.g. gh pr list --json number,headRefOid. You're woken only when it changes. [] removes it."
           ),
         light: z
           .boolean()
           .optional()
-          .describe(
-            "Run on a light, cheaper model at low effort, for quick checks."
-          ),
+          .describe("Cheaper model at low effort, for quick checks."),
       }),
       execute: ({ name, cron, instructions, watch, light }) => {
         new Cron(cron, { paused: true }).stop();

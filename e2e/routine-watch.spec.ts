@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -17,6 +23,7 @@ const CHECKED =
 const SIGNED_OUT =
   /^Couldn't check at \d+:\d\d\s?[AP]M: You are not logged into any GitHub hosts/u;
 const SCREENSHOTS = process.env.NGB_SCREENSHOTS;
+const CODEX_SIGNED_IN = /Signed in · sam@example\.com · plus/u;
 
 type Message = { role: string; content?: unknown };
 type Bridge = {
@@ -243,6 +250,70 @@ test("a routine's watch must only look, and a light routine runs on the light mo
       page.getByTestId("timeline").getByText("Got it.")
     ).toBeVisible();
     expect(gateway.models.at(-1)).toBe("mock-model");
+  } finally {
+    await close();
+  }
+});
+
+test("a light routine on a ChatGPT plan runs on the small model Codex lists, at low effort", async () => {
+  const { app, page, dataDir, close } = await launchApp();
+  const log = join(dataDir, "Codex", "requests.jsonl");
+  const turns = () =>
+    (existsSync(log) ? readFileSync(log, "utf8").split("\n") : [])
+      .filter(Boolean)
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            method: string;
+            params: Record<string, unknown>;
+          }
+      );
+  try {
+    // Signing in opens the browser; here it opens nothing.
+    await app.evaluate(({ shell }) => {
+      shell.openExternal = () => Promise.resolve();
+    });
+    await page.getByRole("button", { name: "Get started" }).click();
+    await page.getByPlaceholder("Your name").fill("Sam");
+    await page.getByRole("button", { name: "ChatGPT", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in with ChatGPT" }).click();
+    await expect(page.getByText(CODEX_SIGNED_IN)).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Start chat" }).click();
+    await expect(
+      page.getByTestId("timeline").getByText("Hi! What should I start on?")
+    ).toBeVisible();
+
+    const botId = await chiefOfStaff(page);
+    const routine = await invoke<{ id: string }>(page, "saveRoutine", null, {
+      botId,
+      name: "Triage",
+      instructions: "Look for new issues.",
+      cron: "0 9 * * 1",
+      light: true,
+    });
+    await page.getByRole("button", { name: "Details" }).click();
+    await page.getByText("Triage").click();
+    await expect(
+      page.getByText("GPT Fake Mini at low effort, for quick checks.")
+    ).toBeVisible();
+
+    const before = turns().length;
+    await invoke(page, "runRoutine", routine.id);
+    await expect
+      .poll(() =>
+        turns()
+          .slice(before)
+          .some(({ method }) => method === "turn/start")
+      )
+      .toBe(true);
+    const run = turns().slice(before);
+    expect(
+      run.find(({ method }) => method === "thread/start")?.params.model
+    ).toBe("gpt-fake-mini");
+    expect(
+      run.find(({ method }) => method === "turn/start")?.params.effort
+    ).toBe("low");
   } finally {
     await close();
   }
