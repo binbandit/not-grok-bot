@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 // A stand-in for the GitHub CLI in the e2e tests, backed by a bare repo as
 // origin and a JSON file the test reads and changes (FAKE_GH_STATE). It
 // speaks just the gh the app uses: opening, reading and merging pull requests,
-// the repo's merge methods, and the GraphQL query for a commit's checks.
+// the repo's merge methods, the GraphQL query for a commit's checks, and who's
+// signed in (for their photo).
 
 export type FakePullRequest = {
   number: number;
@@ -25,6 +26,8 @@ export type FakeGitHub = {
   checks: Record<string, string>;
   /** Every call, as its arguments. */
   calls: string[][];
+  /** Who's signed in, as `gh api user` answers. */
+  user?: { login: string; avatar_url: string };
 };
 
 const URL_BASE = "https://github.com/acme/demo/pull/";
@@ -68,6 +71,12 @@ function fail(message: string): never {
   process.exit(1);
 }
 
+// Without a state file this is a GitHub CLI nobody has signed in to.
+if (!stateFile) {
+  fail(
+    "You are not logged into any GitHub hosts. To log in, run: gh auth login"
+  );
+}
 const github = read();
 const argv = process.argv.slice(2);
 github.calls.push(argv);
@@ -145,6 +154,11 @@ if (group === "pr" && action === "create") {
       rebaseMergeAllowed: true,
     })
   );
+} else if (group === "api" && action === "user") {
+  if (!github.user) {
+    fail("gh: Requires authentication (HTTP 401)");
+  }
+  process.stdout.write(JSON.stringify(github.user));
 } else if (group === "api" && action === "graphql") {
   const { number = "", sha = "" } = fields(argv);
   const pr = findPr(`${URL_BASE}${number}`);

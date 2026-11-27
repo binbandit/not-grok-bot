@@ -22,6 +22,19 @@ const FAKE_APPS = {
  * Launchers for the fakes in `bin`. The app hands a plan's CLI only the
  * environment it needs, so a fake's FAKE_* settings ride in its launcher.
  */
+/**
+ * A GitHub CLI that's signed out, after any fake gh a test brings, so the real
+ * one on this Mac (and the human's GitHub account) never answers a test.
+ */
+function installSignedOutGh(bin: string) {
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/bin/sh\nunset FAKE_GH_STATE\nexec '${join(import.meta.dirname, "fake-gh", "gh")}' "$@"\n`,
+    { mode: 0o755 }
+  );
+}
+
 function installFakeApps(bin: string, settings: Record<string, string>) {
   mkdirSync(bin);
   const exports = Object.entries(settings)
@@ -62,13 +75,15 @@ export async function launchApp({
       Object.entries(env).filter(([name]) => name.startsWith("FAKE_"))
     ),
   });
+  const signedOut = join(dataDir, "bin-signed-out");
+  installSignedOutGh(signedOut);
   const start = async () => {
     const app = await electron.launch({
       args: ["."],
       // NGB_BACKGROUND keeps test windows from taking focus away from whoever is using the Mac.
       env: {
         ...process.env,
-        PATH: [fakeBin, ...path, process.env.PATH].join(delimiter),
+        PATH: [fakeBin, ...path, signedOut, process.env.PATH].join(delimiter),
         NGB_KEEP_PATH: "1",
         NGB_BACKGROUND: "1",
         NGB_HOME: home,
