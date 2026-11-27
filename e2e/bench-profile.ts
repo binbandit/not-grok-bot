@@ -239,7 +239,7 @@ export type BenchProfile = {
   /** Chats to hop between, most recent first. */
   chats: BenchChat[];
   longChats: BenchChat[];
-  /** Ordinary bots that stream at once during the benchmark (the first is the open long chat's). */
+  /** Ordinary bots' chats to stream in, the open long chat's first; the benchmark takes as many as it streams. */
   streamers: string[];
 };
 
@@ -464,13 +464,10 @@ export function seedProfile(file: string, repos: string[]): BenchProfile {
   return {
     chats,
     longChats,
-    streamers: ["Atlas", "Orion", "Vega", "Lyra", "Juno", "Iris"].flatMap(
-      (name) =>
-        conversations
-          .filter(
-            ({ id }) => id === `dm:${bots.find((bot) => bot.name === name)?.id}`
-          )
-          .map(({ id }) => id)
-    ),
+    // Atlas's chat (open while they stream) and then the other ordinary bots', in sidebar order.
+    streamers: [
+      ...longChats.slice(0, 1),
+      ...chats.filter(({ name }) => !LONG_CHATS.some((long) => long === name)),
+    ].map(({ id }) => id),
   };
 }

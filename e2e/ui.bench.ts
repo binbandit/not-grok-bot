@@ -10,8 +10,9 @@ import { LONG_REPLY } from "./mock-gateway";
 import { scratchRepo } from "./project-helpers";
 
 // How the app feels with a big team: launch, switching chats, a 2,000-message
-// chat, typing, six bots streaming at once, Settings and details. Run with
+// chat, typing, several bots streaming at once, Settings and details. Run with
 // `bun run bench`. BENCH_LABEL names the results file in bench-results/,
+// BENCH_STREAMERS says how many bots stream at once (6),
 // BENCH_SHOTS=1 also saves the main screens in light and dark, and
 // BENCH_TRACE=1 or BENCH_PROFILE=1 add where the main thread's time went.
 
@@ -20,6 +21,8 @@ const SWITCHES = 12;
 const OPENS = 4;
 const TYPED = "Can you look at the failing build on main and fix it";
 const STREAMED_WORDS = LONG_REPLY.split(/(?<= )/u).length;
+/** How many bots stream at once (BENCH_STREAMERS). */
+const STREAMERS = Number(process.env.BENCH_STREAMERS ?? 6);
 const label = process.env.BENCH_LABEL ?? "latest";
 const resultsDir = join(import.meta.dirname, "..", "bench-results");
 
@@ -273,32 +276,35 @@ async function memory(app: ElectronApplication, cdp: CDPSession) {
 
 /** Asks every streamer for the long reply; resolves with the item events once they've all finished. */
 function streamAll(page: Page, profile: BenchProfile) {
-  return page.evaluate(async (ids) => {
-    let events = 0;
-    const off = window.ngb.on("items", () => {
-      events++;
-    });
-    const finished = new Promise<void>((done) => {
-      const stop = window.ngb.on("snapshot", (patch) => {
-        const { working } = patch as { working?: Record<string, string[]> };
-        if (working && Object.keys(working).length === 0) {
-          stop();
-          done();
-        }
+  return page.evaluate(
+    async (ids) => {
+      let events = 0;
+      const off = window.ngb.on("items", () => {
+        events++;
       });
-    });
-    await Promise.all(
-      ids.map((id) =>
-        window.ngb.invoke("send", id, {
-          text: "Stream a long reply",
-          attachments: [],
-        })
-      )
-    );
-    await finished;
-    off();
-    return events;
-  }, profile.streamers);
+      const finished = new Promise<void>((done) => {
+        const stop = window.ngb.on("snapshot", (patch) => {
+          const { working } = patch as { working?: Record<string, string[]> };
+          if (working && Object.keys(working).length === 0) {
+            stop();
+            done();
+          }
+        });
+      });
+      await Promise.all(
+        ids.map((id) =>
+          window.ngb.invoke("send", id, {
+            text: "Stream a long reply",
+            attachments: [],
+          })
+        )
+      );
+      await finished;
+      off();
+      return events;
+    },
+    profile.streamers.slice(0, STREAMERS)
+  );
 }
 
 /** Launch to the first usable frame, on a fresh process each time. */
@@ -423,7 +429,7 @@ async function measureStreaming(
     return tally;
   });
   await settle(page, 1000);
-  const tokens = STREAMED_WORDS * profile.streamers.length;
+  const tokens = STREAMED_WORDS * STREAMERS;
   return {
     streaming: {
       ...timed,
