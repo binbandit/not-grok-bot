@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, dialog, session, shell } from "electron";
@@ -29,6 +29,42 @@ const APP_DATA = [
   // The bots' browser profile: whatever clearing it left behind, like visited sites' state.
   "Partitions",
 ];
+
+const COMPUTER = "Computer";
+
+/** Written before a wipe starts, naming what it deletes, so the next start can finish it. */
+const WIPE_FILE = "deleting.json";
+
+const removeAll = (dataDir: string, names: readonly string[]) => {
+  for (const name of names) {
+    rmSync(join(dataDir, name), { recursive: true, force: true });
+  }
+};
+
+/**
+ * Finishes a "Delete all data" the last run started, before anything opens
+ * what it named. Chromium writes the bots' browser profile again as the app
+ * quits (its Preferences, its bounce-tracking database), after the wipe took
+ * it, and a crash can cut a wipe short.
+ */
+export function finishWipe(dataDir: string) {
+  const file = join(dataDir, WIPE_FILE);
+  let named: unknown;
+  try {
+    named = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return;
+  }
+  // Only ever what a wipe deletes, whatever the file says.
+  const known = new Set([...APP_DATA, COMPUTER]);
+  const names = Array.isArray(named)
+    ? named.filter(
+        (name): name is string => typeof name === "string" && known.has(name)
+      )
+    : [];
+  removeAll(dataDir, names);
+  rmSync(file, { force: true });
+}
 
 type DataHandlers = Pick<
   Handlers,
@@ -121,11 +157,14 @@ export function createDataControls(
       // From here to exit nothing awaits, so no other work can reach the closed store.
       store.close();
       closeLog();
-      const doomed = computerFiles ? [...APP_DATA, "Computer"] : APP_DATA;
+      const doomed = computerFiles ? [...APP_DATA, COMPUTER] : APP_DATA;
       try {
-        for (const name of doomed) {
-          rmSync(join(dataDir, name), { recursive: true, force: true });
+        try {
+          writeFileSync(join(dataDir, WIPE_FILE), JSON.stringify(doomed));
+        } catch {
+          // Without it the next start can't finish the job, but deleting what we can now still beats keeping it.
         }
+        removeAll(dataDir, doomed);
       } finally {
         // Even after a partial wipe, a fresh start beats an app whose store is closed.
         // Under `bun run dev` the dev server stops with this process, so a

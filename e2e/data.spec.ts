@@ -124,15 +124,21 @@ test("delete all data stops the bots, wipes the profile and lands on onboarding"
 
     expect(existsSync(join(dataDir, "not-grok-bot.db"))).toBe(false);
     expect(existsSync(join(dataDir, "logs"))).toBe(false);
-    expect(existsSync(join(dataDir, "Partitions"))).toBe(false);
     expect(existsSync(dirname(draft))).toBe(false);
     expect(readFileSync(kept, "utf8")).toBe("mine");
+    // Chromium writes the bots' browser profile again as the app quits, after
+    // the wipe; the next start removes whatever it wrote before opening it.
+    const leftover = join(dataDir, "Partitions", "computer", "left-on-quit");
+    mkdirSync(dirname(leftover), { recursive: true });
+    writeFileSync(leftover, "");
 
     const fresh = await restart();
     await expect(
       fresh.page.getByRole("button", { name: "Get started" })
     ).toBeVisible();
     await shot(fresh.page, "after-delete");
+    expect(existsSync(leftover)).toBe(false);
+    expect(existsSync(join(dataDir, "deleting.json"))).toBe(false);
     const log = readFileSync(join(dataDir, "logs", "main.log"), "utf8");
     expect(log).toContain("starting");
     expect(log).not.toContain("Deleting all data");

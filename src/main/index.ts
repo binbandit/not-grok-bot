@@ -16,12 +16,19 @@ import { createRunner } from "@/agent/runner";
 import type { AlwaysOn } from "@/always-on";
 import { createAlwaysOn, openedAtLogin } from "@/always-on";
 import { createApi } from "@/api";
+import {
+  background,
+  reveal,
+  stayInBackground,
+  windowOptions,
+} from "@/background";
 import { createChat } from "@/chat";
 import { createScreens } from "@/computer/screens";
 import { createTerminal } from "@/computer/terminal";
 import type { Workspace } from "@/computer/workspace";
 import { createWorkspace } from "@/computer/workspace";
 import { createConnectors } from "@/connectors";
+import { finishWipe } from "@/data";
 import { useLoginShellPath } from "@/env";
 import { createLocalHandlers } from "@/local-api/handlers";
 import { serveLocalApi } from "@/local-api/server";
@@ -47,12 +54,8 @@ app.setName("Not Grok Bot");
 if (process.env.NGB_DATA_DIR) {
   app.setPath("userData", process.env.NGB_DATA_DIR);
 }
-/**
- * Runs without taking over the Mac, for tests: no Dock icon or menu bar, a
- * window that opens without focus, and no notifications. The open chat counts
- * as seen, as if someone were looking at it.
- */
-const background = process.env.NGB_BACKGROUND === "1";
+stayInBackground();
+finishWipe(app.getPath("userData"));
 openLog(join(app.getPath("userData"), "logs"));
 log.info(
   "app",
@@ -122,6 +125,7 @@ function createWindow() {
     trafficLightPosition: { x: 18, y: 18 },
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#000000" : "#ffffff",
     icon: ICON,
+    ...windowOptions,
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
       sandbox: true,
@@ -129,9 +133,7 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  mainWindow.once("ready-to-show", () =>
-    background ? mainWindow?.showInactive() : mainWindow?.show()
-  );
+  mainWindow.once("ready-to-show", () => mainWindow && reveal(mainWindow));
   mainWindow.on("closed", () => {
     mainWindow = null;
     viewing = null;
@@ -309,8 +311,7 @@ function showWindow(conversationId?: string) {
     if (mainWindow.isMinimized()) {
       mainWindow.restore();
     }
-    mainWindow.show();
-    mainWindow.focus();
+    reveal(mainWindow);
     if (conversationId) {
       emit("focusConversation", { conversationId });
     }
@@ -332,9 +333,6 @@ function notify(conversationId: string | null, title: string, body: string) {
 }
 
 app.whenReady().then(async () => {
-  if (background && process.platform === "darwin") {
-    app.setActivationPolicy("accessory");
-  }
   useLoginShellPath();
   if (process.platform === "darwin") {
     app.dock?.setIcon(nativeImage.createFromPath(ICON));
