@@ -33,12 +33,12 @@ const REFRESH_MS = 30_000;
 const SHOWN_PROJECTS = 4;
 const BUSIEST_BOTS = 3;
 
-const compact = new Intl.NumberFormat(undefined, {
+export const compact = new Intl.NumberFormat(undefined, {
   notation: "compact",
   maximumFractionDigits: 1,
 });
 
-const plural = (count: number, one: string, many = `${one}s`) =>
+export const plural = (count: number, one: string, many = `${one}s`) =>
   `${compact.format(count)} ${count === 1 ? one : many}`;
 
 /** "12 turns · 1.2M tokens · 3 premium requests"; empty when nothing was used (only refused). */

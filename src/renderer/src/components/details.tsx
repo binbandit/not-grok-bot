@@ -12,6 +12,11 @@ import {
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import {
+  BotUsageGroups,
+  describeRuns,
+  useBotUsage,
+} from "@/components/bot-usage";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import { Slot } from "@/components/mod-ui";
@@ -506,9 +511,12 @@ function InstructionsEditor({ bot, onDone }: { bot: Bot; onDone: () => void }) {
 
 function RoutineRow({
   routine,
+  runs,
   onOpen,
 }: {
   routine: Routine;
+  /** How often it ran today, when it has. */
+  runs: string | null;
   onOpen: () => void;
 }) {
   return (
@@ -522,6 +530,7 @@ function RoutineRow({
         <div className="text-fg-2 truncate text-[12px]">
           {describeCron(routine.cron)}
           {routine.light ? " · Light model" : null}
+          {runs ? ` · ${runs}` : null}
           {routine.watched?.error ? (
             <span className="text-danger"> · Couldn't check</span>
           ) : null}
@@ -560,6 +569,7 @@ function BotDetails({ bot }: { bot: Bot }) {
   const project = useStore((state) =>
     state.projects.find((candidate) => candidate.id === bot.projectId)
   );
+  const usage = useBotUsage(bot);
 
   if (page.kind === "instructions") {
     return (
@@ -611,6 +621,7 @@ function BotDetails({ bot }: { bot: Bot }) {
               key={routine.id}
               onOpen={() => setPage({ kind: "routine", routineId: routine.id })}
               routine={routine}
+              runs={describeRuns(usage?.routines[routine.id])}
             />
           ))}
           <Row
@@ -620,6 +631,8 @@ function BotDetails({ bot }: { bot: Bot }) {
             <Plus size={16} /> Add routine
           </Row>
         </Group>
+
+        <BotUsageGroups bot={bot} usage={usage} />
 
         <Group
           caption={`${bot.name} saves facts here with remember, and sees them in every chat.`}
