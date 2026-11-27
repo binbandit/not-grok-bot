@@ -28,9 +28,9 @@ import type { Bot, Conversation, EventItem, Item } from "@/shared/types";
 
 const SEPARATOR_GAP_MS = 15 * 60_000;
 /** Rows drawn when a chat opens: a few screens' worth. */
-const FIRST_ROWS = 80;
+const FIRST_ROWS = 60;
 /** Rows drawn each time the reader nears the top of what's drawn. */
-const MORE_ROWS = 120;
+const MORE_ROWS = 40;
 const ACTIVITY_ICONS = new Set(["browser", "terminal", "file"]);
 
 type Row =
