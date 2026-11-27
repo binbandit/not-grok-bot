@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
   CopilotClient,
+  CopilotSession,
   CreateSessionOptions,
   GetAuthStatusResponse,
   Model,
@@ -16,7 +17,9 @@ import type { ToolOutcome } from "@/agent/engines/bridge";
 import {
   descriptionOf,
   inputJsonSchema,
+  outgrown,
   runTool,
+  TRANSCRIPT_RULES,
   transcript,
 } from "@/agent/engines/bridge";
 import { copilotFailure } from "@/agent/engines/failures";
@@ -26,6 +29,7 @@ import type {
   TurnPart,
   TurnRequest,
 } from "@/agent/engines/types";
+import { keptThreads } from "@/agent/threads";
 import { findExecutable } from "@/env";
 import { describeError } from "@/errors";
 import { log } from "@/logs";
@@ -41,6 +45,10 @@ import { EFFORTS } from "@/shared/types";
 // of its own inside the app's data, so none of the user's ~/.copilot settings,
 // MCP servers, instructions or plugins reach a bot. The sign-in comes from the
 // GitHub CLI when it's signed in, or from `copilot login` into that home.
+//
+// Each bot's chat keeps one session in that home, and later turns send only
+// what's new in the chat. A new session starts, from the whole transcript,
+// whenever the old one no longer matches the chat.
 
 const NOT_INSTALLED =
   "GitHub Copilot CLI isn't installed. Install it with `brew install copilot-cli` (or `npm i -g @github/copilot`), then come back here to sign in.";
@@ -48,6 +56,8 @@ const SIGN_IN_HINT = "Sign in to GitHub Copilot with your GitHub account.";
 const TOO_OLD =
   "This version of GitHub Copilot CLI doesn't work with Not Grok Bot. Update it with `brew upgrade copilot-cli`, then check again.";
 const PROTOCOL_MISMATCH = /protocol version mismatch/iu;
+/** Chats whose sessions are kept at once. */
+const KEPT_SESSIONS = 64;
 
 /** Copilot's own GitHub MCP server, which would sign in to GitHub for tools bots never get. */
 const GITHUB_MCP = "github-mcp-server";
@@ -80,11 +90,18 @@ function toolResult({ parts, isError }: ToolOutcome): ToolResultObject {
   };
 }
 
-/** The bot's tools as Copilot session tools. `onCalled` hears each finished call. */
-function sessionTools(
-  request: TurnRequest,
-  onCalled: (name: string) => void
-): Promise<Tool[]> {
+/** The turn running on a session now: its request, and who hears its tool calls and events. */
+type Live = {
+  request: TurnRequest;
+  onCalled: (name: string) => void;
+  onEvent: (event: SessionEvent) => void;
+};
+
+/** Where a session finds the turn running on it, which changes from turn to turn. */
+type Turns = { live: Live | null };
+
+/** The bot's tools as Copilot session tools. Each call runs the running turn's own tool. */
+function sessionTools(request: TurnRequest, turns: Turns): Promise<Tool[]> {
   return Promise.all(
     Object.entries(request.tools).map(async ([name, botTool]) => ({
       name,
@@ -99,13 +116,14 @@ function sessionTools(
       // After ask_user the bot waits for the human, so Copilot stops there.
       isTerminal: request.endsTurn.includes(name),
       handler: async (args: unknown, invocation: { toolCallId: string }) => {
+        const turn = turns.live;
         const outcome = await runTool(
-          botTool,
+          turn?.request.tools[name] ?? botTool,
           args,
           invocation.toolCallId,
-          request.signal
+          turn?.request.signal ?? AbortSignal.abort()
         );
-        onCalled(name);
+        turn?.onCalled(name);
         return toolResult(outcome);
       },
     }))
@@ -116,13 +134,16 @@ function sessionTools(
 function sessionOptions(
   request: TurnRequest,
   tools: Tool[],
-  onEvent: (event: SessionEvent) => void
+  turns: Turns
 ): CreateSessionOptions {
   return {
     clientName: "not-grok-bot",
     model: request.model || undefined,
     workingDirectory: request.cwd,
-    systemMessage: { mode: "replace", content: request.instructions },
+    systemMessage: {
+      mode: "replace",
+      content: `${request.instructions}\n\n${TRANSCRIPT_RULES}`,
+    },
     inference: {
       reasoningEffort: request.effort,
       // Summaries of its reasoning become the chat's thoughts.
@@ -135,7 +156,7 @@ function sessionOptions(
     agents: { includedBuiltinAgents: [] },
     instructions: { skipCustomInstructions: true },
     mcp: { disabledServers: [GITHUB_MCP] },
-    // The chat is the history; Copilot's copy is deleted after the turn.
+    // Never compacted: a session that outgrows its use starts over instead (see outgrown).
     state: { infiniteSessions: { enabled: false } },
     // Anything that isn't one of the bot's tools is refused, not asked about.
     permissions: {
@@ -144,9 +165,23 @@ function sessionOptions(
         feedback: "Only your own tools are available here.",
       }),
     },
-    events: { streaming: true, onEvent },
+    events: { streaming: true, onEvent: (event) => turns.live?.onEvent(event) },
   };
 }
+
+/** A chat's session, kept between turns. */
+type Kept = {
+  session: CopilotSession;
+  /** The runtime holding it; a restarted one has none of the old sessions. */
+  client: CopilotClient;
+  /** What the session was started with: the model, effort, folder, instructions and tools. */
+  setup: string;
+  turns: Turns;
+  /** Whether its last turn ran to the end, so it can carry on from there. */
+  finished: boolean;
+  /** The input tokens of its latest model call. */
+  inputTokens: number;
+};
 
 /** A queue of a session's events that a turn reads as they arrive. */
 function eventQueue() {
@@ -379,70 +414,186 @@ export function createCopilotEngine(home: string, version: string) {
     }
   }
 
-  async function* stream(request: TurnRequest): AsyncGenerator<TurnPart> {
-    const copilot = await connect();
-    // After ask_user the bot waits for the human, so whatever it starts next is cut off.
-    let waitingOnHuman = false;
-    const tools = await sessionTools(request, (name) => {
-      waitingOnHuman ||= request.endsTurn.includes(name);
-    });
-    const events = eventQueue();
+  /** Lets a session go: Copilot's copy of it is deleted. */
+  function forget({ session, client: owner }: Kept) {
+    void session
+      .disconnect()
+      .then(() => owner.deleteSession(session.sessionId))
+      .catch((error: unknown) =>
+        log.warn(
+          "copilot",
+          `Couldn't delete a session: ${describeError(error)}`
+        )
+      );
+  }
+
+  const sessions = keptThreads<Kept>(KEPT_SESSIONS, forget);
+
+  /** A new session for a turn, to start from the whole transcript. */
+  async function openSession(
+    copilot: CopilotClient,
+    request: TurnRequest,
+    setup: string
+  ): Promise<Kept> {
+    const turns: Turns = { live: null };
+    const tools = await sessionTools(request, turns);
     const session = await copilot
-      .createSession(sessionOptions(request, tools, events.push))
+      .createSession(sessionOptions(request, tools, turns))
       .catch((error: unknown) => {
         throw explained(error);
       });
+    return {
+      session,
+      client: copilot,
+      setup,
+      turns,
+      finished: false,
+      inputTokens: 0,
+    };
+  }
+
+  /** The chat's kept session and what's new for it, when the turn can carry on there. */
+  function carryOn(
+    copilot: CopilotClient,
+    request: TurnRequest,
+    setup: string,
+    fresh: string
+  ): { session: Kept; prompt: string } | null {
+    const kept = request.thread ? sessions.get(request.thread.key) : undefined;
+    const since = request.thread?.since;
+    return kept?.client === copilot &&
+      kept.setup === setup &&
+      kept.finished &&
+      since &&
+      !outgrown(kept.inputTokens, setup.length + fresh.length)
+      ? { session: kept, prompt: transcript(since, request.note) }
+      : null;
+  }
+
+  /**
+   * Reads a turn's events as its parts until the session is idle, and says
+   * whether it got there. One cut off here (after ask_user, or past its
+   * steps) may still be winding down, so its session isn't carried on.
+   */
+  async function* readTurn(
+    current: Kept,
+    events: ReturnType<typeof eventQueue>,
+    request: TurnRequest,
+    waitingOnHuman: () => boolean,
+    stop: () => void
+  ): AsyncGenerator<TurnPart, boolean> {
+    const parts = partsReader();
+    let steps = 0;
+    for await (const event of events) {
+      // Sub-agents are off, but their events would say so; only the bot's own count.
+      if ("agentId" in event && event.agentId) {
+        continue;
+      }
+      if (event.type === "assistant.usage") {
+        current.inputTokens = event.data.inputTokens ?? 0;
+      }
+      if (event.type === "session.idle") {
+        return true;
+      }
+      if (event.type === "session.error" && !request.signal.aborted) {
+        throw copilotFailure(event.data);
+      }
+      if (event.type === "assistant.turn_start") {
+        steps += 1;
+        if (waitingOnHuman() || steps > request.maxSteps) {
+          stop();
+          return false;
+        }
+      } else if (!waitingOnHuman()) {
+        yield* parts(event);
+      }
+    }
+    return false;
+  }
+
+  async function* stream(request: TurnRequest): AsyncGenerator<TurnPart> {
+    const copilot = await connect();
+    const definitions = await Promise.all(
+      Object.entries(request.tools).map(async ([name, botTool]) => [
+        name,
+        descriptionOf(botTool, name),
+        await inputJsonSchema(botTool),
+        request.endsTurn.includes(name),
+      ])
+    );
+    const setup = JSON.stringify([
+      request.model,
+      request.effort,
+      request.cwd,
+      request.instructions,
+      definitions,
+    ]);
+    const fresh = transcript(request.history, request.note);
+    const key = request.thread?.key;
+    /** A new session for the chat; its old one, if any, is let go. */
+    const startOver = async () => {
+      const opened = await openSession(copilot, request, setup);
+      if (key) {
+        sessions.set(key, opened);
+      }
+      return opened;
+    };
+    const carried = carryOn(copilot, request, setup, fresh);
+    let current = carried?.session ?? (await startOver());
+    current.finished = false;
+    // After ask_user the bot waits for the human, so whatever it starts next is cut off.
+    let waitingOnHuman = false;
+    const events = eventQueue();
+    const live: Live = {
+      request,
+      onCalled: (name) => {
+        waitingOnHuman ||= request.endsTurn.includes(name);
+      },
+      onEvent: events.push,
+    };
+    current.turns.live = live;
     const stop = () => {
-      void session.abort().catch(() => undefined);
+      void current.session.abort().catch(() => undefined);
       events.end();
     };
     request.signal.addEventListener("abort", stop, { once: true });
-    const parts = partsReader();
-    let steps = 0;
+    /** Sends `prompt` on the current session, the way Copilot explains a refusal. */
+    const send = (prompt: string) =>
+      current.session.send({ prompt }).catch((error: unknown) => {
+        throw explained(error);
+      });
     try {
       // A stop while the session was starting came too early to hear; nothing is sent then.
       request.signal.throwIfAborted();
-      await session
-        .send({ prompt: transcript(request.messages) })
-        .catch((error: unknown) => {
-          throw explained(error);
-        });
-      for await (const event of events) {
-        // Sub-agents are off, but their events would say so; only the bot's own count.
-        if ("agentId" in event && event.agentId) {
-          continue;
+      await send(carried?.prompt ?? fresh).catch(async (error: unknown) => {
+        if (!carried) {
+          throw error;
         }
-        if (event.type === "assistant.turn_start") {
-          steps += 1;
-          if (waitingOnHuman || steps > request.maxSteps) {
-            stop();
-            break;
-          }
-        } else if (event.type === "session.error") {
-          if (!request.signal.aborted) {
-            throw copilotFailure(event.data);
-          }
-        } else if (event.type === "session.idle") {
-          break;
-        } else if (!waitingOnHuman) {
-          yield* parts(event);
-        }
-      }
+        // Copilot let the kept session go after all: start over on a new one.
+        current.turns.live = null;
+        current = await startOver();
+        current.turns.live = live;
+        await send(fresh);
+      });
+      const ranToEnd = yield* readTurn(
+        current,
+        events,
+        request,
+        () => waitingOnHuman,
+        stop
+      );
       // Stopped by the human: the run ends as stopped, like the other engines.
       request.signal.throwIfAborted();
+      current.finished = ranToEnd;
     } finally {
       request.signal.removeEventListener("abort", stop);
       events.end();
-      // The chat keeps the history, so Copilot's copy of the session goes.
-      void session
-        .disconnect()
-        .then(() => copilot.deleteSession(session.sessionId))
-        .catch((error: unknown) =>
-          log.warn(
-            "copilot",
-            `Couldn't delete a session: ${describeError(error)}`
-          )
-        );
+      current.turns.live = null;
+      if (key && !current.finished) {
+        sessions.delete(key);
+      } else if (!key) {
+        forget(current);
+      }
     }
   }
 
@@ -455,7 +606,8 @@ export function createCopilotEngine(home: string, version: string) {
       for await (const part of stream({
         model,
         instructions,
-        messages: [{ role: "user", content: prompt }],
+        history: [],
+        note: prompt,
         tools: {},
         endsTurn: [],
         maxSteps: 1,
@@ -552,6 +704,7 @@ export function createCopilotEngine(home: string, version: string) {
     },
 
     close() {
+      sessions.clear();
       if (client) {
         drop(client);
       }

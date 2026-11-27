@@ -9,7 +9,7 @@ import type { Bot, Item } from "@/shared/types";
 const LETTERS = "ABCDEFGHIJ";
 const KEEP_PAGE_RESULTS = 2;
 
-type Line = { role: "user" | "assistant"; text: string };
+type Line = Omit<HistoryLine, "id">;
 
 function describe(
   item: Item,
@@ -89,30 +89,48 @@ function describe(
   }
 }
 
-export function buildHistory(
+/**
+ * One chat item as a bot reads it, keyed by the item. Each renders on its own,
+ * the same way every turn, so a turn's prompt can start with the last one's.
+ */
+export type HistoryLine = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+};
+
+export function historyLines(
   items: readonly Item[],
   self: Bot,
   bots: ReadonlyMap<string, Bot>,
   options: { userName: string; group: boolean }
-): ModelMessage[] {
+): HistoryLine[] {
   const userName = options.userName || "The human";
-  const lines = items
+  return items
     .filter((item) => !(item.kind === "bot" && item.streaming))
-    .map((item) => describe(item, self, bots, userName, options.group))
-    .filter((line): line is Line => line !== null && line.text.trim() !== "");
+    .flatMap((item) => {
+      const line = describe(item, self, bots, userName, options.group);
+      return line && line.text.trim() !== "" ? [{ id: item.id, ...line }] : [];
+    });
+}
 
-  // Providers want alternating turns, so consecutive lines from one side merge.
-  const messages: ModelMessage[] = [];
-  for (const line of lines) {
+/**
+ * The lines as chat messages, with this turn's note (why it started, and
+ * what's true right now) closing the last user turn. Providers want turns
+ * that alternate, so consecutive lines from one side merge.
+ */
+export function asMessages(
+  lines: readonly HistoryLine[],
+  note: string
+): ModelMessage[] {
+  const messages: { role: Line["role"]; content: string }[] = [];
+  const all: Line[] = [...lines, { role: "user", text: note }];
+  for (const { role, text } of all) {
     const previous = messages.at(-1);
-    if (
-      previous &&
-      previous.role === line.role &&
-      typeof previous.content === "string"
-    ) {
-      previous.content += `\n\n${line.text}`;
+    if (previous?.role === role) {
+      previous.content += `\n\n${text}`;
     } else {
-      messages.push({ role: line.role, content: line.text });
+      messages.push({ role, content: text });
     }
   }
   if (messages[0]?.role === "assistant") {
@@ -122,24 +140,6 @@ export function buildHistory(
     });
   }
   return messages;
-}
-
-/** Appends the reason this run started as the last user turn. */
-export function withTrigger(
-  messages: ModelMessage[],
-  trigger: string | null
-): ModelMessage[] {
-  if (!trigger) {
-    return messages;
-  }
-  const last = messages.at(-1);
-  if (last?.role === "user" && typeof last.content === "string") {
-    return [
-      ...messages.slice(0, -1),
-      { role: "user", content: `${last.content}\n\n${trigger}` },
-    ];
-  }
-  return [...messages, { role: "user", content: trigger }];
 }
 
 /**

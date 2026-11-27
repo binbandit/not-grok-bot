@@ -1,5 +1,7 @@
-import type { ModelMessage, ToolSet } from "ai";
+import type { ToolSet } from "ai";
 import { asSchema } from "ai";
+import type { HistoryLine } from "@/agent/history";
+import { OLDER_LINE } from "@/agent/threads";
 import { describeError } from "@/errors";
 
 // The Claude and Codex engines run their own agent loop, so they call a bot's
@@ -153,28 +155,50 @@ function base64Of(part: Record<string, unknown>): string | null {
     : null;
 }
 
-const textOf = (message: ModelMessage) =>
-  typeof message.content === "string"
-    ? message.content
-    : message.content
-        .map((part) => (part.type === "text" ? part.text : `[${part.type}]`))
-        .join("\n");
+/** Added to a bot's instructions by engines that take the chat as text, so it knows how to read it. */
+export const TRANSCRIPT_RULES =
+  'The chat reaches you as lines, oldest first. Lines marked "You:" are what you said or did, lines marked "Them:" are everyone else\'s, and notes in brackets come from the app. Answer what\'s new since your last lines, and the note at the end.';
+
+const fromApp = (line: HistoryLine) =>
+  line.id === OLDER_LINE.id || line.id.startsWith("note:");
+
+/** A line as the transcript shows it: the app's own notes as they are, everyone else's marked by who said them. */
+const lineText = (line: HistoryLine) =>
+  fromApp(line)
+    ? line.text
+    : `${line.role === "assistant" ? "You" : "Them"}: ${line.text}`;
 
 /**
- * Renders a conversation as one prompt, for engines that take a single message
- * per turn. The history is already a transcript (see history.ts), so this only
- * marks which lines the bot wrote.
+ * The chat as text, for engines that take a message per turn: every line,
+ * then the turn's note. Lines only ever add on at the end, so each turn's text
+ * starts with the last one's.
  */
-export function transcript(messages: ModelMessage[]): string {
-  const earlier = messages.slice(0, -1);
-  const latest = messages.at(-1);
-  const latestText = latest ? textOf(latest) : "(It's your turn.)";
-  if (earlier.length === 0) {
-    return latestText;
-  }
-  const lines = earlier.map(
-    (message) =>
-      `${message.role === "assistant" ? "You" : "Them"}: ${textOf(message)}`
-  );
-  return `The conversation so far, oldest first. Lines marked "You" are what you said.\n\n${lines.join("\n\n")}\n\nLatest:\n${latestText}`;
-}
+export const transcript = (lines: readonly HistoryLine[], note: string) =>
+  [...lines.map(lineText), note].join("\n\n");
+
+/**
+ * The same as one text block per line, for Claude Code, which marks the
+ * last block of a prompt for its cache. The next turn's prompt starts with
+ * the same blocks, so it reads them back from the cache.
+ */
+export const transcriptBlocks = (lines: readonly HistoryLine[], note: string) =>
+  [...lines.map(lineText), note].map((text) => ({
+    type: "text" as const,
+    text,
+  }));
+
+/** A kept thread this small always carries on. */
+const RESUME_FLOOR_TOKENS = 20_000;
+/** Roughly how many characters a token is, to size a prompt without a tokenizer. */
+const CHARS_PER_TOKEN = 4;
+
+/**
+ * Whether an engine's kept thread should start over: besides the chat, it
+ * holds every earlier turn's tool calls and results, which the transcript
+ * leaves out. Once a model call there reads `inputTokens`, more than three
+ * times what starting over would send (`freshChars` of instructions, tools
+ * and transcript), the cache it reads from costs more than it saves.
+ */
+export const outgrown = (inputTokens: number, freshChars: number) =>
+  inputTokens >
+  Math.max(RESUME_FLOOR_TOKENS, (3 * freshChars) / CHARS_PER_TOKEN);

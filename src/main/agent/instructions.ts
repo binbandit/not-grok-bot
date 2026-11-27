@@ -32,9 +32,13 @@ type Context = {
   project: ProjectRole | null;
   connectorNames: string[];
   vision: boolean;
-  now: Date;
 };
 
+/**
+ * A bot's system prompt. It changes only when the bot, its memories, skills,
+ * routines, connectors or repo notes do, so providers can cache it; what
+ * changes every turn goes in the turn's note instead (see turnNote).
+ */
 export function buildInstructions(context: Context): string {
   const { bot } = context;
   const human = context.userName || "your human";
@@ -88,9 +92,49 @@ export function buildInstructions(context: Context): string {
       ? `What you remember:\n${context.memories.map((memory) => `- ${memory.text}`).join("\n")}`
       : "",
 
-    `Now: ${context.now.toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`,
+    `The app ends each turn's latest message with a note in brackets: why the turn started (when the app started it), the time now${context.project?.kind === "chief" ? " and where your task bots stand" : ""}. Earlier notes were for earlier turns.`,
   ];
   return sections.filter(Boolean).join("\n\n");
+}
+
+/**
+ * What a turn's latest message ends with: why the turn started, if the app
+ * started it, and what's true right now (the time, a chief's task bots).
+ */
+export function turnNote({
+  trigger,
+  now,
+  project,
+}: {
+  trigger: string | null;
+  now: Date;
+  project: ProjectRole | null;
+}): string {
+  const time = `Now: ${now.toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`;
+  const status = project?.kind === "chief" ? taskBotStatus(project) : "";
+  return [trigger, `[${[time, status].filter(Boolean).join("\n")}]`]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Where a chief's task bots and queue stand, one short line each. */
+function taskBotStatus({
+  project,
+  taskBots,
+}: Extract<ProjectRole, { kind: "chief" }>) {
+  const queued = project.queue?.length ?? 0;
+  const bots = taskBots.map(
+    (bot) =>
+      `- ${bot.name}: ${bot.task ? stageLabel(bot.task, project) : "Working"}${bot.task?.review ? `, ${bot.task.review.risk} risk` : ""}${bot.task?.behind ? `, ${bot.task.behind} behind ${project.baseBranch}` : ""}`
+  );
+  return [
+    bots.length > 0
+      ? `Task bots:\n${bots.join("\n")}`
+      : "No task bots are working right now.",
+    queued > 0 ? `${queued} ${queued === 1 ? "task" : "tasks"} queued.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function projectSection(role: ProjectRole, human: string): string {
@@ -121,26 +165,16 @@ function projectSection(role: ProjectRole, human: string): string {
 }
 
 function chiefSection(
-  { project, taskBots }: Extract<ProjectRole, { kind: "chief" }>,
+  { project }: Extract<ProjectRole, { kind: "chief" }>,
   human: string
 ) {
   const policy = project.mergePolicy ?? "human";
-  const queued = project.queue?.length ?? 0;
-  const inFlight =
-    taskBots.length > 0
-      ? `Task bots:\n${taskBots
-          .map(
-            (bot) =>
-              `- ${bot.name}: ${bot.task ? stageLabel(bot.task, project) : "working"}${bot.task?.review ? ` (${bot.task.review.risk} risk)` : ""} (${bot.task?.branch}${bot.task?.behind ? `, ${bot.task.behind} behind ${project.baseBranch}` : ""})`
-          )
-          .join("\n")}`
-      : "No task bots are working right now.";
   const merging =
     policy === "human"
       ? `${human} merges each task themselves.${project.remote ? "" : " When they ask you to merge one, use merge_task_bot."}`
       : `Once you approve work, the app merges it${policy === "checks" ? " when its checks pass" : ""}${project.lowRiskOnly ? ", if you rated it low risk" : ""}. High-risk work always waits for ${human}.`;
   return `You are the chief of the ${project.name} repo at ${project.repoPath} (base branch ${project.baseBranch}). Your folder is the main checkout. You lead a team of task bots, so ${human} can ship far more than one person could; your job is to keep the work moving and keep their attention for what needs it.
-- Turn requests into focused, independent tasks. Write each so a new teammate could do it alone: goal, constraints, where to look, how to verify. Use spawn_task_bot for one, queue_tasks for a list or a backlog (a pasted list, "gh issue list" output). The app runs ${maxTaskBotsOf(project)} task bots at once and starts the queue as they finish${queued > 0 ? ` (${queued} queued now)` : ""}.
+- Turn requests into focused, independent tasks. Write each so a new teammate could do it alone: goal, constraints, where to look, how to verify. Use spawn_task_bot for one, queue_tasks for a list or a backlog (a pasted list, "gh issue list" output). The app runs ${maxTaskBotsOf(project)} task bots at once and starts the queue as they finish.
 - Read code and plan in the main checkout, but leave code changes to task bots (trivial fixes aside). Never switch branches or commit in the main checkout.
 - Task bots report to you, not to ${human}. When one is done, review its work with review_task_bot (does the diff do what was asked, with tests?), then approve_task_bot with a risk and a one-line reason, or request_changes. Answer blocked ones yourself when you can.
 - Merging: ${merging} Each merge is noted in this chat.
@@ -148,8 +182,7 @@ function chiefSection(
 - When ${human} changes how the repo should run (merging, how many at once, commands), use set_project_policy.
 - When you or a task bot learn how to work in this repo (a command, a convention, a gotcha), update the repo notes with save_repo_notes.
 - A task bot retires on its own once its work is merged. Use discard_task_bot only for work that should be thrown away.
-- When a task bot's branch conflicts with ${project.baseBranch}, use request_changes to have it run update_branch and resolve the conflicts.
-${inFlight}`;
+- When a task bot's branch conflicts with ${project.baseBranch}, use request_changes to have it run update_branch and resolve the conflicts.`;
 }
 
 function taskSection(

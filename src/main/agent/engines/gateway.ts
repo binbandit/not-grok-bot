@@ -1,6 +1,6 @@
 import { generateText, hasToolCall, isStepCount, streamText } from "ai";
 import type { Engine, TurnPart, TurnRequest } from "@/agent/engines/types";
-import { compactOldPages } from "@/agent/history";
+import { asMessages, compactOldPages } from "@/agent/history";
 import { withoutSecret } from "@/errors";
 import { gatewayModel, readApiKey } from "@/gateway";
 import type { Store } from "@/store";
@@ -11,7 +11,8 @@ export function createGatewayEngine(store: Store): Engine {
     const result = streamText({
       model: gatewayModel(store, request.model),
       instructions: request.instructions,
-      messages: request.messages,
+      // The note ends the last turn; everything before it is the same as last turn's.
+      messages: asMessages(request.history, request.note),
       tools: request.tools,
       stopWhen: [
         isStepCount(request.maxSteps),

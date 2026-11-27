@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ModelMessage } from "ai";
-import { buildHistory, compactOldPages, withTrigger } from "@/agent/history";
+import { asMessages, compactOldPages, historyLines } from "@/agent/history";
 import type { Bot, Item } from "@/shared/types";
 
 const bot = (id: string, name: string): Bot => ({
@@ -26,9 +26,9 @@ const base = () => ({
 const TOKEN = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("");
 const withToken = `curl -H "Authorization: Bearer ${TOKEN}" https://api.github.com/user`;
 
-describe("buildHistory", () => {
+describe("historyLines", () => {
   test("an approval's command reaches history with its credentials masked", () => {
-    const history = buildHistory(
+    const history = historyLines(
       [
         {
           ...base(),
@@ -49,7 +49,7 @@ describe("buildHistory", () => {
     expect(text).not.toContain(TOKEN);
   });
 
-  test("own messages are the assistant; everything else is the user side, merged into turns", () => {
+  test("own messages are the assistant; everything else is the user side, merged into turns with the note last", () => {
     const items: Item[] = [
       { ...base(), kind: "bot", botId: "slm", text: "Hi! What first?" },
       { ...base(), kind: "user", text: "Plan my week", attachments: [] },
@@ -70,7 +70,10 @@ describe("buildHistory", () => {
       { ...base(), kind: "error", botId: "slm", text: "boom" },
     ];
     expect(
-      buildHistory(items, slm, bots, { userName: "Sam", group: false })
+      asMessages(
+        historyLines(items, slm, bots, { userName: "Sam", group: false }),
+        "[Now: Monday]"
+      )
     ).toEqual([
       { role: "user", content: "(Earlier in this conversation)" },
       { role: "assistant", content: "Hi! What first?" },
@@ -81,7 +84,8 @@ describe("buildHistory", () => {
       },
       {
         role: "user",
-        content: "Chief of Staff: I'll fold it into the digest.",
+        content:
+          "Chief of Staff: I'll fold it into the digest.\n\n[Now: Monday]",
       },
     ]);
   });
@@ -104,13 +108,12 @@ describe("buildHistory", () => {
       },
     ];
     expect(
-      buildHistory(items, slm, bots, { userName: "Sam", group: true })
+      historyLines(items, slm, bots, { userName: "Sam", group: true }).map(
+        (line) => line.text
+      )
     ).toEqual([
-      {
-        role: "user",
-        content:
-          "Sam: @Chief of Staff thoughts?\n(Attached: uploads/a.pdf)\n\n[Chief of Staff: Messaged SLMob: Can you prep?]",
-      },
+      "Sam: @Chief of Staff thoughts?\n(Attached: uploads/a.pdf)",
+      "[Chief of Staff: Messaged SLMob: Can you prep?]",
     ]);
   });
 
@@ -133,12 +136,18 @@ describe("buildHistory", () => {
         durationMs: 2000,
       },
     ];
-    expect(
-      buildHistory(items, slm, bots, { userName: "", group: false })
-    ).toEqual([
-      { role: "user", content: "Plan my week" },
-      { role: "assistant", content: "Meals first." },
+    const lines = historyLines(items, slm, bots, {
+      userName: "",
+      group: false,
+    });
+    expect(lines.map(({ role, text }) => ({ role, text }))).toEqual([
+      { role: "user", text: "Plan my week" },
+      { role: "assistant", text: "Meals first." },
     ]);
+    // Each line is its item's, so a later turn can tell which it has seen.
+    expect(lines.map((line) => line.id)).toEqual(
+      items.filter((_, i) => i === 0 || i === 2).map((each) => each.id)
+    );
   });
 
   test("choices and their answers read naturally", () => {
@@ -154,24 +163,35 @@ describe("buildHistory", () => {
       { ...base(), kind: "user", text: "B: Vegetarian", attachments: [] },
     ];
     expect(
-      buildHistory(items, slm, bots, { userName: "", group: false }).slice(1)
+      historyLines(items, slm, bots, { userName: "", group: false }).map(
+        ({ role, text }) => ({ role, text })
+      )
     ).toEqual([
       {
         role: "assistant",
-        content: "[Asked: Which? (options: A) This works B) Vegetarian)]",
+        text: "[Asked: Which? (options: A) This works B) Vegetarian)]",
       },
-      { role: "user", content: "B: Vegetarian" },
+      { role: "user", text: "B: Vegetarian" },
     ]);
   });
 });
 
-test("withTrigger appends to the last user turn or adds one", () => {
-  expect(withTrigger([{ role: "user", content: "hi" }], "[Routine]")).toEqual([
+test("the note closes the last user turn, or is one of its own", () => {
+  const line = (id: string, role: "user" | "assistant", text: string) => ({
+    id,
+    role,
+    text,
+  });
+  expect(asMessages([line("a", "user", "hi")], "[Routine]")).toEqual([
     { role: "user", content: "hi\n\n[Routine]" },
   ]);
   expect(
-    withTrigger([{ role: "assistant", content: "ok" }], "[Routine]")
+    asMessages(
+      [line("a", "user", "hi"), line("b", "assistant", "ok")],
+      "[Routine]"
+    )
   ).toEqual([
+    { role: "user", content: "hi" },
     { role: "assistant", content: "ok" },
     { role: "user", content: "[Routine]" },
   ]);

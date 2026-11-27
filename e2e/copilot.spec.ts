@@ -175,12 +175,16 @@ test("GitHub Copilot: sign in through Terminal, think with only the bot's tools,
     await timeline.getByRole("button", { name: "Coffee" }).click();
     await expect(timeline.getByText("Coffee it is.")).toBeVisible();
 
-    // The chat keeps the history, so each of Copilot's sessions is deleted after its turn.
-    const count = (method: string) =>
-      requestsTo(home).filter((request) => request.method === method).length;
-    await expect
-      .poll(() => count("session.delete"))
-      .toBe(count("session.create"));
+    // The chat keeps one session: later turns carry it on, sending only what's new.
+    const sent = requestsTo(home)
+      .filter(({ method }) => method === "session.send")
+      .map(({ params }) => String(params.prompt));
+    expect(
+      requestsTo(home).filter(({ method }) => method === "session.create")
+    ).toHaveLength(1);
+    expect(sent).toHaveLength(3);
+    expect(sent.at(-1)).toContain("Coffee");
+    expect(sent.at(-1)).not.toContain("Save a note");
   } finally {
     await close();
   }

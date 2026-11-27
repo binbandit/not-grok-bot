@@ -1,7 +1,7 @@
-import type { Engine, TurnRequest } from "@/agent/engines/types";
-import { buildHistory, withTrigger } from "@/agent/history";
+import type { Engine, TurnPart, TurnRequest } from "@/agent/engines/types";
+import { historyLines } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
-import { buildInstructions } from "@/agent/instructions";
+import { buildInstructions, turnNote } from "@/agent/instructions";
 import { createLightModels } from "@/agent/light-models";
 import { PAUSED, pausedMidway, stoppingWhenPaused } from "@/agent/pause";
 import { createProjectTools } from "@/agent/project-tools";
@@ -9,6 +9,15 @@ import { createProviderTurns } from "@/agent/provider-turns";
 import type { RoutineRun } from "@/agent/routine-runs";
 import { createRoutineTools, startRoutineRun } from "@/agent/routine-runs";
 import { createThoughts } from "@/agent/thoughts";
+import type { ChatThread } from "@/agent/threads";
+import {
+  continueThread,
+  HISTORY_ITEMS,
+  keptThreads,
+  noteLine,
+  OLDER_LINE,
+  windowOf,
+} from "@/agent/threads";
 import type { Delegated, Run } from "@/agent/tools";
 import { createTools } from "@/agent/tools";
 import type { Job, LoggedJob } from "@/agent/turns";
@@ -26,8 +35,9 @@ import { findMentions } from "@/shared/mentions";
 import type { Bot, BotItem, Item, ModelRef, Routine } from "@/shared/types";
 import { directConversationId } from "@/store";
 
-const HISTORY_ITEMS = 80;
 const MAX_STEPS = 40;
+/** Chats whose threads the runner remembers; prompt caches go cold in minutes anyway. */
+const KEPT_THREADS = 500;
 /** How many bots may be waiting on each other before the next one has to finish itself. */
 const MAX_DELEGATION_DEPTH = 3;
 /** How many times bots may pull each other into a group conversation per human message. */
@@ -52,6 +62,18 @@ export type TurnEnd =
       reply: string;
     }
   | { status: "stopped"; botId: string };
+
+/** An attempt's stream, calling `done` once it has run to the end without being stopped. */
+async function* finishing(
+  parts: AsyncIterable<TurnPart>,
+  signal: AbortSignal,
+  done: () => void
+): AsyncIterable<TurnPart> {
+  yield* parts;
+  if (!signal.aborted) {
+    done();
+  }
+}
 
 /** Splits items into those that match and those that don't. */
 function partition<T>(items: T[], matches: (item: T) => boolean) {
@@ -159,6 +181,13 @@ export function createRunner(services: Services) {
       end(job, { status: "stopped", botId: job.botId });
     }
   };
+  /**
+   * What each bot was last shown in each chat, so the next turn's prompt can
+   * start with it (see threads.ts). Only in memory: prompt caches don't
+   * outlast a restart by much.
+   */
+  const threads = keptThreads<ChatThread>(KEPT_THREADS, () => undefined);
+  let notes = 0;
   const workingSnapshot = () =>
     Object.fromEntries(
       [...working]
@@ -189,17 +218,16 @@ export function createRunner(services: Services) {
   }
 
   /**
-   * Who a bot works with: a task bot sees its chief and fellow task bots; a chief
-   * sees its task bots plus the rest of the team; everyone else sees the team.
+   * Who a bot works with, for its system prompt: a task bot sees its project's
+   * chief and teammates, everyone else the whole team. Task bots come and go
+   * too often to list there; a chief hears where its own stand in every turn's
+   * note.
    */
   function teammatesOf(bot: Bot, bots: Bot[]) {
-    const others = bots.filter((other) => other.id !== bot.id);
-    if (bot.task) {
-      return others.filter((other) => other.projectId === bot.projectId);
-    }
-    return others.filter(
-      (other) => !other.task || other.task.chiefId === bot.id
-    );
+    const others = bots.filter((other) => other.id !== bot.id && !other.task);
+    return bot.task
+      ? others.filter((other) => other.projectId === bot.projectId)
+      : others;
   }
 
   function projectRole(bot: Bot): ProjectRole | null {
@@ -256,20 +284,53 @@ export function createRunner(services: Services) {
             .flatMap((id) => byId.get(id) ?? [])
         : null;
 
-    const history = buildHistory(
-      scopeHistory(
-        store.items.history(conversationId, HISTORY_ITEMS),
-        job?.messageId,
-        answeredByOthers(bot.id)
-      ),
-      bot,
-      byId,
-      { userName: settings.userName, group: groupWith !== null }
+    // The chat as the bot reads it, carrying on from what it was shown last
+    // turn when that still lines up, so the prompt starts the same way.
+    const key = `${bot.id}:${conversationId}`;
+    const thread = threads.get(key);
+    const window = windowOf(
+      store.items.history(conversationId, HISTORY_ITEMS + 1),
+      thread?.anchor
     );
-    const messages = withTrigger(history, trigger);
-    if (messages.at(-1)?.role !== "user") {
-      messages.push({ role: "user", content: "(It's your turn.)" });
-    }
+    const reading = { userName: settings.userName, group: groupWith !== null };
+    const lines = [
+      ...(window.older ? [OLDER_LINE] : []),
+      ...historyLines(
+        scopeHistory(window.items, job?.messageId, answeredByOthers(bot.id)),
+        bot,
+        byId,
+        reading
+      ),
+    ];
+    const carried = continueThread(thread, lines);
+    const history = carried?.lines ?? lines;
+    // An engine's own thread holds the last turn only if it took that turn.
+    const since =
+      carried && thread?.by.provider === provider && thread.by.model === model
+        ? carried.since
+        : null;
+    const role = projectRole(bot);
+    const note = turnNote({ trigger, now: new Date(), project: role });
+    const startedAt = Date.now();
+    /** Remembers what this attempt was shown and what the bot added, once it has run to the end. */
+    const remember = () => {
+      const produced = store.items
+        .history(conversationId, HISTORY_ITEMS)
+        .filter(
+          (item) =>
+            "botId" in item &&
+            item.botId === bot.id &&
+            item.createdAt >= startedAt
+        );
+      threads.set(key, {
+        anchor: window.items[0]?.id,
+        lines: [...history, noteLine(++notes, note)],
+        produced: historyLines(produced, bot, byId, reading).map(
+          (line) => line.id
+        ),
+        by: { provider, model },
+      });
+    };
 
     const connected = await services.connectors.toolsFor(bot);
     for (const failure of connected.failures) {
@@ -318,12 +379,13 @@ export function createRunner(services: Services) {
         userName: settings.userName,
         workspaceDir,
         sharedDir: services.workspace.root,
-        project: projectRole(bot),
+        project: role,
         connectorNames: connected.names,
         vision,
-        now: new Date(),
       }),
-      messages,
+      history,
+      note,
+      thread: { key, since },
       tools: pausable
         ? stoppingWhenPaused(
             tools,
@@ -336,7 +398,14 @@ export function createRunner(services: Services) {
       cwd: workspaceDir,
       signal,
     };
-    return { engine: services.engines[provider], request };
+    const engine = services.engines[provider];
+    return {
+      engine: {
+        ...engine,
+        stream: (turn) => finishing(engine.stream(turn), turn.signal, remember),
+      },
+      request,
+    };
   }
 
   /**

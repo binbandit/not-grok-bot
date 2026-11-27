@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { tool } from "ai";
 import { z } from "zod";
-import { runTool, transcript } from "@/agent/engines/bridge";
+import {
+  outgrown,
+  runTool,
+  transcript,
+  transcriptBlocks,
+} from "@/agent/engines/bridge";
+import { noteLine, OLDER_LINE } from "@/agent/threads";
 
 const { signal } = new AbortController();
 
@@ -73,19 +79,55 @@ describe("runTool", () => {
 });
 
 describe("transcript", () => {
-  test("a lone message is sent as it is", () => {
-    expect(transcript([{ role: "user", content: "Hi" }])).toBe("Hi");
+  const line = (id: string, role: "user" | "assistant", text: string) => ({
+    id,
+    role,
+    text,
   });
 
-  test("earlier lines are marked by who said them, and the latest comes last", () => {
+  test("a turn with no history is just its note", () => {
+    expect(transcript([], "Draft a skill")).toBe("Draft a skill");
+  });
+
+  test("lines are marked by who said them, the app's notes stay as they are, and the note comes last", () => {
     expect(
-      transcript([
-        { role: "user", content: "Book a table" },
-        { role: "assistant", content: "For how many?" },
-        { role: "user", content: "Two" },
-      ])
+      transcript(
+        [
+          OLDER_LINE,
+          line("a", "user", "Book a table"),
+          noteLine(1, "[Now: 9:00]"),
+          line("b", "assistant", "For how many?"),
+          line("c", "user", "Two"),
+        ],
+        "[Now: 9:01]"
+      )
     ).toBe(
-      'The conversation so far, oldest first. Lines marked "You" are what you said.\n\nThem: Book a table\n\nYou: For how many?\n\nLatest:\nTwo'
+      "[Older messages in this chat aren't shown here.]\n\nThem: Book a table\n\n[Now: 9:00]\n\nYou: For how many?\n\nThem: Two\n\n[Now: 9:01]"
     );
+  });
+
+  test("a turn carrying on a thread starts with the last turn's blocks, so Claude Code reads them from its cache", () => {
+    const first = [line("a", "user", "Book a table")];
+    const sent = transcriptBlocks(first, "[Now: 9:00]");
+    const next = transcriptBlocks(
+      [
+        ...first,
+        noteLine(1, "[Now: 9:00]"),
+        line("b", "assistant", "For how many?"),
+        line("c", "user", "Two"),
+      ],
+      "[Now: 9:01]"
+    );
+    expect(next.slice(0, sent.length)).toEqual(sent);
+    expect(next.at(-1)).toEqual({ type: "text", text: "[Now: 9:01]" });
+  });
+});
+
+describe("outgrown", () => {
+  test("a small thread carries on; one far bigger than starting over doesn't", () => {
+    expect(outgrown(15_000, 4000)).toBe(false);
+    // 40,000 characters is about 10,000 tokens to start over with.
+    expect(outgrown(25_000, 40_000)).toBe(false);
+    expect(outgrown(31_000, 40_000)).toBe(true);
   });
 });

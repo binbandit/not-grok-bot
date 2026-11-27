@@ -87,6 +87,11 @@ type Methods = {
     params: { threadId: string; turnId: string };
     result: unknown;
   };
+  /** Lets a thread go; an ephemeral one is gone from Codex's memory once nobody listens to it. */
+  "thread/unsubscribe": {
+    params: { threadId: string };
+    result: { status: "notLoaded" | "notSubscribed" | "unsubscribed" };
+  };
 };
 
 export type ToolCall = {

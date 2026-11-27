@@ -19,7 +19,8 @@ import {
   descriptionOf,
   inputJsonSchema,
   runTool,
-  transcript,
+  TRANSCRIPT_RULES,
+  transcriptBlocks,
 } from "@/agent/engines/bridge";
 import { claudeFailure, SIGNED_OUT_ERROR } from "@/agent/engines/failures";
 import { runtimeEnv } from "@/agent/engines/runtime-env";
@@ -40,6 +41,12 @@ import { EFFORTS } from "@/shared/types";
 // an in-process MCP server. Its built-in tools, the user's settings, CLAUDE.md
 // and MCP servers are all left out, so a bot only acts through the app's tools,
 // with the app's approvals and workspace limits.
+//
+// Each turn is a new Claude Code session: resuming one would keep sessions in
+// the user's own ~/.claude. So the chat goes in as one user message of text
+// blocks, a line each, that only ever adds on at the end. Claude Code marks the
+// last block for its cache, so the next turn's prompt, which starts with the
+// same blocks, reads all of this one back from the cache.
 
 const SERVER = "ngb";
 /** Tool calls can wait on the human: approvals for 10 minutes, takeovers for 15. */
@@ -242,6 +249,21 @@ function turnPart(
   }
 }
 
+/** A prompt stream of one message, which closes once Claude Code has it, as a string prompt would. */
+const once = (message: SDKUserMessage): AsyncIterable<SDKUserMessage> => ({
+  [Symbol.asyncIterator]: () => {
+    const queue = [message];
+    return {
+      next: () => {
+        const value = queue.shift();
+        return Promise.resolve(
+          value ? { done: false, value } : { done: true, value: undefined }
+        );
+      },
+    };
+  },
+});
+
 /** A prompt stream that never sends anything, for asking Claude Code about itself. */
 const silence = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({
   [Symbol.asyncIterator]: () => ({
@@ -351,9 +373,20 @@ export function createClaudeEngine() {
       const abort = () => controller.abort();
       request.signal.addEventListener("abort", abort, { once: true });
       const turn = query({
-        prompt: transcript(request.messages),
+        prompt: once({
+          type: "user",
+          message: {
+            role: "user",
+            content: transcriptBlocks(request.history, request.note),
+          },
+          parent_tool_use_id: null,
+        }),
         options: {
-          ...baseOptions(request.model, request.instructions, request.cwd),
+          ...baseOptions(
+            request.model,
+            `${request.instructions}\n\n${TRANSCRIPT_RULES}`,
+            request.cwd
+          ),
           effort: request.effort,
           mcpServers: { [SERVER]: server },
           allowedTools: Object.keys(request.tools).map(

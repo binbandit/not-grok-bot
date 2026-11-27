@@ -5,13 +5,16 @@ import type { ToolPart } from "@/agent/engines/bridge";
 import {
   descriptionOf,
   inputJsonSchema,
+  outgrown,
   runTool,
+  TRANSCRIPT_RULES,
   transcript,
 } from "@/agent/engines/bridge";
 import type {
   CodexModel,
   CodexServer,
   Notification,
+  ToolCall,
 } from "@/agent/engines/codex-server";
 import { startCodexServer } from "@/agent/engines/codex-server";
 import type { CodexTurnError } from "@/agent/engines/failures";
@@ -21,6 +24,7 @@ import type {
   TurnPart,
   TurnRequest,
 } from "@/agent/engines/types";
+import { keptThreads } from "@/agent/threads";
 import { findExecutable } from "@/env";
 import { describeError } from "@/errors";
 import type { ProviderModel } from "@/shared/api";
@@ -34,11 +38,20 @@ import { EFFORTS } from "@/shared/types";
 // search and skills off and none of the user's MCP servers or AGENTS.md. What Codex can't
 // switch off (its sub-agents, a read-only apply_patch) runs in a read-only
 // sandbox, and the bot is told not to use it. Signing in happens once.
+//
+// Each bot's chat keeps one ephemeral thread (Codex holds it in memory, never
+// on disk), and later turns send only what's new in the chat, so Codex reads
+// the rest from its prompt cache. A new thread starts, from the whole
+// transcript, whenever the old one no longer matches the chat.
 
 const NOT_INSTALLED =
   "Codex isn't installed. Install it with `brew install codex` (or `npm i -g @openai/codex`), then come back here to sign in.";
 const SIGN_IN_HINT = "Sign in with your ChatGPT account to use your plan.";
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
+/** Chats whose threads Codex keeps in memory at once. */
+const KEPT_THREADS = 64;
+/** How long a turn cut off after ask_user gets to wind down before the thread is let go. */
+const WIND_DOWN_MS = 5000;
 
 const CONFIG = `# Written by Not Grok Bot. Bots act only through the app's own tools.
 web_search = "disabled"
@@ -194,6 +207,32 @@ function planReader() {
   };
 }
 
+/** The turn a notification is about, when it says. */
+function turnOf(params: Record<string, unknown>) {
+  const { id } = record(params.turn);
+  if (typeof params.turnId === "string") {
+    return params.turnId;
+  }
+  return typeof id === "string" ? id : null;
+}
+
+/** The input tokens of a thread's latest model call, from `thread/tokenUsage/updated`. */
+const lastInputOf = (params: Record<string, unknown>) =>
+  count(record(record(params.tokenUsage).last).inputTokens);
+
+/** A chat's thread, kept between turns. */
+type Kept = {
+  id: string;
+  /** The server holding it; a restarted Codex has none of the old threads. */
+  server: CodexServer;
+  /** What the thread was started with: the model, folder, instructions and tools. */
+  setup: string;
+  /** Whether its last turn finished, so it can carry on from there. */
+  finished: boolean;
+  /** The input tokens of its latest model call. */
+  inputTokens: number;
+};
+
 /** A failed turn's error, as Codex reports it in notifications. */
 function turnError(value: unknown, fallback: string): CodexTurnError {
   const error = record(value);
@@ -270,9 +309,15 @@ export function createCodexEngine(home: string, version: string) {
     return codexFailure(error, limits);
   }
 
-  async function* stream(request: TurnRequest): AsyncGenerator<TurnPart> {
-    const codex = await connect();
-    const dynamicTools = await Promise.all(
+  const threads = keptThreads<Kept>(KEPT_THREADS, (kept) => {
+    void kept.server
+      .request("thread/unsubscribe", { threadId: kept.id })
+      .catch(() => undefined);
+  });
+
+  /** A bot's tools as Codex's dynamic tools. */
+  const toolsOf = (request: TurnRequest) =>
+    Promise.all(
       Object.entries(request.tools).map(async ([name, botTool]) => ({
         type: "function" as const,
         name,
@@ -280,16 +325,142 @@ export function createCodexEngine(home: string, version: string) {
         inputSchema: await inputJsonSchema(botTool),
       }))
     );
+
+  /** A new thread for a turn, started from the whole transcript. */
+  async function startThread(
+    codex: CodexServer,
+    request: TurnRequest,
+    dynamicTools: Awaited<ReturnType<typeof toolsOf>>,
+    setup: string
+  ): Promise<Kept> {
     const { thread } = await codex.request("thread/start", {
       model: request.model || null,
       cwd: request.cwd,
       approvalPolicy: "never",
       sandbox: "read-only",
-      baseInstructions: `${request.instructions}\n\n${CODEX_RULES}`,
+      baseInstructions: `${request.instructions}\n\n${CODEX_RULES}\n\n${TRANSCRIPT_RULES}`,
       ephemeral: true,
       dynamicTools,
     });
-    // After ask_user the bot waits for the human, so whatever it starts next is cut off.
+    return {
+      id: thread.id,
+      server: codex,
+      setup,
+      finished: false,
+      inputTokens: 0,
+    };
+  }
+
+  /** The chat's kept thread and what's new for it, when the turn can carry on there. */
+  function carryOn(
+    codex: CodexServer,
+    request: TurnRequest,
+    setup: string,
+    fresh: string
+  ): { thread: Kept; input: string } | null {
+    const kept = request.thread ? threads.get(request.thread.key) : undefined;
+    const since = request.thread?.since;
+    return kept?.server === codex &&
+      kept.setup === setup &&
+      kept.finished &&
+      since &&
+      !outgrown(kept.inputTokens, setup.length + fresh.length)
+      ? { thread: kept, input: transcript(since, request.note) }
+      : null;
+  }
+
+  /**
+   * Reads a turn's notifications as its parts until it completes, and says
+   * whether it did. After ask_user the bot waits for the human, so whatever
+   * Codex starts next is cut off, but heard out to its end, so the thread is
+   * ready for the next turn.
+   */
+  async function* readTurn(
+    codex: CodexServer,
+    thread: Kept,
+    turnId: string,
+    events: ReturnType<typeof channel<Notification>>,
+    waitingOnHuman: () => boolean
+  ): AsyncGenerator<TurnPart, boolean> {
+    const readPlan = planReader();
+    let cutOff = false;
+    for await (const { method, params } of events) {
+      // A kept thread's earlier turn can still be winding down.
+      const about = turnOf(params);
+      if (about && about !== turnId) {
+        continue;
+      }
+      if (waitingOnHuman() && method === "item/started" && !cutOff) {
+        cutOff = true;
+        void codex
+          .request("turn/interrupt", { threadId: thread.id, turnId })
+          .catch(() => undefined);
+        setTimeout(() => events.end(), WIND_DOWN_MS);
+      }
+      if (method === "thread/tokenUsage/updated") {
+        thread.inputTokens = lastInputOf(params);
+      }
+      const part = turnPart(method, params) ?? readPlan(method, params);
+      if (part) {
+        if (!cutOff || part.type === "usage" || part.type === "window") {
+          yield part;
+        }
+      } else if (await ends(codex, method, params, cutOff)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether a notification ends the turn; one that fails it throws why. A
+   * turn cut off after ask_user did its job, so however it winds down is fine.
+   */
+  async function ends(
+    codex: CodexServer,
+    method: string,
+    params: Record<string, unknown>,
+    cutOff: boolean
+  ) {
+    if (method === "error" && params.willRetry === false && !cutOff) {
+      throw await failure(
+        codex,
+        turnError(params.error, "something went wrong")
+      );
+    }
+    if (method !== "turn/completed") {
+      return false;
+    }
+    const done = record(params.turn);
+    if (done.status === "failed" && !cutOff) {
+      throw await failure(codex, turnError(done.error, "the turn failed"));
+    }
+    return true;
+  }
+
+  async function* stream(request: TurnRequest): AsyncGenerator<TurnPart> {
+    const codex = await connect();
+    const dynamicTools = await toolsOf(request);
+    const setup = JSON.stringify([
+      request.model,
+      request.cwd,
+      request.instructions,
+      dynamicTools,
+    ]);
+    const fresh = transcript(request.history, request.note);
+    const key = request.thread?.key;
+    /** A new thread for the chat; its old one, if any, is let go. */
+    const startOver = async () => {
+      const started = await startThread(codex, request, dynamicTools, setup);
+      if (key) {
+        threads.set(key, started);
+      }
+      return started;
+    };
+    const carried = carryOn(codex, request, setup, fresh);
+    let thread = carried?.thread ?? (await startOver());
+    thread.finished = false;
+    // After ask_user the bot waits for the human (see readTurn).
     let waitingOnHuman = false;
     const events = channel<Notification>();
     // The account's rate limits aren't the thread's, so they're heard server-wide.
@@ -298,10 +469,10 @@ export function createCodexEngine(home: string, version: string) {
         events.push(notification);
       }
     });
-    const detach = codex.attach(thread.id, {
-      notify: (notification) => events.push(notification),
-      fail: (error) => events.end(error),
-      call: async (call) => {
+    const listener = {
+      notify: (notification: Notification) => events.push(notification),
+      fail: (error: Error) => events.end(error),
+      call: async (call: ToolCall) => {
         const botTool = request.tools[call.tool];
         const outcome = botTool
           ? await runTool(botTool, call.arguments, call.callId, request.signal)
@@ -317,7 +488,8 @@ export function createCodexEngine(home: string, version: string) {
           success: !outcome.isError,
         };
       },
-    });
+    };
+    let detach = codex.attach(thread.id, listener);
     let turnId: string | null = null;
     /** Stops the turn on Codex (once it has one) and ends the stream here. */
     const interrupt = () => {
@@ -329,57 +501,57 @@ export function createCodexEngine(home: string, version: string) {
       events.end();
     };
     request.signal.addEventListener("abort", interrupt, { once: true });
-    // From here on the thread detaches however it ends, even if no turn starts.
-    try {
-      // A Stop while the thread started came before the listener; no turn then.
-      request.signal.throwIfAborted();
-      const { turn } = await codex.request("turn/start", {
-        threadId: thread.id,
-        input: [
-          {
-            type: "text",
-            text: transcript(request.messages),
-            text_elements: [],
-          },
-        ],
+    /** Starts this turn on `on` with `text`: what's new, or the whole transcript. */
+    const startTurn = (on: Kept, text: string) =>
+      codex.request("turn/start", {
+        threadId: on.id,
+        input: [{ type: "text", text, text_elements: [] }],
         effort: request.effort ?? null,
         // Summaries of its reasoning become the chat's thoughts.
         summary: "auto",
       });
-      turnId = turn.id;
+    // From here on the thread detaches however it ends, even if no turn starts.
+    try {
+      // A Stop while the thread started came before the listener; no turn then.
+      request.signal.throwIfAborted();
+      const started = await startTurn(thread, carried?.input ?? fresh).catch(
+        async (error: unknown) => {
+          if (!carried) {
+            throw error;
+          }
+          // Codex let the kept thread go after all: start over on a new one.
+          detach();
+          thread = await startOver();
+          detach = codex.attach(thread.id, listener);
+          return startTurn(thread, fresh);
+        }
+      );
+      turnId = started.turn.id;
       // A stop while the turn was starting couldn't interrupt it yet.
       if (request.signal.aborted) {
         interrupt();
       }
-      const readPlan = planReader();
-      for await (const { method, params } of events) {
-        if (waitingOnHuman && method === "item/started") {
-          interrupt();
-          break;
-        }
-        const part = turnPart(method, params) ?? readPlan(method, params);
-        if (part) {
-          yield part;
-        } else if (method === "error" && params.willRetry === false) {
-          throw await failure(
-            codex,
-            turnError(params.error, "something went wrong")
-          );
-        } else if (method === "turn/completed") {
-          const done = record(params.turn);
-          if (done.status === "failed") {
-            throw await failure(
-              codex,
-              turnError(done.error, "the turn failed")
-            );
-          }
-          return;
-        }
-      }
+      const ranToEnd = yield* readTurn(
+        codex,
+        thread,
+        turnId,
+        events,
+        () => waitingOnHuman
+      );
+      // A turn the human stopped, or one that never wound down, may have left
+      // the thread anywhere; the next one starts over.
+      thread.finished = ranToEnd && !request.signal.aborted;
     } finally {
       request.signal.removeEventListener("abort", interrupt);
       detach();
       unlisten();
+      if (key && !thread.finished) {
+        threads.delete(key);
+      } else if (!key) {
+        void codex
+          .request("thread/unsubscribe", { threadId: thread.id })
+          .catch(() => undefined);
+      }
     }
   }
 
@@ -392,7 +564,8 @@ export function createCodexEngine(home: string, version: string) {
       for await (const part of stream({
         model,
         instructions,
-        messages: [{ role: "user", content: prompt }],
+        history: [],
+        note: prompt,
         tools: {},
         endsTurn: [],
         maxSteps: 1,
@@ -508,6 +681,7 @@ export function createCodexEngine(home: string, version: string) {
     },
 
     close() {
+      threads.clear();
       server?.close();
     },
   };
