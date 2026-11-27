@@ -9,6 +9,8 @@ import { launchApp, onboard } from "./helpers";
 const ADD_PROJECT = /Add a project/u;
 const INTRO = "Hi! What should I start on?";
 const WATCHES_MAIN = /gh run list --branch main/u;
+const WATCH_COMMANDS =
+  /^gh run list --branch main .+\ngh pr list --state open .+$/u;
 /** The template card, not the group picker's row for a hired bot whose name ends the same way. */
 const CI_WATCHER = /^CI Watcher/u;
 const PR_REVIEWER = /^PR Reviewer/u;
@@ -77,6 +79,14 @@ test("a developer teammate joins a repo with its routines set up, and leaves wit
     await expect(page.getByText("Every 10 minutes")).toBeVisible();
     await page.getByText("Watch CI").click();
     await expect(page.getByLabel("What to do")).toHaveValue(WATCHES_MAIN);
+    // It wakes the model only for news, and checks on the light model.
+    await expect(page.getByLabel("Watch for news")).toHaveValue(WATCH_COMMANDS);
+    await expect(page.getByLabel("Model")).toHaveValue("light");
+    if (process.env.NGB_SCREENSHOTS) {
+      await page.screenshot({
+        path: join(process.env.NGB_SCREENSHOTS, "ci-watcher-routine.png"),
+      });
+    }
     await page.getByRole("button", { name: "Back" }).click();
     await page.getByRole("button", { name: "Instructions" }).click();
     await expect(

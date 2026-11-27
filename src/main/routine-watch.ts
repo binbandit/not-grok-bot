@@ -104,22 +104,28 @@ export async function runWatch(
 /**
  * After a check: what the routine keeps, and whether its bot wakes. A failed
  * check never wakes it (the next tick tries again). A changed fingerprint does,
- * and is only taken as seen once that run finishes (see afterRun), so a run
- * that fails or is stopped wakes again next time.
+ * and is only taken as seen once that run finishes (see afterRun). Until then
+ * the same output doesn't wake the bot again while it's `busy` (that run is
+ * waiting or running); once it's idle, a run that failed, was stopped or never
+ * ran wakes it again.
  */
 export function afterCheck(
   watched: WatchCheck | undefined,
   outcome: WatchOutcome,
-  at: number
+  { at, busy }: { at: number; busy: boolean }
 ): { watched: WatchCheck; wake: boolean } {
   if ("error" in outcome) {
     return { watched: { ...watched, at, error: outcome.error }, wake: false };
   }
-  const { seen } = watched ?? {};
-  if (outcome.fingerprint === seen) {
+  const { seen, waking } = watched ?? {};
+  const { fingerprint } = outcome;
+  if (fingerprint === seen) {
     return { watched: { at, seen }, wake: false };
   }
-  return { watched: { at, seen, waking: outcome.fingerprint }, wake: true };
+  return {
+    watched: { at, seen, waking: fingerprint },
+    wake: !(busy && fingerprint === waking),
+  };
 }
 
 /** After a run that finished: what woke the bot is now what it has seen. */
@@ -140,6 +146,8 @@ export function createRoutineWatch(deps: {
   workspaceFor: (bot: Bot) => { root: string };
   /** Queues a real run (the runner's runRoutine). */
   wake: (routine: Routine) => void;
+  /** Whether a bot has no turn running or waiting. */
+  isIdle: (botId: string) => boolean;
 }) {
   const { store } = deps;
   return {
@@ -157,7 +165,10 @@ export function createRoutineWatch(deps: {
       if (!(latest?.enabled && sameCommands(latest.watch, commands))) {
         return;
       }
-      const next = afterCheck(latest.watched, outcome, Date.now());
+      const next = afterCheck(latest.watched, outcome, {
+        at: Date.now(),
+        busy: !deps.isIdle(bot.id),
+      });
       const saved = store.routines.put({ ...latest, watched: next.watched });
       if (next.wake) {
         deps.wake(saved);

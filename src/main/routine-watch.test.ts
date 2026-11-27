@@ -60,17 +60,28 @@ test("the same output gives the same fingerprint; other output or other commands
 });
 
 test("a new fingerprint wakes the bot, and counts as seen only once its run finishes", () => {
-  const first = afterCheck(undefined, { fingerprint: "A" }, 1);
+  const idle = (at: number) => ({ at, busy: false });
+  const first = afterCheck(undefined, { fingerprint: "A" }, idle(1));
   expect(first).toEqual({ watched: { at: 1, waking: "A" }, wake: true });
-  // Its run hasn't finished: still news.
-  expect(afterCheck(first.watched, { fingerprint: "A" }, 2).wake).toBe(true);
+  // Its run is still waiting or running: the same output doesn't wake it twice.
+  expect(
+    afterCheck(first.watched, { fingerprint: "A" }, { at: 2, busy: true })
+  ).toEqual({ watched: { at: 2, waking: "A" }, wake: false });
+  // The bot is idle and it still hasn't seen it (the run failed or never ran): news again.
+  expect(afterCheck(first.watched, { fingerprint: "A" }, idle(2)).wake).toBe(
+    true
+  );
+  // Busy with something else, a newer change still wakes it (the runner coalesces).
+  expect(
+    afterCheck(first.watched, { fingerprint: "B" }, { at: 2, busy: true }).wake
+  ).toBe(true);
   const seen = afterRun(first.watched);
   expect(seen).toEqual({ at: 1, seen: "A" });
-  expect(afterCheck(seen, { fingerprint: "A" }, 3)).toEqual({
+  expect(afterCheck(seen, { fingerprint: "A" }, idle(3))).toEqual({
     watched: { at: 3, seen: "A" },
     wake: false,
   });
-  expect(afterCheck(seen, { fingerprint: "B" }, 4)).toEqual({
+  expect(afterCheck(seen, { fingerprint: "B" }, idle(4))).toEqual({
     watched: { at: 4, seen: "A", waking: "B" },
     wake: true,
   });
@@ -80,7 +91,7 @@ test("a check that fails says why and never wakes the bot; the next good one cle
   const failed = afterCheck(
     { at: 1, seen: "A" },
     { error: "You are not logged into any GitHub hosts." },
-    2
+    { at: 2, busy: false }
   );
   expect(failed).toEqual({
     watched: {
@@ -90,7 +101,10 @@ test("a check that fails says why and never wakes the bot; the next good one cle
     },
     wake: false,
   });
-  expect(afterCheck(failed.watched, { fingerprint: "A" }, 3).watched).toEqual({
+  expect(
+    afterCheck(failed.watched, { fingerprint: "A" }, { at: 3, busy: false })
+      .watched
+  ).toEqual({
     at: 3,
     seen: "A",
   });
@@ -146,6 +160,7 @@ test("over many ticks, the bot wakes once for each change and never for the same
   const watch = createRoutineWatch({
     store,
     workspaceFor: () => ({ root: here }),
+    isIdle: () => true,
     wake: (due) => {
       woken.push(due);
       // The run finishes cleanly, as routine-runs.ts records it.
@@ -179,6 +194,7 @@ test("a failing check doesn't wake the bot and shows on the routine; one without
   const watch = createRoutineWatch({
     store,
     workspaceFor: () => ({ root: here }),
+    isIdle: () => true,
     wake: (due) => woken.push(due.id),
   });
   // There's no status.txt to read yet.
@@ -205,8 +221,34 @@ test("a routine switched off or given new commands while it looked doesn't wake"
       store.routines.put({ ...routine, watch: ["git status"] });
       return { root: here };
     },
+    isIdle: () => true,
     wake: (due) => woken.push(due.id),
   });
   await watch.due(routine);
   expect(woken).toEqual([]);
+});
+
+test("ticks while its run is still going don't queue another for the same news", async () => {
+  const here = folder();
+  writeFileSync(join(here, "status.txt"), "run 42: failure\n");
+  let running = false;
+  const woken: string[] = [];
+  const watch = createRoutineWatch({
+    store,
+    workspaceFor: () => ({ root: here }),
+    isIdle: () => !running,
+    wake: (due) => {
+      woken.push(due.id);
+      running = true;
+    },
+  });
+  const tick = () => watch.due(store.routines.get(routine.id) ?? routine);
+  await tick();
+  await tick();
+  await tick();
+  expect(woken).toHaveLength(1);
+  // It stopped without finishing: once the bot is free, the news wakes it again.
+  running = false;
+  await tick();
+  expect(woken).toHaveLength(2);
 });

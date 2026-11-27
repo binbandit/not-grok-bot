@@ -376,6 +376,7 @@ app.whenReady().then(async () => {
     store,
     workspaceFor: (bot) => workspaceFor(bot),
     wake: (routine) => runner.runRoutine(routine),
+    isIdle: (botId) => runner.isIdle(botId),
   });
   const scheduler = createScheduler(store, (routine) =>
     routineWatch.due(routine)

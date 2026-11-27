@@ -356,13 +356,15 @@ function RoutineEditor({
         >
           {(id) => (
             <textarea
-              className={`${textareaClass} font-mono text-[12.5px]`}
+              // One command per line, as written: a long one scrolls rather than wraps.
+              className={`${textareaClass} overflow-x-auto font-mono text-[12.5px]`}
               id={id}
               onChange={(event) => setWatch(event.target.value)}
               placeholder="gh pr list --state open --json number,headRefOid"
               rows={3}
               spellCheck={false}
               value={watch}
+              wrap="off"
             />
           )}
         </Field>
