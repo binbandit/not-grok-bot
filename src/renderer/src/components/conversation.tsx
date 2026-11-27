@@ -462,13 +462,17 @@ export function ConversationView({
   // A chat opens on its latest rows; older ones are drawn as the reader
   // scrolls up to them, like Messages loading history, so a long chat opens
   // as fast as a short one. How many wait above is fixed once the messages
-  // arrive, so new ones at the bottom never push old ones off the top.
+  // arrive, so new ones at the bottom never push old ones off the top, and
+  // never more than leaves the latest rows drawn, should the chat shrink.
   const undrawnAtOpen = useRef<number | null>(null);
   if (undrawnAtOpen.current === null && items) {
     undrawnAtOpen.current = Math.max(0, rows.length - FIRST_ROWS);
   }
   const [drawnAbove, setDrawnAbove] = useState(0);
-  const undrawn = Math.max(0, (undrawnAtOpen.current ?? 0) - drawnAbove);
+  const undrawn = Math.min(
+    Math.max(0, (undrawnAtOpen.current ?? 0) - drawnAbove),
+    Math.max(0, rows.length - FIRST_ROWS)
+  );
   /** The scroll position from the bottom to keep while older rows go in above. */
   const keepFromBottom = useRef<number | null>(null);
   const drawOlderNearTop = (element: HTMLElement) => {
