@@ -635,7 +635,7 @@ function BotDetails({ bot }: { bot: Bot }) {
         <BotUsageGroups bot={bot} usage={usage} />
 
         <Group
-          caption={`${bot.name} saves facts here with remember, and sees them in every chat.`}
+          caption={`Facts ${bot.name} learns and keeps, such as who you are or how you like things done. It sees them in every chat.`}
           title="Memory"
         >
           {memories.length === 0 && (

@@ -193,7 +193,7 @@ function Permissions() {
     <>
       <Group
         caption="Bots run commands in a terminal on this Mac, starting in the workspace folder."
-        title="Execution on this computer"
+        title="Commands on this Mac"
       >
         <Row>
           <span className="flex-1">Running commands</span>
@@ -460,7 +460,7 @@ function Connectors() {
     );
   }
   return (
-    <Group caption="Connectors are MCP servers. Turn them on per bot in the bot's details.">
+    <Group caption="Connectors give bots more tools, such as GitHub, Linear or a database, through any MCP server. Turn one on for a bot in its details.">
       {connectors.map((connector) => (
         <Row key={connector.id} onClick={() => setEditing(connector)}>
           <Cable className="text-fg-2" size={16} />
@@ -485,7 +485,7 @@ function Connectors() {
 function Skills() {
   const skills = useStore((state) => state.skills);
   return (
-    <Group caption="Cite a skill with / in any chat. Bots load them with read_skill. Teach one by recording a task in a bot's computer view.">
+    <Group caption="A skill is a recipe for a task, such as how you file expenses. Cite one with / in any chat and the bot follows it. Teach one by recording a task in a bot's computer view.">
       {skills.map((skill) => (
         <Row
           key={skill.id}
@@ -697,6 +697,7 @@ export function SettingsModal({ tab: initial = "general" }: { tab?: string }) {
           </div>
           {tabs.map((entry) => (
             <button
+              aria-current={entry === current ? "page" : undefined}
               className={cx(
                 "flex h-9 shrink-0 items-center gap-2.5 rounded-xl px-3 text-left text-[13.5px] transition",
                 entry === current
