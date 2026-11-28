@@ -1,5 +1,6 @@
 import { Check, FolderGit2, Import, Plus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { confirmDialog } from "@/components/dialog";
 import { importBotFromFile } from "@/components/import-bot";
 import { BotAvatar, MarkGlyph } from "@/components/mark";
@@ -16,6 +17,7 @@ import {
 } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { actions, useStore } from "@/lib/store";
+import { rank } from "@/lib/switcher";
 import type { BotTemplate } from "@/shared/templates";
 import { BOT_TEMPLATES } from "@/shared/templates";
 import type { Mark, MarkColor } from "@/shared/types";
@@ -33,13 +35,22 @@ export async function hireTemplate(template: BotTemplate) {
   await actions.select(conversation.id);
 }
 
+/** Past this many bots, the group picker gets a filter field. */
+const FILTER_AFTER = 8;
+
+/** Bots a group can have: task bots come and go with their task, so they're left out. */
+const useGroupable = () =>
+  useStore(useShallow((state) => state.bots.filter((bot) => !bot.task)));
+
+/**
+ * The team to pick a group chat from, opened from New chat's "Start a group
+ * chat" row so it doesn't bury the rest of the sheet. A big team gets a filter.
+ */
 function GroupPicker() {
-  const bots = useStore((state) => state.bots);
+  const team = useGroupable();
   const [picked, setPicked] = useState<string[]>([]);
   const [name, setName] = useState("");
-  if (bots.length < 2) {
-    return null;
-  }
+  const [filter, setFilter] = useState("");
   const toggle = (id: string) =>
     setPicked((current) =>
       current.includes(id)
@@ -48,12 +59,33 @@ function GroupPicker() {
           ? [...current, id]
           : current
     );
+  // Found the way ⌘K finds them; the ones already picked stay in view.
+  const shown = [
+    ...team.filter((bot) => picked.includes(bot.id)),
+    ...rank(
+      team
+        .filter((bot) => !picked.includes(bot.id))
+        .map((bot) => ({ bot, title: bot.name, keywords: bot.role })),
+      filter
+    ).map(({ bot }) => bot),
+  ];
   return (
     <Group
       caption="Pick 2 to 6 bots. The first one you pick answers when nobody is @mentioned."
       title="Group chat"
     >
-      {bots.map((bot) => (
+      {team.length > FILTER_AFTER ? (
+        <div className="border-line border-b p-2">
+          <input
+            autoFocus
+            className={inputClass}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder="Filter bots"
+            value={filter}
+          />
+        </div>
+      ) : null}
+      {shown.map((bot) => (
         <Row key={bot.id} onClick={() => toggle(bot.id)}>
           <BotAvatar mark={bot.mark} size={28} />
           <span className="flex-1">
@@ -72,6 +104,11 @@ function GroupPicker() {
           </span>
         </Row>
       ))}
+      {shown.length === 0 ? (
+        <Row className="text-fg-3 justify-center">
+          No bot matches “{filter}”
+        </Row>
+      ) : null}
       {picked.length >= 2 && (
         <div className="border-line flex gap-2 border-t p-3">
           <input
@@ -117,6 +154,8 @@ export async function addProject() {
 
 export function NewChatModal() {
   const bots = useStore((state) => state.bots);
+  const groupable = useGroupable().length >= 2;
+  const [grouping, setGrouping] = useState(false);
   const taken = new Set(bots.map((bot) => bot.name));
   const templates = BOT_TEMPLATES.filter(
     (template) => !taken.has(template.name)
@@ -157,9 +196,22 @@ export function NewChatModal() {
             </span>
           </span>
         </Row>
+        {groupable && !grouping ? (
+          <Row className="font-medium" onClick={() => setGrouping(true)}>
+            <span className="bg-surface-strong text-fg flex size-7 items-center justify-center rounded-full">
+              <Users size={15} />
+            </span>
+            <span className="flex-1">
+              <span className="block">Start a group chat</span>
+              <span className="text-fg-2 block text-[12px] font-normal">
+                Bring 2 to 6 bots into one chat and @mention who should answer.
+              </span>
+            </span>
+          </Row>
+        ) : null}
       </Group>
 
-      <GroupPicker />
+      {groupable && grouping ? <GroupPicker /> : null}
 
       <TeammatePicker />
 
@@ -297,7 +349,7 @@ export function CreateBotModal() {
             className={inputClass}
             id={id}
             onChange={(event) => setName(event.target.value)}
-            placeholder="SLMob"
+            placeholder="Sous Chef"
             value={name}
           />
         )}
