@@ -173,10 +173,34 @@ test("an error that says where to fix it opens Settings there", async () => {
         "No AI gateway is set up yet. Open Settings → Models to connect one."
       );
     await expect(error).toBeVisible();
-    await page.getByRole("button", { name: "Open Settings" }).click();
+    await page.getByRole("button", { name: "Fix it" }).click();
     await expect(
       page.getByRole("dialog").getByRole("heading", { name: "Models" })
     ).toBeVisible();
+  } finally {
+    await close();
+  }
+});
+
+test("a new bot offers first things to say, which fill the composer and go once you've said something", async () => {
+  const { page, gateway, close } = await launchApp();
+  try {
+    await onboard(page, gateway.url);
+    const starters = page.getByTestId("starters");
+    await starters
+      .getByRole("button", { name: "Plan my week with me" })
+      .click();
+    await expect(composer(page)).toHaveValue("Plan my week with me");
+    await expect(composer(page)).toBeFocused();
+    // Nothing goes until you send it.
+    await expect(
+      page.getByTestId("timeline").getByText("Plan my week with me")
+    ).toHaveCount(0);
+    await composer(page).press("Enter");
+    await expect(
+      page.getByTestId("timeline").getByText("Plan my week with me")
+    ).toBeVisible();
+    await expect(starters).toHaveCount(0);
   } finally {
     await close();
   }

@@ -48,6 +48,8 @@ type State = Snapshot & {
   searchQuery: string;
   /** A message to scroll to and flash once its chat is open (from search). */
   focusItemId: string | null;
+  /** Words for the composer to take up (a starter picked), for the chat it's in. */
+  prefill: { conversationId: string; text: string } | null;
   /** Projects folded shut in the sidebar. */
   collapsedProjects: string[];
   /** Projects whose many task bots are listed one by one instead of summed up. */
@@ -105,6 +107,7 @@ export const useStore = create<State>()(() => ({
   searching: false,
   searchQuery: "",
   focusItemId: null,
+  prefill: null,
   collapsedProjects: [],
   expandedTasks: [],
   screens: {},
@@ -247,6 +250,11 @@ export const actions = {
 
   setSearching(searching: boolean, query = "") {
     set({ searching, searchQuery: query });
+  },
+
+  /** Puts words in a chat's composer, to edit and send. */
+  prefill(conversationId: string, text: string) {
+    set({ prefill: { conversationId, text } });
   },
 
   /** Opens a chat on one of its messages, which scrolls into view and flashes. */

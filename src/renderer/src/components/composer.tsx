@@ -62,6 +62,26 @@ function BuiltInComposer({ conversation }: { conversation: Conversation }) {
     }
   }, [replyTo]);
 
+  // A starter picked under the bot's hello: the words land here, ready to edit and send.
+  const prefill = useStore((state) =>
+    state.prefill?.conversationId === conversation.id ? state.prefill : null
+  );
+  useEffect(() => {
+    if (!prefill) {
+      return;
+    }
+    setText(prefill.text);
+    setCaret(prefill.text.length);
+    useStore.setState({ prefill: null });
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(
+        prefill.text.length,
+        prefill.text.length
+      );
+    });
+  }, [prefill]);
+
   const token = activeToken(text, caret);
   const suggestions = useMemo<Suggestion[]>(() => {
     if (!token) {

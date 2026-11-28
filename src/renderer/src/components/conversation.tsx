@@ -19,6 +19,7 @@ import {
 import { replaceable, Slot } from "@/components/mod-ui";
 import { QuietRunLine } from "@/components/quiet-run";
 import { conversationTitle } from "@/components/sidebar";
+import { Starters } from "@/components/starters";
 import { cx, IconButton } from "@/components/ui";
 import { separatorTime, startOfDay } from "@/lib/format";
 import { useSlot } from "@/lib/mod-ui";
@@ -600,6 +601,7 @@ export function ConversationView({
           ))}
         </div>
       </div>
+      <Starters bot={members[0]} conversation={conversation} items={items} />
       <Composer conversation={conversation} />
     </section>
   );
