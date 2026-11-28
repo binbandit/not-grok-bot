@@ -44,6 +44,7 @@ import { createScheduler } from "@/scheduler";
 import type { Emit, Services } from "@/services";
 import type { Handlers, MenuCommand } from "@/shared/api";
 import { SOCKET_NAME } from "@/shared/local-api";
+import { CLAUDE_BALANCED, onBalancedModel } from "@/shared/models";
 import type { Bot, Conversation } from "@/shared/types";
 import type { Store } from "@/store";
 import { openStore } from "@/store";
@@ -189,6 +190,33 @@ function migrateBotModels(store: Store) {
       });
     }
   }
+}
+
+/** Where it's noted that Claude's default moved to the balanced model, so that happens once. */
+const BALANCED_KEY = "onBalancedModel";
+
+/**
+ * Teams that started on Claude Code's own pick for the plan (Opus on Max)
+ * move to the balanced model once, bots that copied it too. A pick made
+ * after that, Opus included, is the human's and stays.
+ */
+function moveToBalancedModel(store: Store) {
+  if (store.readState<boolean>(BALANCED_KEY)) {
+    return;
+  }
+  const settings = onBalancedModel(store.settings());
+  if (settings) {
+    store.saveSettings(settings);
+  }
+  for (const bot of store.bots.all()) {
+    if (bot.model?.provider === "claude" && bot.model.model === "default") {
+      store.bots.put({
+        ...bot,
+        model: { ...bot.model, model: CLAUDE_BALANCED },
+      });
+    }
+  }
+  store.writeState(BALANCED_KEY, true);
 }
 
 /** How many chats ⌘1 to ⌘9 reach. */
@@ -484,6 +512,7 @@ app.whenReady().then(async () => {
   scheduler.sync();
   settleUnfinished(store);
   migrateBotModels(store);
+  moveToBalancedModel(store);
   addTemplateWatches(store);
   runner.resumeUnfinished();
   alwaysOn = createAlwaysOn({

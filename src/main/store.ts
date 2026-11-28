@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { forKeeping } from "@/redact";
 import type { Events } from "@/shared/api";
+import { CLAUDE_BALANCED } from "@/shared/models";
 import type { UsageEntry } from "@/shared/plans";
 import type {
   ApprovalRule,
@@ -49,7 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   provider: "gateway",
   fallback: [],
-  claude: { model: "default" },
+  claude: { model: CLAUDE_BALANCED },
   codex: { model: "" },
   copilot: { model: "" },
   commandPolicy: "ask",

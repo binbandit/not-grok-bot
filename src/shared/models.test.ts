@@ -5,6 +5,8 @@ import {
   lightCodexModel,
   lightCopilotModel,
   lightModel,
+  modelTradeoff,
+  onBalancedModel,
 } from "@/shared/models";
 import type { Settings } from "@/shared/types";
 
@@ -141,4 +143,32 @@ test("on the AI gateway it's the light model set in Settings, or the usual one",
       null
     )
   ).toEqual({ provider: "gateway", model: "small" });
+});
+
+test("a team on Claude Code's own pick moves to the balanced model; a real pick stays", () => {
+  const onClaude = (model: string) => ({ claude: { model } });
+  expect(onBalancedModel(onClaude("default"))?.claude.model).toBe("sonnet");
+  expect(onBalancedModel(onClaude("opus"))).toBeNull();
+  expect(onBalancedModel(onClaude("sonnet"))).toBeNull();
+});
+
+test("the picker says what a model costs next to the others", () => {
+  const claude = (id: string, label = id) =>
+    modelTradeoff("claude", { id, label });
+  expect(claude("opus", "Opus")).toContain("uses your plan fastest");
+  expect(claude("sonnet", "Sonnet")).toContain("Balanced");
+  expect(claude("default", "Default (recommended)")).toContain("On Max");
+  expect(
+    modelTradeoff("claude", { id: "haiku", label: "Haiku", light: true })
+  ).toContain("quick checks");
+  expect(modelTradeoff("copilot", { id: "big", label: "Big (3×)" })).toBe(
+    "Each prompt uses 3 premium requests, so save it for hard work."
+  );
+  expect(modelTradeoff("copilot", { id: "free", label: "Free (0×)" })).toBe(
+    "Uses no premium requests."
+  );
+  // Nothing worth saying is better than a guess.
+  expect(
+    modelTradeoff("codex", { id: "gpt-6.2-sol", label: "GPT-6.2-Sol" })
+  ).toBeNull();
 });

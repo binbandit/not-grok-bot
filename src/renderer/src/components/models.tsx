@@ -26,6 +26,7 @@ import {
   EFFORT_NAMES,
   lightModel,
   modelFor,
+  modelTradeoff,
   PROVIDER_NAMES,
 } from "@/shared/models";
 import type {
@@ -428,7 +429,12 @@ function SubscriptionSetup({
       {status?.state === "ready" ? (
         <div className="mt-4">
           <Field
-            hint="Bots use this unless you pick another for one of them."
+            hint={[
+              chosen ? modelTradeoff(provider, chosen) : null,
+              "Bots use this unless you pick another for one of them.",
+            ]
+              .filter(Boolean)
+              .join(" ")}
             label="Model"
           >
             {(id) => (

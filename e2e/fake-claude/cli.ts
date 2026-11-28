@@ -34,6 +34,20 @@ const MODELS = [
     supportedEffortLevels: EFFORTS,
   },
   {
+    value: "sonnet",
+    displayName: "Sonnet",
+    description: "Best for everyday tasks",
+    supportsEffort: true,
+    supportedEffortLevels: EFFORTS,
+  },
+  {
+    value: "opus",
+    displayName: "Opus",
+    description: "Most capable for complex work",
+    supportsEffort: true,
+    supportedEffortLevels: EFFORTS,
+  },
+  {
     value: "haiku",
     displayName: "Haiku",
     description: "Fastest for quick answers",

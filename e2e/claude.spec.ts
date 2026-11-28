@@ -16,6 +16,8 @@ import { launchApp, onboard } from "./helpers";
 // Drives the Claude engine end to end against a fake `claude` (fake-claude/),
 // which records the flags each run gets and answers like Claude Code does.
 
+const BALANCED = /^Balanced: does most work well/u;
+const STRONGEST = /^The strongest, and it uses your plan fastest\./u;
 const FAKE_BIN = join(import.meta.dirname, "fake-claude");
 const COMMAND_FILE = /\.command$/u;
 const THOUGHT_FOR = /^Thought for (?:a moment|\d+s)$/u;
@@ -119,9 +121,15 @@ test("Claude: sign in through Terminal, think at a chosen effort, and hear plain
     await page.evaluate("window.dispatchEvent(new FocusEvent('focus'))");
     await expect(page.getByText("Signed in · sam@example.com")).toBeVisible();
 
-    // Effort shows only for models that take it, with just their levels.
+    // Work starts on the balanced model, and the picker says what each costs the plan.
     const model = page.getByLabel("Model", { exact: true });
     const effort = page.getByLabel("Effort", { exact: true });
+    await expect(model).toHaveValue("sonnet");
+    await expect(page.getByText(BALANCED)).toBeVisible();
+    await model.selectOption("opus");
+    await expect(page.getByText(STRONGEST)).toBeVisible();
+
+    // Effort shows only for models that take it, with just their levels.
     await model.selectOption("claude-3-5-haiku-20241022");
     await expect(effort).toBeHidden();
     await model.selectOption("haiku");

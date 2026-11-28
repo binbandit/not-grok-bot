@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api, on } from "@/lib/bridge";
 import { chatBeside, chatOrder, sidebarChats } from "@/lib/chat-order";
 import { groupBy, indexById, stableMap } from "@/lib/lookups";
+import { CLAUDE_BALANCED } from "@/shared/models";
 import type {
   Bot,
   FormerBot,
@@ -67,7 +68,7 @@ export const useStore = create<State>()(() => ({
     },
     provider: "gateway",
     fallback: [],
-    claude: { model: "default" },
+    claude: { model: CLAUDE_BALANCED },
     codex: { model: "" },
     copilot: { model: "" },
     commandPolicy: "ask",
