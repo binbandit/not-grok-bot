@@ -21,7 +21,7 @@ test("clearing the open chat empties it, and the next reply shows on its own", a
       .locator("aside [data-conversation]")
       .first()
       .click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Clear conversation" }).click();
+    await page.getByRole("menuitem", { name: "Clear chat" }).click();
     await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(timeline.getByText(INTRO)).toHaveCount(0);
     await expect(timeline.getByText(REPLY)).toHaveCount(0);

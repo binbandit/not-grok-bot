@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
-import { launchApp, onboard } from "./helpers";
+import { launchApp, onboard, pickMenu } from "./helpers";
 
 // The page's own globals, for the speech stub (e2e compiles without the DOM lib).
 declare const speechSynthesis: { speak: (utterance: { text: string }) => void };
@@ -14,22 +14,6 @@ declare const document: { body: { dataset: Record<string, string> } };
 const ADD_PROJECT = /Add a project/u;
 const REPO_CHIEF = /ngb-repo-\w+ Chief/u;
 const INTRO = "Hi! What should I start on?";
-
-/** Picks an item from the app menu, the way a click (or its shortcut) would. */
-async function pickMenu(app: ElectronApplication, menu: string, label: string) {
-  await app.evaluate(
-    ({ Menu }, [menuLabel, itemLabel]) => {
-      const item = Menu.getApplicationMenu()
-        ?.items.find((top) => top.label === menuLabel)
-        ?.submenu?.items.find((entry) => entry.label === itemLabel);
-      if (!item) {
-        throw new Error(`No menu item ${menuLabel} → ${itemLabel}`);
-      }
-      item.click();
-    },
-    [menu, label] as const
-  );
-}
 
 /** Hires a ready-made bot from the New Chat sheet and waits for it to say hi. */
 async function hire(app: ElectronApplication, page: Page, name: string) {

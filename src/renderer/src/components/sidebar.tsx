@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { PausedBanner } from "@/components/always-on";
 import { confirmDialog } from "@/components/dialog";
 import { BotAvatar, GroupAvatar } from "@/components/mark";
@@ -23,6 +23,7 @@ import { replaceable, Slot } from "@/components/mod-ui";
 import { ProjectTasks, useTaskSummary } from "@/components/project-tasks";
 import { Chip, cx, IconButton } from "@/components/ui";
 import { UserPhoto } from "@/components/user-photo";
+import { WaitingLine } from "@/components/waiting";
 import { api } from "@/lib/bridge";
 import type { ProjectChats } from "@/lib/chat-order";
 import { isCompact, sidebarChats } from "@/lib/chat-order";
@@ -123,14 +124,13 @@ function openChatMenu(
     },
     { separator: true },
     {
-      label:
-        conversation.kind === "group" ? "Delete group" : "Clear conversation",
+      label: conversation.kind === "group" ? "Delete group" : "Clear chat",
       icon: <Trash2 size={15} />,
       danger: true,
       onSelect: async () => {
         const group = conversation.kind === "group";
         const confirmed = await confirmDialog({
-          title: group ? "Delete Conversation?" : "Clear Conversation?",
+          title: group ? `Delete ${title}?` : `Clear your chat with ${title}?`,
           message: group
             ? `The group "${title}" and its messages will be deleted.`
             : `Your messages with ${title} will be deleted. The bot stays on your team.`,
@@ -163,6 +163,7 @@ function BuiltInConversationRow({
   const working = useStore(
     (state) => (state.working[conversation.id]?.length ?? 0) > 0
   );
+  const waiting = useStore((state) => state.waiting[conversation.id]);
   const members = conversation.botIds.flatMap((id) => findBot(bots, id) ?? []);
   const [first] = members;
   const title = conversationTitle(conversation, bots);
@@ -188,8 +189,13 @@ function BuiltInConversationRow({
       onContextMenu={menu}
       type="button"
     >
-      {conversation.unread ? (
-        <span className="bg-link absolute top-1/2 left-0.5 size-2 -translate-y-1/2 rounded-full" />
+      {conversation.unread || waiting ? (
+        <span
+          className={cx(
+            "absolute top-1/2 left-0.5 size-2 -translate-y-1/2 rounded-full",
+            waiting ? "bg-attention" : "bg-link"
+          )}
+        />
       ) : null}
       {conversation.kind === "group" ? (
         <GroupAvatar
@@ -241,7 +247,10 @@ function BuiltInConversationRow({
           )}
         </span>
         <span className="text-fg-2 mt-0.5 block truncate text-[12.5px]">
-          {working ? (
+          {/* Blocked on you outranks busy: a turn waiting on an approval is still "working". */}
+          {waiting ? (
+            <WaitingLine waiting={waiting} />
+          ) : working ? (
             <span className="text-fg-3">Working…</span>
           ) : (
             conversation.preview || " "
@@ -281,6 +290,7 @@ function BuiltInPinnedChat({
   const working = useStore(
     (state) => (state.working[conversation.id]?.length ?? 0) > 0
   );
+  const waiting = useStore((state) => state.waiting[conversation.id]);
   const members = conversation.botIds.flatMap((id) => findBot(bots, id) ?? []);
   const [first] = members;
   const title = conversationTitle(conversation, bots);
@@ -297,12 +307,18 @@ function BuiltInPinnedChat({
       onContextMenu={(event) =>
         openChatMenu(event, conversation, title, !first?.task)
       }
+      title={waiting?.text}
       type="button"
     >
       <span className="relative">
         {/* Unread shows beside the mark, as in Messages, so the name stays centered. */}
-        {conversation.unread ? (
-          <span className="bg-link absolute top-1 -left-3.5 size-2.5 rounded-full" />
+        {conversation.unread || waiting ? (
+          <span
+            className={cx(
+              "absolute top-1 -left-3.5 size-2.5 rounded-full",
+              waiting ? "bg-attention" : "bg-link"
+            )}
+          />
         ) : null}
         {conversation.kind === "group" ? (
           <GroupAvatar
@@ -345,26 +361,80 @@ const PinnedChat = memo(
 
 const KIND_LABEL: Record<SearchResult["kind"], string> = {
   group: "Group",
-  agent: "Agent",
+  agent: "Bot",
   message: "Message",
 };
 
+/** Opens a result: a message opens its chat on that message. */
+const openResult = (result: SearchResult) =>
+  result.kind === "message"
+    ? void actions.openMessage(result.conversationId, result.itemId)
+    : void actions.select(result.conversationId);
+
 function SearchPanel() {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
+  // The switcher can hand over what was typed there.
+  const [query, setQuery] = useState(() => useStore.getState().searchQuery);
+  const [found, setFound] = useState<{
+    query: string;
+    results: SearchResult[];
+  }>({ query: "", results: [] });
+  const [highlight, setHighlight] = useState(0);
   const bots = useStore((state) => state.bots);
   const conversations = useStore((state) => state.conversations);
+  const list = useRef<HTMLDivElement>(null);
+  /** Return pressed before the results for what's typed arrived: open the first once they do. */
+  const openWhenFound = useRef<boolean>(false);
+  const { results } = found;
+  const at = Math.min(highlight, results.length - 1);
 
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
-      void api.search(query).then((found) => live && setResults(found));
+      void api.search(query).then((next) => {
+        if (!live) {
+          return;
+        }
+        setFound({ query, results: next });
+        setHighlight(0);
+        const [first] = next;
+        if (openWhenFound.current && first) {
+          openResult(first);
+        }
+        openWhenFound.current = false;
+      });
     }, 120);
     return () => {
       live = false;
       clearTimeout(timer);
     };
   }, [query]);
+
+  useEffect(() => {
+    list.current
+      ?.querySelector(`[data-row="${at}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [at]);
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      actions.setSearching(false);
+    } else if (
+      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+      results.length > 0
+    ) {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setHighlight((at + step + results.length) % results.length);
+    } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      const result = results[at];
+      if (found.query !== query) {
+        openWhenFound.current = true;
+      } else if (result) {
+        openResult(result);
+      }
+    }
+  };
 
   const avatarFor = (result: SearchResult) => {
     // A bot's message shows that bot; everything else shows the chat it's in.
@@ -396,10 +466,9 @@ function SearchPanel() {
           <input
             autoFocus
             className="selectable placeholder:text-fg-3 h-full flex-1 bg-transparent text-[13.5px] outline-none"
+            data-testid="search"
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) =>
-              event.key === "Escape" && actions.setSearching(false)
-            }
+            onKeyDown={onKeyDown}
             placeholder="Search bots, groups and messages"
             value={query}
           />
@@ -411,17 +480,29 @@ function SearchPanel() {
           <X size={16} />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {query && results.length === 0 && (
-          <p className="text-fg-3 px-3 py-6 text-center text-[13px]">
-            No results
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" ref={list}>
+        {query ? null : (
+          <p className="text-fg-3 px-3 py-6 text-center text-[12.5px] leading-relaxed">
+            Find a bot, a group or anything said in a chat.
+            <br />
+            ↑↓ to pick, Return to open. ⌘K goes to any chat or setting.
           </p>
         )}
-        {results.map((result) => (
+        {query && found.query === query && results.length === 0 ? (
+          <p className="text-fg-3 px-3 py-6 text-center text-[13px]">
+            Nothing matches “{query}”
+          </p>
+        ) : null}
+        {results.map((result, row) => (
           <button
-            className="hover:bg-surface flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left"
+            className={cx(
+              "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left",
+              row === at ? "bg-surface" : "hover:bg-surface/60"
+            )}
+            data-row={row}
             key={`${result.kind}-${"itemId" in result ? result.itemId : result.conversationId}`}
-            onClick={() => void actions.select(result.conversationId)}
+            onClick={() => openResult(result)}
+            onMouseMove={() => row !== at && setHighlight(row)}
             type="button"
           >
             {avatarFor(result)}
@@ -598,9 +679,9 @@ export function Sidebar() {
           lists.chats.length === 0 &&
           projects.length === 0 ? (
             <div className="text-fg-3 px-6 py-16 text-center text-[13px]">
-              No conversations yet.
+              No chats yet.
               <br />
-              Press + to add a bot.
+              Press ⌘N to add a bot.
             </div>
           ) : null}
           {lists.projects.map((chats) => (

@@ -18,6 +18,8 @@
   --link: #2f7cf6;
   --danger: #e5484d;
   --success: #34a853;
+  /* Something waits on you: an approval, a question, a takeover. */
+  --attention: #f08a00;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 28px rgb(0 0 0 / 0.08);
   --overlay: rgb(0 0 0 / 0.18);
   /* Settings → General → Text size; the app sets it here at launch and on change. */
@@ -41,6 +43,7 @@
     --accent: #f5f5f7;
     --accent-text: #000000;
     --link: #5a9bff;
+    --attention: #ff9f0a;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.5);
     --overlay: rgb(0 0 0 / 0.5);
     color-scheme: dark;
@@ -72,6 +75,7 @@
   --color-link: var(--link);
   --color-danger: var(--danger);
   --color-success: var(--success);
+  --color-attention: var(--attention);
   /*
    * Electron 45 draws Apple Color Emoji as blank space on macOS 27, so emoji come
    * from a bundled color font, listed before the platform's fallback.
@@ -451,4 +455,19 @@
 .text-size-slider:focus-visible::-webkit-slider-thumb {
   outline: 2px solid var(--link);
   outline-offset: 2px;
+}
+
+/* A message opened from search rings once, so the eye lands on it. */
+@keyframes found {
+  0%,
+  55% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--link) 60%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+.found {
+  animation: found 1.8s ease-out;
 }

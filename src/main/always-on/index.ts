@@ -7,6 +7,7 @@ import { createTray } from "@/always-on/tray";
 import type { TeamState, TrayAction } from "@/always-on/tray-menu";
 import { titleOf } from "@/search";
 import type { Events, LoginItem } from "@/shared/api";
+import type { Waiting } from "@/shared/types";
 import type { Store } from "@/store";
 
 // Teammates that keep working without the human minding the app: the Mac
@@ -44,6 +45,7 @@ export function createAlwaysOn({
   showWindow,
   notify,
   menuChanged,
+  waitingChanged,
 }: {
   store: Store;
   runner: Runner;
@@ -56,6 +58,8 @@ export function createAlwaysOn({
   notify: (title: string, body: string) => void;
   /** The app menu's Pause or Resume item needs redrawing. */
   menuChanged: () => void;
+  /** Which chats wait on the human changed, for the window's sidebar. */
+  waitingChanged: (waiting: Record<string, Waiting>) => void;
 }) {
   const needsYou = createNeedsYou();
   for (const conversation of store.conversations.all()) {
@@ -101,17 +105,31 @@ export function createAlwaysOn({
     }
   }
 
-  function team(): TeamState {
+  /** The chats that need the human now, most recently asked first. */
+  function waitingChats() {
     // Clearing a chat deletes its items without an event, so check they're still there.
     const gone = needsYou
       .asks()
       .filter((ask) => !store.items.get(ask.itemId))
       .map((ask) => ask.itemId);
     needsYou.observe([], gone);
+    return needsYou.chats();
+  }
+
+  /** Conversation id -> its latest ask, as the window shows it. */
+  const waitingByChat = (): Record<string, Waiting> =>
+    Object.fromEntries(
+      waitingChats().map(({ conversationId, latest }) => [
+        conversationId,
+        { kind: latest.kind, text: latest.text },
+      ])
+    );
+
+  function team(): TeamState {
     return {
       working: workingBots(),
       paused: runner.paused(),
-      waiting: needsYou.chats().flatMap((chat) => {
+      waiting: waitingChats().flatMap((chat) => {
         const conversation = store.conversations.get(chat.conversationId);
         return conversation
           ? [
@@ -126,12 +144,24 @@ export function createAlwaysOn({
     };
   }
 
+  /** What the window was last told waits on the human, to tell it only of changes. */
+  let shownWaiting = "{}";
+  const publishWaiting = () => {
+    const waiting = waitingByChat();
+    const shown = JSON.stringify(waiting);
+    if (shown !== shownWaiting) {
+      shownWaiting = shown;
+      waitingChanged(waiting);
+    }
+  };
+
   let pending: ReturnType<typeof setTimeout> | undefined;
   const refresh = () => {
     pending ??= setTimeout(() => {
       pending = undefined;
       keepAwake();
       tray?.render(team());
+      publishWaiting();
     }, REFRESH_MS);
   };
   refresh();
@@ -201,6 +231,9 @@ export function createAlwaysOn({
         "Not Grok Bot is still running with the window closed. Open it again from the menu bar or the Dock."
       );
     },
+
+    /** The chats that wait on the human, for the window's first snapshot. */
+    waiting: waitingByChat,
 
     /** For the window, through the Api. */
     controls: {

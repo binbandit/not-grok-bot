@@ -287,9 +287,25 @@ function setMenu(
         label: "View",
         submenu: [
           {
-            label: "Search",
+            label: "Go To…",
+            accelerator: "CmdOrCtrl+K",
+            click: command("go-to"),
+          },
+          {
+            label: "Search Messages",
             accelerator: "CmdOrCtrl+F",
             click: command("search"),
+          },
+          { type: "separator" },
+          {
+            label: "Details",
+            accelerator: "CmdOrCtrl+I",
+            click: command("details"),
+          },
+          {
+            label: "Computer",
+            accelerator: "CmdOrCtrl+Shift+C",
+            click: command("computer"),
           },
           { type: "separator" },
           { role: "togglefullscreen" },
@@ -325,6 +341,17 @@ function setMenu(
           ...(isMac
             ? [{ type: "separator" as const }, { role: "front" as const }]
             : []),
+        ],
+      },
+      {
+        label: "Help",
+        role: "help",
+        submenu: [
+          {
+            label: "Keyboard Shortcuts",
+            accelerator: "CmdOrCtrl+/",
+            click: command("shortcuts"),
+          },
         ],
       },
     ])
@@ -523,6 +550,7 @@ app.whenReady().then(async () => {
     showWindow,
     notify: (title, body) => notify(null, title, body),
     menuChanged: () => setModsMenu(),
+    waitingChanged: (waiting) => emit("snapshot", { waiting }),
   });
   setModsMenu();
 
@@ -535,6 +563,7 @@ app.whenReady().then(async () => {
       }
     },
     applyTheme,
+    waiting: alwaysOn.waiting,
     alwaysOn: alwaysOn.controls,
   });
   for (const [method, handler] of Object.entries(api) as [

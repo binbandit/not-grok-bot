@@ -15,7 +15,9 @@ import {
 import { Onboarding } from "@/components/onboarding";
 import { PackHost } from "@/components/pack-host";
 import { SettingsModal, SkillModal } from "@/components/settings";
+import { ShortcutsSheet } from "@/components/shortcuts";
 import { Sidebar } from "@/components/sidebar";
+import { Switcher } from "@/components/switcher";
 import { on } from "@/lib/bridge";
 import { actions, useSelectedConversation, useStore } from "@/lib/store";
 import type { MenuCommand } from "@/shared/api";
@@ -35,6 +37,10 @@ function Modals() {
       return (
         <SkillModal key={modal.skillId ?? "new"} skillId={modal.skillId} />
       );
+    case "switcher":
+      return <Switcher />;
+    case "shortcuts":
+      return <ShortcutsSheet />;
     default:
       return null;
   }
@@ -46,8 +52,10 @@ function NothingSelected() {
       <div className="drag h-[54px] shrink-0" />
       <div className="flex flex-1 flex-col items-center justify-center gap-3 pb-20 text-center">
         <MarkGlyph mark={{ color: "gray", shape: "blob" }} size={56} />
-        <p className="text-fg-2 text-[13.5px]">
-          Pick a conversation, or press ⌘N to add a bot.
+        <p className="text-fg-2 text-[13.5px] leading-relaxed">
+          Pick a chat, or press ⌘K to go to any of them.
+          <br />
+          ⌘N adds a bot, ⌘/ shows every shortcut.
         </p>
       </div>
     </section>
@@ -91,6 +99,21 @@ export function App() {
           "next-chat": () => actions.openChatBeside(1),
           "mod-settings": () =>
             actions.openModal({ kind: "settings", tab: "mods" }),
+          // Pressed again, ⌘K and ⌘/ close what they opened.
+          "go-to": () =>
+            actions.openModal(
+              useStore.getState().modal?.kind === "switcher"
+                ? null
+                : { kind: "switcher" }
+            ),
+          shortcuts: () =>
+            actions.openModal(
+              useStore.getState().modal?.kind === "shortcuts"
+                ? null
+                : { kind: "shortcuts" }
+            ),
+          details: () => actions.toggleDetails(),
+          computer: () => actions.toggleComputer(),
         };
         commands[event.command]();
       }),

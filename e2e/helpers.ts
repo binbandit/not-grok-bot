@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
 import { _electron as electron, expect } from "@playwright/test";
 import { startMockGateway } from "./mock-gateway";
 
@@ -167,4 +167,24 @@ export async function onboard(
   await expect(
     page.getByTestId("timeline").getByText("Hi! What should I start on?")
   ).toBeVisible();
+}
+
+/** Picks an item from the app menu, the way a click (or its shortcut) would. */
+export async function pickMenu(
+  app: ElectronApplication,
+  menu: string,
+  label: string
+) {
+  await app.evaluate(
+    ({ Menu }, [menuLabel, itemLabel]) => {
+      const item = Menu.getApplicationMenu()
+        ?.items.find((top) => top.label === menuLabel)
+        ?.submenu?.items.find((entry) => entry.label === itemLabel);
+      if (!item) {
+        throw new Error(`No menu item ${menuLabel} → ${itemLabel}`);
+      }
+      item.click();
+    },
+    [menu, label] as const
+  );
 }

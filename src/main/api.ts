@@ -24,7 +24,7 @@ import type { Services } from "@/services";
 import type { Handlers } from "@/shared/api";
 import { modelFor } from "@/shared/models";
 import { addUsage, NO_USAGE } from "@/shared/plans";
-import type { Item } from "@/shared/types";
+import type { Item, Snapshot } from "@/shared/types";
 import { directConversationId } from "@/store";
 import { hireTeammate } from "@/teammates";
 
@@ -36,6 +36,8 @@ export function createApi(
   hooks: {
     setViewing: (conversationId: string | null) => void;
     applyTheme: () => void;
+    /** The chats that wait on the human (see always-on). */
+    waiting: () => Snapshot["waiting"];
     alwaysOn: Pick<
       Handlers,
       "setPaused" | "loginItem" | "setOpenAtLogin" | "openLoginItemsSettings"
@@ -86,6 +88,7 @@ export function createApi(
       formerBots: store.formerBots.all(),
       working: runner.working(),
       paused: runner.paused(),
+      waiting: hooks.waiting(),
       workspaceDir: workspace.root,
       photo: await services.profile.photo(),
     }),

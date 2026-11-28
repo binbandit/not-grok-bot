@@ -52,11 +52,16 @@ export function Button({
 
 export function IconButton({
   label,
+  shortcut,
   className,
   children,
   type = "button",
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  label: string;
+  /** Shown in the tooltip ("Details (⌘I)"), so the keyboard way is found by hovering. */
+  shortcut?: string;
+}) {
   return (
     <button
       aria-label={label}
@@ -64,7 +69,7 @@ export function IconButton({
         "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-fg transition hover:bg-surface active:scale-95 disabled:opacity-40",
         className
       )}
-      title={label}
+      title={shortcut ? `${label} (${shortcut})` : label}
       type={type}
       {...props}
     >

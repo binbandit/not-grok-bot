@@ -450,7 +450,11 @@ export type MenuCommand =
   | "search"
   | "previous-chat"
   | "next-chat"
-  | "mod-settings";
+  | "mod-settings"
+  | "go-to"
+  | "shortcuts"
+  | "details"
+  | "computer";
 
 /** ⌘1 to ⌘9 open the chat at that position down the sidebar, counting from 0. */
 export type MenuEvent =

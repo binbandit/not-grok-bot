@@ -135,6 +135,7 @@ function BuiltInHeader({
               actions.togglePanel("computer");
             }
           }}
+          shortcut="⇧⌘C"
         >
           <Monitor size={17} />
         </IconButton>
@@ -143,6 +144,7 @@ function BuiltInHeader({
         className={cx(panel === "details" && "bg-surface")}
         label="Details"
         onClick={() => actions.togglePanel("details")}
+        shortcut="⌘I"
       >
         <Info size={17} />
       </IconButton>
@@ -502,6 +504,43 @@ export function ConversationView({
     // Rows too short to reach a screen above the reader: draw more.
     drawOlderNearTop(element);
   });
+  // A message opened from search: draw down to it, then scroll it into view and flash it.
+  const focusItemId = useStore((state) => state.focusItemId);
+  const focusRow = focusItemId
+    ? rows.findIndex((row) =>
+        row.kind === "item"
+          ? row.item.id === focusItemId
+          : row.kind === "activity" &&
+            row.items.some(({ id }) => id === focusItemId)
+      )
+    : -1;
+  if (focusRow !== -1 && focusRow < undrawn) {
+    setDrawnAbove((undrawnAtOpen.current ?? 0) - focusRow);
+  }
+  useLayoutEffect(() => {
+    const element = focusItemId
+      ? scroller.current?.querySelector<HTMLElement>(
+          `[data-item-id="${focusItemId}"]`
+        )
+      : null;
+    if (!element) {
+      // Older than what this chat loads: it opens at the bottom as usual.
+      if (focusItemId && items && focusRow === -1) {
+        useStore.setState({ focusItemId: null });
+      }
+      return;
+    }
+    pinned.current = false;
+    element.scrollIntoView({ block: "center" });
+    element.classList.add("found");
+    element.addEventListener(
+      "animationend",
+      () => element.classList.remove("found"),
+      { once: true }
+    );
+    useStore.setState({ focusItemId: null });
+  });
+
   const directBotId =
     conversation.kind === "direct" ? (conversation.botIds[0] ?? null) : null;
   const today = startOfDay(Date.now());

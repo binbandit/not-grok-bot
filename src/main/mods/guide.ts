@@ -66,6 +66,7 @@ export const CSS_VARIABLE_ROLES: Record<string, string> = {
   "--link": "links and focus rings",
   "--danger": "errors and destructive actions",
   "--success": "switches that are on, and additions in diffs",
+  "--attention": "chats and asks waiting on you (approvals, questions)",
   "--shadow": "the shadow under sheets and menus",
   "--overlay": "the dim behind sheets",
   "--chat-scale":

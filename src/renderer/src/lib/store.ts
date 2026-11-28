@@ -18,7 +18,11 @@ export type Modal =
   | { kind: "new-chat" }
   | { kind: "create-bot" }
   | { kind: "file"; path: string }
-  | { kind: "skill"; skillId: string | null };
+  | { kind: "skill"; skillId: string | null }
+  /** ⌘K: jump to any chat, project or setting, or run a common action. */
+  | { kind: "switcher" }
+  /** ⌘/: every keyboard shortcut. */
+  | { kind: "shortcuts" };
 
 export type SettingsTab =
   | "general"
@@ -40,6 +44,10 @@ type State = Snapshot & {
   modal: Modal | null;
   replyTo: Item | null;
   searching: boolean;
+  /** What search opens with, when the switcher hands a query over. */
+  searchQuery: string;
+  /** A message to scroll to and flash once its chat is open (from search). */
+  focusItemId: string | null;
   /** Projects folded shut in the sidebar. */
   collapsedProjects: string[];
   /** Projects whose many task bots are listed one by one instead of summed up. */
@@ -85,6 +93,7 @@ export const useStore = create<State>()(() => ({
   formerBots: [],
   working: {},
   paused: false,
+  waiting: {},
   workspaceDir: "",
   photo: null,
   items: {},
@@ -94,6 +103,8 @@ export const useStore = create<State>()(() => ({
   modal: null,
   replyTo: null,
   searching: false,
+  searchQuery: "",
+  focusItemId: null,
   collapsedProjects: [],
   expandedTasks: [],
   screens: {},
@@ -234,8 +245,36 @@ export const actions = {
     set({ replyTo: item });
   },
 
-  setSearching(searching: boolean) {
-    set({ searching });
+  setSearching(searching: boolean, query = "") {
+    set({ searching, searchQuery: query });
+  },
+
+  /** Opens a chat on one of its messages, which scrolls into view and flashes. */
+  async openMessage(conversationId: string, itemId: string) {
+    await actions.select(conversationId);
+    set({ focusItemId: itemId });
+  },
+
+  /** Shows the open chat's details, or hides them. */
+  toggleDetails() {
+    if (get().selectedId) {
+      actions.togglePanel("details");
+    }
+  },
+
+  /** Shows the open chat's bot's computer, or hides it. */
+  toggleComputer() {
+    const state = get();
+    const botId = state.conversations.find(({ id }) => id === state.selectedId)
+      ?.botIds[0];
+    if (!botId) {
+      return;
+    }
+    if (state.panel === "computer" && state.computerBotId === botId) {
+      set({ panel: null });
+      return;
+    }
+    actions.openComputer(botId);
   },
 
   toggleProject(projectId: string) {

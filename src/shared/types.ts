@@ -588,6 +588,13 @@ export type ScreenInfo = {
 /** What's kept of a removed bot (such as a retired task bot) so its old messages stay attributed. */
 export type FormerBot = Pick<Bot, "id" | "name" | "mark">;
 
+/** What a chat is waiting on the human for: its latest unanswered ask. */
+export type Waiting = {
+  kind: "approval" | "takeover" | "question";
+  /** The ask in a few words ("Needs approval: Run git push", or the question). */
+  text: string;
+};
+
 export type Snapshot = {
   settings: Settings;
   bots: Bot[];
@@ -603,6 +610,8 @@ export type Snapshot = {
   working: Record<string, string[]>;
   /** Paused by the human: no new turns start until they resume. */
   paused: boolean;
+  /** Conversation id -> what it waits on the human for (approvals, takeovers, questions). */
+  waiting: Record<string, Waiting>;
   workspaceDir: string;
   /** Your photo as a data URL (GIFs animate), or null for your initials. */
   photo: string | null;

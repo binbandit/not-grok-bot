@@ -12,6 +12,9 @@ import type { Conversation, Project, QueuedTask } from "@/shared/types";
 // fold into one line ("12 working · 3 ready · 2 queued") that opens on a
 // click, so a big batch doesn't push every other chat off the screen.
 
+/** The space after a count, kept from breaking ("5 blocked", never "5" then "blocked"). */
+const COUNT_SPACE = /(?<=\d) /gu;
+
 /** Queued tasks listed under the rows before the rest are just counted. */
 const QUEUED_SHOWN = 5;
 
@@ -84,6 +87,10 @@ export function ProjectTasks({
   const working = useStore((state) =>
     tasks.some((chat) => (state.working[chat.id]?.length ?? 0) > 0)
   );
+  // Folded away, a task bot blocked on you would otherwise go unseen.
+  const needYou = useStore(
+    (state) => tasks.filter((chat) => state.waiting[chat.id]).length
+  );
   if (!isCompact(chats)) {
     return (
       <>
@@ -103,8 +110,16 @@ export function ProjectTasks({
         type="button"
       >
         <GroupAvatar active={working} members={bots} size={30} />
-        <span className="text-fg-2 min-w-0 flex-1 truncate text-[13px] font-medium">
-          {summary}
+        {/* Up to two lines, so the last count ("5 blocked") isn't cut to "5 bloc…". */}
+        <span className="text-fg-2 line-clamp-2 min-w-0 flex-1 text-[13px] leading-[1.35] font-medium">
+          {needYou > 0 ? (
+            <span className="text-fg">
+              <span className="bg-attention mr-1.5 mb-px inline-block size-2 rounded-full" />
+              {needYou} {needYou === 1 ? "needs" : "need"} you ·{" "}
+            </span>
+          ) : null}
+          {/* A count stays with its word when the line wraps. */}
+          {summary.replaceAll(COUNT_SPACE, "\u00a0")}
         </span>
         <ChevronRight
           className={cx(
