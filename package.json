@@ -7,6 +7,7 @@
   "main": "out/main/index.js",
   "scripts": {
     "bench": "bun run build && playwright test -c playwright.bench.config.ts",
+    "bench:tokens": "bun run build && playwright test -c playwright.tokens.config.ts",
     "build": "electron-vite build && bun run build:cli",
     "build:cli": "bun scripts/build-cli.ts",
     "check": "ultracite check",

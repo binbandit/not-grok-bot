@@ -373,6 +373,103 @@ async function runTurn(session: Session, prompt: string) {
   finish();
 }
 
+/**
+ * With FAKE_COPILOT_BRAIN, the token burn scenarios' script (e2e/burn/brain.ts)
+ * plays the model, tool after tool. Each step is a model call that reads the
+ * whole session so far, logged with what it held; only the first, which
+ * carries the prompt, costs a premium request.
+ */
+async function brainTurn(session: Session, prompt: string) {
+  // Node runs this file as is, so the import names the .ts file itself.
+  const brain = "../burn/brain.ts";
+  const { decide, latestOf: newestOf } = (await import(
+    brain
+  )) as typeof import("../burn/brain");
+  const run: Run = { aborted: false };
+  session.run = run;
+  const start = session.prompt.push(`user: ${prompt}`);
+  const latest = newestOf(prompt);
+  let lastOutput = "";
+  for (let step = 0; !run.aborted; step++) {
+    const reply = decide({ latest, step, lastOutput });
+    const said = "text" in reply ? reply.text : JSON.stringify(reply.args);
+    appendFileSync(
+      MODEL_LOG,
+      `${JSON.stringify({
+        sessionId: session.id,
+        prompt: session.prompt.join("\n\n"),
+        system: session.prompt[0],
+        tools: session.prompt[1],
+        history: session.prompt.slice(2, start).join("\n\n"),
+        loop: session.prompt.slice(start).join("\n\n"),
+        step,
+        premium: step === 0 ? 1 : 0,
+        output: Math.ceil(Buffer.byteLength(said) / 4),
+      })}\n`
+    );
+    emit(session.id, "assistant.turn_start", { turnId: String(step) });
+    emit(session.id, "assistant.usage", {
+      model: "gpt-fake",
+      inputTokens: Math.ceil(session.prompt.join("\n\n").length / 4),
+      outputTokens: Math.ceil(Buffer.byteLength(said) / 4),
+      cost: step === 0 ? 1 : 0,
+      initiator: step === 0 ? "user" : "agent",
+    });
+    if ("text" in reply) {
+      const messageId = randomUUID();
+      session.prompt.push(`assistant: ${reply.text}`);
+      emit(session.id, "assistant.message", {
+        messageId,
+        content: reply.text,
+        toolRequests: [],
+      });
+      emit(session.id, "assistant.turn_end", { turnId: String(step) });
+      break;
+    }
+    const toolCallId = `call_${randomUUID()}`;
+    const tool = { name: reply.tool, arguments: reply.args };
+    emit(session.id, "assistant.message", {
+      messageId: randomUUID(),
+      content: "",
+      toolRequests: [{ toolCallId, ...tool, type: "function" }],
+    });
+    const offered = session.tools.find(({ name }) => name === reply.tool);
+    const requestId = randomUUID();
+    const answered = new Promise<unknown>((resolve) =>
+      pendingTools.set(requestId, resolve)
+    );
+    emit(session.id, "external_tool.requested", {
+      requestId,
+      sessionId: session.id,
+      toolCallId,
+      toolName: tool.name,
+      arguments: tool.arguments,
+      hasHandler: true,
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: one tool call at a time, like the model.
+    const result = offered ? outputOf(await answered) : { text: "", ok: false };
+    emit(session.id, "external_tool.completed", { requestId });
+    emit(session.id, "tool.execution_complete", {
+      toolCallId,
+      success: result.ok,
+      result: { content: result.text },
+    });
+    lastOutput = result.text;
+    session.prompt.push(
+      `call: ${tool.name} ${JSON.stringify(tool.arguments)}`,
+      `result: ${result.text}`
+    );
+    emit(session.id, "assistant.turn_end", { turnId: String(step) });
+    if (offered?.isTerminal && result.ok) {
+      break;
+    }
+  }
+  if (session.run === run) {
+    session.run = null;
+  }
+  emit(session.id, "session.idle", run.aborted ? { aborted: true } : {});
+}
+
 /** The answer to each method the app calls, or undefined when it's unknown. */
 function handle(method: string, params: Params): unknown {
   switch (method) {
@@ -440,7 +537,8 @@ function handle(method: string, params: Params): unknown {
       const session = sessions.get(String(params.sessionId));
       if (session) {
         // The reply streams after the send is answered, as with real Copilot.
-        setTimeout(() => void runTurn(session, String(params.prompt)), 5);
+        const play = process.env.FAKE_COPILOT_BRAIN ? brainTurn : runTurn;
+        setTimeout(() => void play(session, String(params.prompt)), 5);
       }
       return { messageId: randomUUID() };
     }
