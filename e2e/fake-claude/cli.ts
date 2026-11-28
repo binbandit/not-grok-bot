@@ -208,6 +208,19 @@ function planLimit() {
   result(text, true);
 }
 
+/**
+ * With FAKE_CLAUDE_BRAIN, the token burn scenarios' script (e2e/burn/brain.ts)
+ * says what to reply. The real CLI runs the bot's tools; this fake can't, so
+ * it only ever answers in words.
+ */
+async function brainReply(latest: string) {
+  // Node runs this file as is, so the import names the .ts file itself.
+  const brain = "../burn/brain.ts";
+  const { decide } = (await import(brain)) as typeof import("../burn/brain");
+  const said = decide({ latest, step: 0, lastOutput: "" });
+  reply("text" in said ? said.text : "Got it.", "");
+}
+
 function answer(message: Incoming) {
   if (message.type === "control_request" && message.request_id) {
     const initialize = message.request?.subtype === "initialize";
@@ -242,6 +255,8 @@ function answer(message: Incoming) {
       loginRefused();
     } else if (textOf(message).toLowerCase().includes("use up my plan")) {
       planLimit();
+    } else if (process.env.FAKE_CLAUDE_BRAIN) {
+      void brainReply(textOf(message));
     } else {
       reply(
         "Hello from Claude.",

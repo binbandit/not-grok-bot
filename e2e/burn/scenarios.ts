@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -10,7 +11,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import type { FakeGitHub, FakeRun } from "../fake-gh/gh";
-import { addProject } from "../project-helpers";
 import { GREETINGS, greetingTask } from "./brain";
 import type { Rig } from "./rig";
 import { invoke } from "./rig";
@@ -69,6 +69,11 @@ async function settled(rig: Rig, timeout = TIMEOUT) {
           Object.values(state.working).some((ids) => ids.length > 0) ||
           state.projects.some((one) => (one.queue?.length ?? 0) > 0);
         quiet = busy ? 0 : quiet + 1;
+        if (busy && process.env.BURN_DEBUG) {
+          process.stderr.write(
+            `[burn] busy ${JSON.stringify(state.working)} ${JSON.stringify(state.projects.map((one) => one.queue?.length ?? 0))}\n`
+          );
+        }
         return quiet;
       },
       { timeout, intervals: [250] }
@@ -76,14 +81,26 @@ async function settled(rig: Rig, timeout = TIMEOUT) {
     .toBeGreaterThanOrEqual(4);
 }
 
-/** Waits for a bot's message in a chat that says `text`. */
+/**
+ * Waits for a bot's message in a chat that says `text`, what the script has
+ * it say. A real model says what it likes, so then any reply after the
+ * human's latest message will do.
+ */
 async function replied(rig: Rig, conversationId: string, text: string) {
+  const scripted = !(rig.engine === "claude" && rig.mock.realClaude);
   await expect
     .poll(
-      async () =>
-        (await items(rig, conversationId)).some(
-          (item) => item.kind === "bot" && item.text?.includes(text)
-        ),
+      async () => {
+        const said = await items(rig, conversationId);
+        const after = said.slice(
+          said.findLastIndex((item) => item.kind === "user") + 1
+        );
+        return scripted
+          ? said.some(
+              (item) => item.kind === "bot" && item.text?.includes(text)
+            )
+          : after.some((item) => item.kind === "bot" || item.kind === "choice");
+      },
       { timeout: TIMEOUT }
     )
     .toBe(true);
@@ -148,20 +165,31 @@ function greetingRepo() {
 /** A project whose chief merges what it approves, with commands let through, so nothing waits on a person. */
 async function project(rig: Rig) {
   const repo = greetingRepo();
-  await addProject(rig.page, rig.app, repo);
-  const { projects, bots } = await snapshot(rig);
-  const added = projects.at(-1);
-  const lead = bots.find((bot) => bot.id === added?.chiefBotId);
-  if (!(added && lead)) {
+  // Through the app's API (the folder picker answers with the repo), since a
+  // see-through test window doesn't always let a click settle.
+  await rig.app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = () =>
+      Promise.resolve({ canceled: false, filePaths: [path] });
+  }, repo);
+  const added = await invoke<
+    { conversationId: string } | { error: string } | null
+  >(rig.page, "addProject");
+  if (!(added && "conversationId" in added)) {
+    throw new Error(`The project wasn't added: ${JSON.stringify(added)}`);
+  }
+  await replied(rig, added.conversationId, "What should I start on?");
+  await settled(rig);
+  const { projects } = await snapshot(rig);
+  const made = projects.at(-1);
+  if (!made) {
     throw new Error("The project didn't start.");
   }
-  await invoke(rig.page, "updateProject", added.id, {
+  await invoke(rig.page, "updateProject", made.id, {
     mergePolicy: "approved",
     commandPolicy: "allow",
     maxTaskBots: 4,
   });
-  const { chat: conversation } = await botNamed(rig, lead.name);
-  return { repo, conversationId: conversation.id };
+  return { repo, conversationId: added.conversationId };
 }
 
 /** Waits for each task's change to be merged into the repo's main. */
@@ -210,7 +238,7 @@ async function chief(rig: Rig) {
 
 const WATCH =
   "gh run list --branch main --limit 10 --json databaseId,status,conclusion";
-/** A working day of a CI watcher ticking every 10 minutes: CI breaks twice and is fixed twice. */
+/** A working day of a CI watcher checking every 10 minutes: CI breaks twice and is fixed twice. */
 const TICKS = 60;
 const CHANGES: Record<number, FakeRun["conclusion"]> = {
   15: "failure",
@@ -218,24 +246,60 @@ const CHANGES: Record<number, FakeRun["conclusion"]> = {
   40: "failure",
   44: "success",
 };
+const run = (
+  databaseId: number,
+  conclusion: FakeRun["conclusion"]
+): FakeRun => ({
+  databaseId,
+  workflowName: "CI",
+  headBranch: "main",
+  status: "completed",
+  conclusion,
+});
 
-/** A light CI watcher that watches for news: most ticks see nothing new and never reach the model. */
+/** Whether this made the folder, so the caller holds the lock it stands for. */
+function tryMkdir(path: string) {
+  try {
+    mkdirSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Changes what the fake GitHub says, taking turns with gh calls (see fake-gh/gh.ts). */
+function changeGitHub(path: string, patch: (state: FakeGitHub) => void) {
+  const lock = `${path}.lock`;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  while (!tryMkdir(lock)) {
+    Atomics.wait(pause, 0, 0, 5);
+  }
+  try {
+    const state = JSON.parse(readFileSync(path, "utf8")) as FakeGitHub;
+    patch(state);
+    writeFileSync(`${path}.tmp`, JSON.stringify(state));
+    renameSync(`${path}.tmp`, path);
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+/** The routine's own watch checks so far (the bot's gh calls ask for fewer runs). */
+const checksOf = (path: string) =>
+  (JSON.parse(readFileSync(path, "utf8")) as FakeGitHub).calls.filter((call) =>
+    call.join(" ").includes(WATCH.slice(3))
+  ).length;
+
+/**
+ * A light CI watcher that watches for news: most checks see nothing new and
+ * never reach the model. The day moves on a check at a time, however long the
+ * app takes to make one, and the clock with it.
+ */
 async function routines(rig: Rig) {
   const { bot } = await createBot(rig, "CI Watcher", "Watches CI on main");
-  const runs: FakeRun[] = [
-    {
-      databaseId: 41,
-      workflowName: "CI",
-      headBranch: "main",
-      status: "completed",
-      conclusion: "success",
-    },
-  ];
-  const write = () => {
-    const state = JSON.parse(readFileSync(rig.github, "utf8")) as FakeGitHub;
-    writeFileSync(rig.github, JSON.stringify({ ...state, runs }));
-  };
-  write();
+  changeGitHub(rig.github, (state) => {
+    state.runs = [run(41, "success")];
+  });
   rig.begin("routines");
   const draft = {
     botId: bot.id,
@@ -256,18 +320,15 @@ async function routines(rig: Rig) {
   for (let tick = 1; tick <= TICKS; tick++) {
     const conclusion = CHANGES[tick];
     if (conclusion) {
-      runs.unshift({
-        databaseId: 41 + tick,
-        workflowName: "CI",
-        headBranch: "main",
-        status: "completed",
-        conclusion,
+      changeGitHub(rig.github, (state) => {
+        state.runs = [run(41 + tick, conclusion), ...(state.runs ?? [])];
       });
-      write();
     }
+    // biome-ignore lint/performance/noAwaitInLoops: the day moves on a check at a time.
+    await expect
+      .poll(() => checksOf(rig.github), { timeout: TIMEOUT })
+      .toBeGreaterThanOrEqual(tick);
     rig.ledger.advance(10);
-    // biome-ignore lint/performance/noAwaitInLoops: the clock moves on a tick at a time.
-    await rig.page.waitForTimeout(1000);
   }
   await invoke(rig.page, "saveRoutine", routine.id, {
     ...draft,

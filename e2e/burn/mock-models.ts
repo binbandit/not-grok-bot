@@ -166,16 +166,19 @@ function chatCompletions(ledger: Ledger, body: Json, response: ServerResponse) {
 
 const CLI_SYSTEM = /^(?:x-anthropic-billing-header|You are a Claude agent)/u;
 const BOT_TOOL_PREFIX = "mcp__ngb__";
+const MAX_CACHE_MARKS = 4;
 
 /** A Messages request as ordered blocks, each with who put it there and whether it's marked for the cache. */
 function anthropicBlocks(body: Json): AnthropicBlock[] {
   const blocks: AnthropicBlock[] = [];
   const add = (kind: PartKind, value: unknown) => {
-    const key = json(value);
+    const serialized = json(value);
+    // A mark says where to cache, it isn't part of what's cached.
+    const { cache_control: mark, ...rest } = isRecord(value) ? value : {};
     blocks.push({
-      part: { kind, bytes: Buffer.byteLength(key) },
-      marked: isRecord(value) && isRecord(value.cache_control),
-      key,
+      part: { kind, bytes: Buffer.byteLength(serialized) },
+      marked: isRecord(mark),
+      key: isRecord(value) ? json(rest) : serialized,
     });
   };
   for (const tool of list(body.tools).filter(isRecord)) {
@@ -297,7 +300,32 @@ function anthropicMessages(
   const reply: BrainReply = helper
     ? { text: '{"title":"Bot turn"}' }
     : decide(input);
-  const blocks = anthropicBlocks(body);
+  // A helper call is all the CLI's own, whatever its parts look like.
+  const blocks = anthropicBlocks(body).map((one) =>
+    helper
+      ? {
+          ...one,
+          part: {
+            ...one.part,
+            kind: one.part.kind.includes("system")
+              ? ("cli-system" as const)
+              : ("cli-context" as const),
+          },
+        }
+      : one
+  );
+  // Like the real API, which turns a request with more marks away.
+  const marks = blocks.filter((one) => one.marked).length;
+  if (marks > MAX_CACHE_MARKS) {
+    sendJson(response, 400, {
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        message: `A maximum of ${MAX_CACHE_MARKS} blocks with cache_control may be provided. Found ${marks}.`,
+      },
+    });
+    return;
+  }
   const call = ledger.anthropic(
     {
       bot: botOf(systemTextOf(body)),
@@ -407,7 +435,8 @@ async function anthropicUpstream(
   const reached = await fetch(`${upstream.baseUrl}${request.url ?? ""}`, {
     method: request.method,
     headers,
-    body: request.method === "GET" ? undefined : raw,
+    body:
+      request.method === "GET" || request.method === "HEAD" ? undefined : raw,
   });
   response.writeHead(reached.status, {
     "content-type": reached.headers.get("content-type") ?? "application/json",
@@ -694,12 +723,11 @@ export async function startBurnMock(ledger: Ledger, upstream?: Upstream) {
       return;
     }
     const { raw, body } = await readBody(request);
-    if (
-      upstream &&
-      (url.startsWith("/v1/messages") ||
-        url.startsWith("/api/") ||
-        url.startsWith("/v1/models"))
-    ) {
+    if (process.env.BURN_DEBUG) {
+      process.stderr.write(`[burn] ${request.method} ${url} ${raw.length}B\n`);
+    }
+    // Claude Code's calls (it names the API version), not the gateway's.
+    if (upstream && request.headers["anthropic-version"]) {
       await anthropicUpstream(ledger, upstream, request, raw, body, response);
       return;
     }
@@ -726,6 +754,8 @@ export async function startBurnMock(ledger: Ledger, upstream?: Upstream) {
     /** For the gateway's settings (Chat Completions). */
     gatewayUrl: `${origin}/v1`,
     shopUrl: `${origin}/shop`,
+    /** Whether Claude Code's calls reach a real model, which doesn't follow the script. */
+    realClaude: upstream !== undefined,
     close() {
       server.closeAllConnections();
       server.close();

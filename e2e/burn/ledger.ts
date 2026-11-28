@@ -185,14 +185,19 @@ export function createLedger() {
       const input = real
         ? real.input + real.cached + real.written
         : tokensOf(total(parts));
+      const cached = real ? real.cached : tokensOf(cache.cachedBytes);
+      // What's left after the cache read and write, so the three add up.
+      const fresh = tokensOf(
+        total(parts) - cache.cachedBytes - cache.writtenBytes
+      );
       const recorded: ModelCall = {
         ...call,
         scenario,
         engine,
         parts,
         input,
-        cached: real ? real.cached : tokensOf(cache.cachedBytes),
-        written: real ? real.written : tokensOf(cache.writtenBytes),
+        cached,
+        written: real ? real.written : Math.max(0, input - cached - fresh),
         real: Boolean(real),
       };
       if (scenario) {

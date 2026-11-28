@@ -1,7 +1,13 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test } from "@playwright/test";
-import type { EngineId } from "./burn/ledger";
+import type { EngineId, ModelCall } from "./burn/ledger";
 import { createLedger } from "./burn/ledger";
 import type { BurnMock } from "./burn/mock-models";
 import { startBurnMock } from "./burn/mock-models";
@@ -13,7 +19,7 @@ import { SCENARIOS } from "./burn/scenarios";
 // The token burn bench (`bun run bench:tokens`): the scenarios through the
 // real engines (the real claude and codex CLIs against local mock APIs, the AI
 // SDK against a mock gateway, the fake Copilot), with every model call counted.
-// It writes bench-results/token-burn.{md,json}.
+// It writes bench-results/token-burn.{md,json}, and each run's calls in runs/.
 //
 //   BURN_ENGINES=claude,codex     only these engines (default: all four)
 //   BURN_SCENARIOS=chat,task      only these scenarios (default: all six)
@@ -50,14 +56,22 @@ test.beforeAll(async () => {
   );
 });
 
+// Playwright starts a new worker after a failed test, which would lose
+// what the ledger held, so each test saves its own calls and the report sums
+// up every saved run in the folder (delete it to start over).
+const runs = join(out, "runs");
+
 test.afterAll(() => {
   state.mock?.close();
+  const calls = (existsSync(runs) ? readdirSync(runs) : []).flatMap(
+    (file) => JSON.parse(readFileSync(join(runs, file), "utf8")) as ModelCall[]
+  );
+  const reports = summarize(calls);
   mkdirSync(out, { recursive: true });
-  const reports = summarize(ledger.calls);
   writeFileSync(join(out, "token-burn.md"), markdown(reports));
   writeFileSync(
     join(out, "token-burn.json"),
-    JSON.stringify({ reports, calls: ledger.calls }, null, 2)
+    JSON.stringify({ reports, calls }, null, 2)
   );
 });
 
@@ -68,9 +82,26 @@ for (const engine of engines) {
       const rig = await launchRig(engine, ledger, mockOf());
       try {
         await SCENARIOS[scenario](rig);
+      } catch (error) {
+        // What the window showed when it got stuck, to see why.
+        await rig.page
+          .screenshot({
+            path: join(out, "failures", `${scenario}-${engine}.png`),
+          })
+          .catch(() => undefined);
+        throw error;
       } finally {
         rig.collect();
         await rig.close();
+        mkdirSync(runs, { recursive: true });
+        writeFileSync(
+          join(runs, `${scenario}-${engine}.json`),
+          JSON.stringify(
+            ledger.calls.filter(
+              (call) => call.scenario === scenario && call.engine === engine
+            )
+          )
+        );
       }
     });
   }

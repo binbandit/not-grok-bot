@@ -341,6 +341,100 @@ async function play(
   finish("completed");
 }
 
+/**
+ * With FAKE_CODEX_BRAIN, the token burn scenarios' script (e2e/burn/brain.ts)
+ * plays the model, tool after tool. Each step is a model call that reads the
+ * whole thread so far, logged with what it held.
+ */
+async function brainPlay(threadId: string, turnId: string, input: string) {
+  // Node runs this file as is, so the import names the .ts file itself.
+  const brain = "../burn/brain.ts";
+  const { decide, latestOf: newestOf } = (await import(
+    brain
+  )) as typeof import("../burn/brain");
+  const at = { threadId, turnId };
+  notify("turn/started", {
+    threadId,
+    turn: { id: turnId, items: [], status: "inProgress", error: null },
+  });
+  const prompt = threads.get(threadId) ?? [];
+  const start = prompt.push(`user: ${input}`);
+  const latest = newestOf(input);
+  let lastOutput = "";
+  let used = 0;
+  for (let step = 0; !interrupted.has(turnId); step++) {
+    const reply = decide({ latest, step, lastOutput });
+    const said = "text" in reply ? reply.text : JSON.stringify(reply.args);
+    const output = Math.ceil(Buffer.byteLength(said) / 4);
+    appendFileSync(
+      MODEL_LOG,
+      `${JSON.stringify({
+        threadId,
+        prompt: prompt.join("\n\n"),
+        system: prompt[0],
+        tools: prompt[1],
+        history: prompt.slice(2, start).join("\n\n"),
+        loop: prompt.slice(start).join("\n\n"),
+        step,
+        output,
+      })}\n`
+    );
+    used += Math.ceil(prompt.join("\n\n").length / 4) + output;
+    if ("text" in reply) {
+      prompt.push(`assistant: ${reply.text}`);
+      const item = {
+        type: "agentMessage",
+        id: nextId("msg"),
+        text: "",
+        phase: null,
+      };
+      notify("item/started", { ...at, item, startedAtMs: Date.now() });
+      notify("item/agentMessage/delta", {
+        ...at,
+        itemId: item.id,
+        delta: reply.text,
+      });
+      notify("item/completed", {
+        ...at,
+        item: { ...item, text: reply.text },
+        completedAtMs: Date.now(),
+      });
+      break;
+    }
+    const tool = { name: reply.tool, arguments: reply.args };
+    // biome-ignore lint/performance/noAwaitInLoops: one tool call at a time, like the model.
+    const result = await callTool(at, tool);
+    lastOutput = result.contentItems
+      .map((part) => (part.type === "inputText" ? part.text : "[image]"))
+      .join("\n");
+    prompt.push(
+      `call: ${tool.name} ${JSON.stringify(tool.arguments)}`,
+      `result: ${lastOutput}`
+    );
+  }
+  const tokens = {
+    totalTokens: used,
+    inputTokens: used,
+    cachedInputTokens: 0,
+    cacheWriteInputTokens: 0,
+    outputTokens: 0,
+    reasoningOutputTokens: 0,
+  };
+  notify("thread/tokenUsage/updated", {
+    ...at,
+    tokenUsage: { total: tokens, last: tokens, modelContextWindow: null },
+  });
+  notify("turn/completed", {
+    threadId,
+    turn: {
+      id: turnId,
+      items: [],
+      status: interrupted.has(turnId) ? "interrupted" : "completed",
+      error: null,
+    },
+  });
+}
+
 const inputText = (input: unknown) =>
   (Array.isArray(input) ? input : [])
     .map((part: unknown) =>
@@ -424,8 +518,10 @@ const handlers: Record<string, (params: Params) => unknown> = {
     const summaries =
       typeof params.summary === "string" && params.summary !== "none";
     // After the response, like the real server.
-    setImmediate(
-      () => void play(threadId, turn.id, inputText(params.input), summaries)
+    setImmediate(() =>
+      process.env.FAKE_CODEX_BRAIN
+        ? void brainPlay(threadId, turn.id, inputText(params.input))
+        : void play(threadId, turn.id, inputText(params.input), summaries)
     );
     return { turn };
   },

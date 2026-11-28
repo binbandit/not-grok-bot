@@ -54,15 +54,18 @@ const CONNECTED = /Connected · replied “ready”/u;
  * Launches the built app with a throwaway profile and home folder, pointed at a
  * scripted gateway. `env` adds to its environment (NGB_HOME picks another home);
  * `path` puts more folders of fakes on its PATH, after the plan CLIs' (a fake gh, say);
+ * `before` puts folders ahead of the plan CLIs' fakes (the token bench's real CLIs);
  * `args` go to Electron (Chromium switches, say).
  */
 export async function launchApp({
   env = {},
   path = [],
+  before = [],
   args = [],
 }: {
   env?: Record<string, string>;
   path?: string[];
+  before?: string[];
   args?: string[];
 } = {}) {
   const gateway = await startMockGateway();
@@ -86,7 +89,9 @@ export async function launchApp({
       // NGB_BACKGROUND keeps test windows from taking focus away from whoever is using the Mac.
       env: {
         ...process.env,
-        PATH: [fakeBin, ...path, signedOut, process.env.PATH].join(delimiter),
+        PATH: [...before, fakeBin, ...path, signedOut, process.env.PATH].join(
+          delimiter
+        ),
         NGB_KEEP_PATH: "1",
         NGB_BACKGROUND: "1",
         NGB_HOME: home,

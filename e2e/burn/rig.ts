@@ -1,7 +1,6 @@
 import {
   accessSync,
   constants,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,9 +11,9 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { launchApp, onboard } from "../helpers";
+import { fakeLogs } from "./fake-logs";
 import type { EngineId, Ledger } from "./ledger";
 import type { BurnMock } from "./mock-models";
-import { botOf } from "./mock-models";
 
 // Launches the app for a scenario with every bot thinking on one engine:
 // - gateway: the AI SDK against the mock's Chat Completions
@@ -120,7 +119,7 @@ export type Rig = {
   github: string;
   /** Starts counting the scenario: what the team did to set it up doesn't count. */
   begin: (scenario: string) => void;
-  /** Counts what the fake Copilot logged since `begin` (the other engines are counted as they go). */
+  /** Counts what the fakes logged since `begin` (the mock counts the real CLIs' calls as they go). */
   collect: () => void;
   close: () => Promise<void>;
 };
@@ -132,11 +131,55 @@ const MODELS: Record<EngineId, string> = {
   copilot: "gpt-fake",
 };
 
-/** Launches and onboards the app with the team on `engine`. */
+/** Tries to start the app this many times when onboarding gets stuck. */
+const LAUNCH_TRIES = 3;
+
+/**
+ * The app, launched and onboarded on the mock gateway. A see-through window
+ * sometimes gets no animation frames while the real CLIs start, so a click
+ * in onboarding never sees its button settle; another launch gets past it.
+ */
+async function onboarded(mock: BurnMock, before: string[], github: string) {
+  for (let attempt = 1; ; attempt++) {
+    // biome-ignore lint/performance/noAwaitInLoops: one launch at a time.
+    const launched = await launchApp({
+      // The app starts a plan's CLI when it first looks for it (onboarding
+      // does), so the real ones come first on PATH from the start.
+      before,
+      path: [join(import.meta.dirname, "..", "fake-gh")],
+      env: {
+        FAKE_GH_STATE: github,
+        FAKE_COPILOT_USER: "sam-hub",
+        FAKE_COPILOT_BRAIN: "1",
+        FAKE_CODEX_SIGNED_IN: "1",
+        FAKE_CODEX_BRAIN: "1",
+        FAKE_CLAUDE_BRAIN: "1",
+        FAKE_BURN_SHOP_URL: mock.shopUrl,
+      },
+    });
+    writeFileSync(join(launched.dataDir, "fake-claude", "signed-in"), "");
+    try {
+      await onboard(launched.page, mock.gatewayUrl);
+      return launched;
+    } catch (error) {
+      await launched.close();
+      if (attempt >= LAUNCH_TRIES) {
+        throw error;
+      }
+    }
+  }
+}
+
+/**
+ * Launches and onboards the app with the team on `engine`. `real` runs the
+ * real Claude Code and Codex against the mock; otherwise every engine but the
+ * gateway is its fake (as in the gate, which can't count on the CLIs).
+ */
 export async function launchRig(
   engine: EngineId,
   ledger: Ledger,
-  mock: BurnMock
+  mock: BurnMock,
+  { real = true }: { real?: boolean } = {}
 ): Promise<Rig> {
   const root = mkdtempSync(join(tmpdir(), "ngb-burn-"));
   const github = join(root, "fake-gh.json");
@@ -144,23 +187,10 @@ export async function launchRig(
     github,
     JSON.stringify({ origin: "", prs: [], checks: {}, calls: [], runs: [] })
   );
-  const launched = await launchApp({
-    path: [join(import.meta.dirname, "..", "fake-gh")],
-    env: {
-      FAKE_GH_STATE: github,
-      FAKE_COPILOT_USER: "sam-hub",
-      FAKE_COPILOT_BRAIN: "1",
-      FAKE_BURN_SHOP_URL: mock.shopUrl,
-    },
-  });
+  const cli = real && (engine === "claude" || engine === "codex");
+  const before = cli ? [installLaunchers(root, mock)] : [];
+  const launched = await onboarded(mock, before, github);
   const { app, page } = launched;
-  await onboard(page, mock.gatewayUrl);
-  if (engine === "claude" || engine === "codex") {
-    const bin = installLaunchers(root, mock);
-    await app.evaluate((_, dir) => {
-      process.env.PATH = `${dir}:${process.env.PATH}`;
-    }, bin);
-  }
   await invoke(page, "saveGateway", {
     preset: "custom",
     baseURL: mock.gatewayUrl,
@@ -177,8 +207,8 @@ export async function launchRig(
       fallback: [],
     });
   }
-  const copilotLog = join(launched.dataDir, "Copilot", "model.jsonl");
-  let counted = 0;
+  // The real CLIs' calls are counted as they reach the mock; the fakes' from their logs.
+  const fakes = fakeLogs(launched.dataDir, MODELS[engine]);
   return {
     app,
     page,
@@ -189,27 +219,11 @@ export async function launchRig(
     github,
     begin(scenario) {
       ledger.begin(scenario, engine);
-      counted = copilotCalls(copilotLog).length;
+      fakes.mark();
     },
     collect() {
-      if (engine !== "copilot") {
-        return;
-      }
-      for (const call of copilotCalls(copilotLog).slice(counted)) {
-        ledger.opaque({
-          bot: botOf(call.system),
-          model: MODELS.copilot,
-          kind: call.step === 0 ? "turn" : "step",
-          parts: [
-            { kind: "app-system", bytes: Buffer.byteLength(call.system) },
-            { kind: "app-tools", bytes: Buffer.byteLength(call.tools) },
-            { kind: "app-transcript", bytes: Buffer.byteLength(call.history) },
-            { kind: "loop", bytes: Buffer.byteLength(call.loop) },
-          ],
-          output: call.output,
-          params: {},
-          premium: call.premium,
-        });
+      if (!cli) {
+        fakes.count(ledger, engine);
       }
     },
     async close() {
@@ -217,28 +231,4 @@ export async function launchRig(
       rmSync(root, { recursive: true, force: true });
     },
   };
-}
-
-/** The fake Copilot's model calls, from its log: one per step, each with the session's whole prompt. */
-function copilotCalls(log: string) {
-  if (!existsSync(log)) {
-    return [];
-  }
-  return readFileSync(log, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map(
-      (line) =>
-        JSON.parse(line) as {
-          sessionId: string;
-          prompt: string;
-          system: string;
-          tools: string;
-          history: string;
-          loop: string;
-          step: number;
-          premium: number;
-          output: number;
-        }
-    );
 }

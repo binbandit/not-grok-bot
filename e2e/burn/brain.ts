@@ -206,6 +206,22 @@ export function decide({ latest, step, lastOutput }: BrainInput): BrainReply {
   if (latest.includes("price of the kettle")) {
     return browse(step, lastOutput);
   }
+  if (latest.toLowerCase().includes("pick a drink twice")) {
+    return step < 2
+      ? {
+          tool: "ask_user",
+          args: { question: "Which one?", options: ["Tea", "Coffee"] },
+        }
+      : { text: "I'll wait for your pick." };
+  }
+  if (latest.toLowerCase().includes("pick a drink")) {
+    return step === 0
+      ? {
+          tool: "ask_user",
+          args: { question: "Which one?", options: ["Tea", "Coffee"] },
+        }
+      : { text: "I'll wait for your pick." };
+  }
   const chat = CHAT_TURN.exec(latest);
   if (chat?.groups) {
     return { text: answer(Number(chat.groups.n)) };
