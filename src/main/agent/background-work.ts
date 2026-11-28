@@ -99,13 +99,16 @@ export function heldNote(name: string, hold: BackgroundHold) {
 export const WAITED_NOTE =
   "[Your plan ran out partway through this, so it waited until the plan was back. Your messages and tool results above show how far you got. Check where things stand, then carry on without redoing finished steps.]";
 
+/** A trigger with the note that the turn waited for its plan partway, once. */
+export const withWaitedNote = (trigger: string | null) =>
+  trigger?.includes(WAITED_NOTE)
+    ? trigger
+    : trigger
+      ? `${trigger}\n\n${WAITED_NOTE}`
+      : WAITED_NOTE;
+
 /** A turn its plan cut off partway, ready to run again once it's back. The note goes on once. */
-export function waitedMidway(job: LoggedJob): LoggedJob {
-  if (job.trigger?.includes(WAITED_NOTE)) {
-    return job;
-  }
-  return {
-    ...job,
-    trigger: job.trigger ? `${job.trigger}\n\n${WAITED_NOTE}` : WAITED_NOTE,
-  };
-}
+export const waitedMidway = (job: LoggedJob): LoggedJob => ({
+  ...job,
+  trigger: withWaitedNote(job.trigger),
+});

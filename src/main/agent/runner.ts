@@ -1,8 +1,10 @@
+import { isAcknowledgement } from "@/agent/acknowledgements";
 import {
   heldNote,
   humanStepped,
   isBackgroundJob,
   waitedMidway,
+  withWaitedNote,
 } from "@/agent/background-work";
 import type { Engine, TurnPart, TurnRequest } from "@/agent/engines/types";
 import { historyLines } from "@/agent/history";
@@ -30,8 +32,8 @@ import { createTools } from "@/agent/tools";
 import type { Job, LoggedJob } from "@/agent/turns";
 import {
   answerTrigger,
-  coveredBy,
   createTurnLog,
+  foldInto,
   scopeHistory,
 } from "@/agent/turns";
 import type { Chat } from "@/chat";
@@ -169,6 +171,8 @@ export function createRunner(services: Services) {
       controller: AbortController;
       /** The outside caller's message this turn answers, if any. */
       messageId?: string;
+      /** The queued job this turn runs; delegated turns have none. */
+      job?: LoggedJob;
     }
   >();
   /** Messages an outside caller (an `ngb ask`) is still waiting on the answer to. */
@@ -307,12 +311,16 @@ export function createRunner(services: Services) {
       thread?.anchor
     );
     const reading = { userName: settings.userName, group: groupWith !== null };
+    // Retired task bots' reports still say who sent them.
+    const names = {
+      get: (id: string) => byId.get(id) ?? store.formerBots.get(id),
+    };
     const lines = [
       ...(window.older ? [OLDER_LINE] : []),
       ...historyLines(
         scopeHistory(window.items, job?.messageId, answeredByOthers(bot.id)),
         bot,
-        byId,
+        names,
         reading
       ),
     ];
@@ -339,7 +347,7 @@ export function createRunner(services: Services) {
       threads.set(key, {
         anchor: window.items[0]?.id,
         lines: [...history, noteLine(++notes, note)],
-        produced: historyLines(produced, bot, byId, reading).map(
+        produced: historyLines(produced, bot, names, reading).map(
           (line) => line.id
         ),
         by: { provider, model },
@@ -370,6 +378,9 @@ export function createRunner(services: Services) {
 
     const workspaceDir = services.workspaceFor(bot).root;
     const skills = store.skills.all();
+    const memories = store.memories
+      .all()
+      .filter((memory) => memory.botId === bot.id);
     // Each role gets only the tools it uses: every definition rides along with every model call.
     const tools = toolsForRole(
       {
@@ -383,7 +394,7 @@ export function createRunner(services: Services) {
         bot,
         bot.projectId ? store.projects.get(bot.projectId) : undefined
       ),
-      { skills: skills.length }
+      { skills: skills.length, memories: memories.length }
     );
     const request: TurnRequest = {
       model,
@@ -392,9 +403,7 @@ export function createRunner(services: Services) {
         bot,
         teammates: teammatesOf(bot, bots),
         groupWith,
-        memories: store.memories
-          .all()
-          .filter((memory) => memory.botId === bot.id),
+        memories,
         routines: store.routines
           .all()
           .filter((routine) => routine.botId === bot.id),
@@ -417,7 +426,8 @@ export function createRunner(services: Services) {
             () => pausable.abort(PAUSED)
           )
         : tools,
-      endsTurn: ["ask_user", "nothing_to_report"],
+      // A task bot's report is its last word on the work; the chief takes it from there.
+      endsTurn: ["ask_user", "nothing_to_report", "report_to_chief"],
       maxSteps: MAX_STEPS,
       cwd: workspaceDir,
       signal,
@@ -559,7 +569,9 @@ export function createRunner(services: Services) {
     /** Whether the asking turn is background work, which theirs is part of. */
     background: boolean
   ): Promise<Delegated> {
-    if (chain.length > MAX_DELEGATION_DEPTH) {
+    // Thanks need no answer: they're delivered, and nobody spends a turn on them.
+    const thanks = isAcknowledgement(message);
+    if (chain.length > MAX_DELEGATION_DEPTH && !thanks) {
       return Promise.resolve({
         status: "refused",
         note: `${to.name} is busy with a chain of hand-offs. Finish this yourself or ask the human.`,
@@ -577,18 +589,30 @@ export function createRunner(services: Services) {
     // Between a project's bots, messages are their business, not the human's.
     chat.post(
       { kind: "bot", conversationId, botId: from.id, text: message },
-      { silent: to.projectId !== undefined }
+      { silent: to.projectId !== undefined || thanks }
     );
-    /** Queues the message for a turn of their own later, with `note` for the sender. */
-    const queueIt = (note: string): Delegated => {
-      enqueue({
+    if (thanks) {
+      return Promise.resolve({
+        status: "delivered",
+        note: `Delivered. ${to.name} doesn't need to answer that, so they weren't interrupted.`,
+      });
+    }
+    /**
+     * Queues the message for a turn of their own later, with `note` for the
+     * sender. A turn its plan cut off `partway` carries on from where it got.
+     */
+    const queueIt = (note: string, partway = false): Delegated => {
+      const later: Job = {
         botId: to.id,
         conversationId,
         kind: "message",
         trigger: `[${from.name} sent you the message above while you were busy. If what you've done since already answers it, end your turn without replying. Otherwise handle it now and send ${from.name} your answer with message_bot.]`,
         hops: 0,
         background,
-      });
+      };
+      enqueue(
+        partway ? { ...later, trigger: withWaitedNote(later.trigger) } : later
+      );
       return { status: "queued", note };
     };
     // One bot never runs twice at once (two runs would trip over the same files and
@@ -646,7 +670,8 @@ export function createRunner(services: Services) {
         return queueIt(
           hold
             ? heldNote(to.name, hold)
-            : `${to.name} couldn't take it right now. Your message is queued and they'll message you back if it still needs an answer.`
+            : `${to.name} couldn't take it right now. Your message is queued and they'll message you back if it still needs an answer.`,
+          waiting.partway
         );
       })
       .finally(() => {
@@ -677,6 +702,7 @@ export function createRunner(services: Services) {
       conversationId: job.conversationId,
       controller,
       messageId: job.messageId,
+      job,
     });
     log.start(job.id);
     const startedAt = Date.now();
@@ -692,7 +718,8 @@ export function createRunner(services: Services) {
       [],
       check?.run,
       bot.projectId !== undefined &&
-        (job.kind === "wake" || job.kind === "message"),
+        (job.kind === "wake" || job.kind === "message") &&
+        !job.withHuman,
       controller,
       job,
       isBackgroundJob(job)
@@ -821,19 +848,59 @@ export function createRunner(services: Services) {
     return logged;
   }
 
-  /** Queues a job and returns the one that will handle it (a pending turn may already cover it). */
-  function enqueue(job: Job): LoggedJob {
-    return coveredBy(queues.get(job.botId) ?? [], job) ?? queueUp(log.add(job));
+  /**
+   * Where a new job goes in its bot's line: folded into a turn already
+   * running or waiting that will see it anyway (see foldInto), or queued.
+   */
+  const fold = (job: Job) =>
+    foldInto(queues.get(job.botId) ?? [], job, {
+      running: running.get(job.botId)?.job,
+      parked: (id) => parkedUntil.has(id),
+    });
+
+  /**
+   * Puts a job in its bot's line, or folds it into the turn that will handle
+   * it, and returns that turn. `logged` is a job already written down (one
+   * the last session left), which goes once it has folded into another.
+   */
+  function place(job: Job, logged?: LoggedJob): LoggedJob {
+    const folded = fold(job);
+    if (!folded) {
+      return queueUp(logged ?? log.add(job));
+    }
+    if (folded.as !== folded.into) {
+      const queue = queues.get(job.botId) ?? [];
+      queues.set(
+        job.botId,
+        queue.map((queued) => (queued === folded.into ? folded.as : queued))
+      );
+      log.update(folded.as);
+    }
+    if (logged) {
+      log.finish(logged.id);
+    }
+    return folded.as;
   }
+
+  /** Queues a job and returns the one that will handle it (a pending turn may already cover it). */
+  const enqueue = (job: Job) => place(job);
 
   /** Messages that other queued turns of a bot will answer, so its current turn leaves them be. */
   const answeredByOthers = (botId: string) =>
     new Set(queues.get(botId)?.flatMap((queued) => queued.messageId ?? []));
 
-  /** The trigger for a turn picked back up after the app closed partway through it. */
-  function resumeTrigger(job: Job) {
+  /**
+   * The trigger for a turn picked back up after the app closed partway
+   * through it. `answering` are the teammates picking up an answer to this
+   * bot's message_bot, so it waits for those instead of asking again.
+   */
+  function resumeTrigger(job: Job, answering: readonly Bot[] = []) {
     if (job.repliesTo === undefined) {
-      return job.trigger ? `${job.trigger}\n\n${RESUME_NOTE}` : RESUME_NOTE;
+      const pending =
+        answering.length > 0
+          ? `\n\n[${answering.map((teammate) => teammate.name).join(" and ")} ${answering.length === 1 ? "is" : "are"} still on what you asked and will message you the answer. Don't ask again.]`
+          : "";
+      return `${job.trigger ? `${job.trigger}\n\n` : ""}${RESUME_NOTE}${pending}`;
     }
     // Whoever handed this over stopped waiting when the app closed.
     const waiting = store.bots.get(job.repliesTo);
@@ -925,6 +992,10 @@ export function createRunner(services: Services) {
     const members = conversation.botIds
       .flatMap((id) => store.bots.get(id) ?? [])
       .filter((member) => member.id !== bot.id);
+    // "Thanks @Researcher" hands nobody the floor.
+    if (isAcknowledgement(reply)) {
+      return;
+    }
     for (const mentioned of findMentions(reply, members)) {
       enqueue({
         botId: mentioned.id,
@@ -1062,13 +1133,7 @@ export function createRunner(services: Services) {
     resumeUnfinished() {
       // Each job leaves the log only once what becomes of it is settled, so a
       // crash partway through this picks up the rest next time.
-      const restore = (job: LoggedJob) => {
-        if (coveredBy(queues.get(job.botId) ?? [], job)) {
-          log.finish(job.id);
-        } else {
-          queueUp(job);
-        }
-      };
+      const restore = (job: LoggedJob) => place(job, job);
       for (const { job, started } of leftOver) {
         const bot = store.bots.get(job.botId);
         if (!(bot && store.conversations.get(job.conversationId))) {
@@ -1092,7 +1157,16 @@ export function createRunner(services: Services) {
           log.finish(job.id);
           continue;
         }
-        const resumed = { ...job, resumed: true, trigger: resumeTrigger(job) };
+        const answering = leftOver.flatMap(({ job: other, started: going }) =>
+          going && other.repliesTo === job.botId && !other.resumed
+            ? (store.bots.get(other.botId) ?? [])
+            : []
+        );
+        const resumed = {
+          ...job,
+          resumed: true,
+          trigger: resumeTrigger(job, answering),
+        };
         log.requeue(resumed);
         restore(resumed);
       }

@@ -113,3 +113,13 @@ describe("toolsForRole", () => {
     });
   });
 });
+
+test("recall comes only once a bot remembers more than its prompt shows", () => {
+  const tools = named("recall");
+  expect(
+    Object.keys(toolsForRole(tools, "assistant", { skills: 0, memories: 30 }))
+  ).toEqual([]);
+  expect(
+    Object.keys(toolsForRole(tools, "assistant", { skills: 0, memories: 31 }))
+  ).toEqual(["recall"]);
+});

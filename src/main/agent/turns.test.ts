@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
+import { isBackgroundJob } from "@/agent/background-work";
 import {
   answerTrigger,
-  coveredBy,
   createTurnLog,
+  foldInto,
   scopeHistory,
 } from "@/agent/turns";
 import type { Item } from "@/shared/types";
@@ -60,27 +61,99 @@ test("a crash while restoring loses nothing: each job stays until it's settled",
   expect(after.entries()).toEqual([]);
 });
 
-test("a pending turn covers a new one for the same chat, and a routine's pending run its next", () => {
+test("a routine's waiting or running run covers its next one", () => {
   const store = openStore(":memory:", () => undefined);
   const log = createTurnLog(store);
   const routine = (routineId: string) =>
     ({ ...job("dm:bot"), kind: "routine", routineId }) as const;
-  const queue = [
-    log.add(job("a")),
-    log.add(routine("ci")),
-    log.add({ ...job("b"), kind: "wake" }),
-  ];
+  const ci = log.add(routine("ci"));
+  const queue = [log.add(job("a")), ci];
+  expect(foldInto(queue, routine("ci"))).toEqual({ into: ci, as: ci });
+  expect(foldInto(queue, routine("deps"))).toBeUndefined();
+  // A run that takes longer than its schedule doesn't get a second one queued behind it.
+  const runningNow = log.add(routine("deps"));
+  expect(foldInto([], routine("deps"), { running: runningNow })?.into).toBe(
+    runningNow
+  );
+});
 
-  expect(coveredBy(queue, { ...job("a"), kind: "mention" })).toBe(queue[0]);
-  expect(coveredBy(queue, routine("ci"))).toBe(queue[1]);
-  // Another routine, another chat, or an assignment each need a turn of their own.
-  expect(coveredBy(queue, routine("deps"))).toBeUndefined();
-  expect(coveredBy(queue, job("c"))).toBeUndefined();
-  expect(coveredBy(queue, { ...job("b"), kind: "wake" })).toBeUndefined();
-  // Outside callers' messages never share a turn, in either direction.
+test("reports, messages and the human's lines fold into the turn already waiting in that chat", () => {
+  const store = openStore(":memory:", () => undefined);
+  const log = createTurnLog(store);
+  const report = (name: string) =>
+    ({
+      ...job("dm:chief"),
+      kind: "wake",
+      trigger: `[Task bot ${name} reported "done" (above).]`,
+    }) as const;
+  const waiting = log.add(report("a"));
+
+  // A second report joins the first: one turn reads both.
+  const folded = foldInto([waiting], report("b"));
+  expect(folded?.into).toBe(waiting);
+  expect(folded?.as).toMatchObject({
+    id: waiting.id,
+    kind: "wake",
+    trigger: `[Task bot a reported "done" (above).]\n\n[Task bot b reported "done" (above).]`,
+  });
+  // The same report twice is said once.
+  expect(foldInto([waiting], report("a"))?.as.trigger).toBe(waiting.trigger);
+
+  // The human's message joins it too, and then it's theirs: not background, not silent.
+  const theirs = foldInto([waiting], job("dm:chief"))?.as;
+  expect(theirs).toMatchObject({ kind: "wake", withHuman: true });
+  expect(isBackgroundJob(theirs ?? waiting)).toBe(false);
+  // A teammate's message folds into the human's turn, which stays theirs.
+  const human = log.add(job("dm:chief"));
+  expect(
+    foldInto([human], {
+      ...job("dm:chief"),
+      kind: "message",
+      background: true,
+      trigger: "[Researcher sent you the message above while you were busy.]",
+    })?.as
+  ).toMatchObject({ kind: "user", background: false });
+
+  // Another chat, or an intro, each need a turn of their own.
+  expect(foldInto([waiting], job("dm:other"))).toBeUndefined();
+  expect(
+    foldInto([log.add({ ...job("dm:chief"), kind: "intro" })], job("dm:chief"))
+  ).toBeUndefined();
+});
+
+test("the human's message never waits with a turn held for its plan; background work does", () => {
+  const store = openStore(":memory:", () => undefined);
+  const log = createTurnLog(store);
+  const held = log.add({ ...job("dm:bot"), kind: "wake", trigger: "[One]" });
+  const parked = (id: string) => id === held.id;
+  expect(foldInto([held], job("dm:bot"), { parked })).toBeUndefined();
+  expect(
+    foldInto(
+      [held],
+      { ...job("dm:bot"), kind: "wake", trigger: "[Two]" },
+      {
+        parked,
+      }
+    )?.as.trigger
+  ).toBe("[One]\n\n[Two]");
+});
+
+test("outside callers' messages never share a turn, in either direction", () => {
+  const store = openStore(":memory:", () => undefined);
+  const log = createTurnLog(store);
   const asked = log.add({ ...job("a"), messageId: "m1" });
-  expect(coveredBy([asked], { ...job("a"), messageId: "m2" })).toBeUndefined();
-  expect(coveredBy([asked], job("a"))).toBeUndefined();
+  expect(foldInto([asked], { ...job("a"), messageId: "m2" })).toBeUndefined();
+  expect(foldInto([asked], job("a"))).toBeUndefined();
+});
+
+test("a waiting job can be rewritten without losing whether it started", () => {
+  const store = openStore(":memory:", () => undefined);
+  const log = createTurnLog(store);
+  const cut = log.add(job("a"), { started: true });
+  log.update({ ...cut, trigger: "[More]" });
+  expect(log.entries()).toEqual([
+    { job: { ...cut, trigger: "[More]" }, started: true },
+  ]);
 });
 
 test("each caller's turn reads up to its own message, and leaves others' to their turns", () => {

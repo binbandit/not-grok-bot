@@ -1,5 +1,6 @@
 import type { JSONSchema7, ToolSet } from "ai";
 import { asSchema, jsonSchema } from "ai";
+import { PROMPT_LIMITS } from "@/agent/instructions";
 import type { Bot, Project } from "@/shared/types";
 
 // Every tool definition rides along with every model call a bot makes, so
@@ -39,6 +40,7 @@ const LEFT_OUT: Record<ToolRole, readonly string[]> = {
     "create_routine",
     "delete_routine",
     "remember",
+    "recall",
     "save_skill",
     "ask_user",
     "send_file",
@@ -50,15 +52,21 @@ const LEFT_OUT: Record<ToolRole, readonly string[]> = {
   modder: ["create_routine", "delete_routine", "request_takeover"],
 };
 
-/** A bot's tools for its role, with `read_skill` only once there are skills to read. */
+/**
+ * A bot's tools for its role, with `read_skill` only once there are skills to
+ * read and `recall` only once it remembers more than its prompt shows.
+ */
 export function toolsForRole(
   tools: ToolSet,
   role: ToolRole,
-  { skills }: { skills: number }
+  { skills, memories = 0 }: { skills: number; memories?: number }
 ): ToolSet {
   const leftOut = new Set(LEFT_OUT[role]);
   if (skills === 0) {
     leftOut.add("read_skill");
+  }
+  if (memories <= PROMPT_LIMITS.memories) {
+    leftOut.add("recall");
   }
   // Kept in the order they came: tool definitions open the cached prefix of every call.
   return Object.fromEntries(

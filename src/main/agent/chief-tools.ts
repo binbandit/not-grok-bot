@@ -1,6 +1,7 @@
 import type { ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
+import { PROMPT_LIMITS } from "@/agent/instructions";
 import type { Run } from "@/agent/tools";
 import { shortSha } from "@/auto-merge";
 import { describeBacklogItem, parseBacklog } from "@/backlog";
@@ -466,10 +467,12 @@ export function createChiefTools(
     }),
 
     save_repo_notes: tool({
-      description:
-        "Replace the repo notes every task bot reads: how to build, test, lint and typecheck, the layout, conventions, gotchas. Pass the whole notes; what you leave out is dropped.",
+      description: `Replace the repo notes every task bot reads on every step: how to build, test, lint and typecheck, the layout, conventions, gotchas. Pass the whole notes (what you leave out is dropped), under ${PROMPT_LIMITS.repoNotes} characters: point to the repo's own docs for the rest.`,
       inputSchema: z.object({ notes: z.string() }),
       execute: ({ notes }) => {
+        if (notes.trim().length > PROMPT_LIMITS.repoNotes) {
+          return `Not saved: that's ${notes.trim().length} characters. Keep the notes under ${PROMPT_LIMITS.repoNotes}: what a task bot needs on every task, with pointers to files for the rest.`;
+        }
         services.projects.patchProject(project.id, () => ({
           notes: notes.trim(),
         }));

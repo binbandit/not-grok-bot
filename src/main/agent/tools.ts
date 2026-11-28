@@ -4,18 +4,20 @@ import type { ToolSet } from "ai";
 import { tool } from "ai";
 import { Cron } from "croner";
 import { z } from "zod";
+import { isAcknowledgement } from "@/agent/acknowledgements";
+import { placeFor } from "@/agent/approvals";
 import { waitFor } from "@/agent/waiters";
 import { formatSnapshot } from "@/computer/page-script";
 import { redact } from "@/redact";
 import { watchCommands, watchProblem } from "@/routine-watch";
 import type { Services } from "@/services";
-import { commandRuleFor } from "@/shared/approval-rules";
+import { commandRuleFor, readsOnly } from "@/shared/approval-rules";
 import type { Bot, EventIcon } from "@/shared/types";
 
-/** How a message to a teammate went: answered, or (with a note for the sender) queued or refused. */
+/** How a message to a teammate went: answered, or (with a note for the sender) queued, delivered without a reply, or refused. */
 export type Delegated =
   | { status: "replied"; reply: string }
-  | { status: "queued" | "refused"; note: string };
+  | { status: "queued" | "delivered" | "refused"; note: string };
 
 export type Run = {
   bot: Bot;
@@ -40,6 +42,14 @@ const TAKEOVER_TTL_MS = 15 * 60_000;
 const FILE_READ_LIMIT = 24_000;
 /** A command's output the model sees; the rest of the middle is cut. */
 const COMMAND_OUTPUT_LIMIT = 12_000;
+/**
+ * Several files or commands in one call save a model call each, but their
+ * results stay in context all the same, so a batch shares about twice one
+ * result's room, with a floor so each still says something useful.
+ */
+const BATCH = 10;
+const batchShare = (limit: number, count: number, floor: number) =>
+  count === 1 ? limit : Math.min(limit, Math.max(floor, (limit * 2) / count));
 /** Entries a folder listing shows before it says how many more there are. */
 const LIST_LIMIT = 300;
 
@@ -52,6 +62,9 @@ const hostOf = (url: string) => {
 };
 
 const OPTION_LETTER = /^\s*\(?[A-Ja-j1-9]\s*[).:\]-]\s+/u;
+const NOT_LETTERS = /[^\p{L}\p{N}]+/u;
+/** Memories one recall returns, newest first. */
+const RECALL_LIMIT = 20;
 const LEADING_AT = /^@/u;
 
 /** Models sometimes letter their own options ("A) Vegetarian"); the card already does. */
@@ -224,6 +237,24 @@ export function createTools(services: Services, run: Run): ToolSet {
       : workspace;
   const shown = (absolute: string) => relative(workspace.root, absolute) || ".";
 
+  /** A file's text from `from` as read_file shows it, up to `limit` characters. */
+  const readFile = async (path: string, from: number, limit: number) => {
+    const file = await readable(path).read(path);
+    if (file.kind === "text") {
+      const part = readLines(file.text, from, limit);
+      const rest =
+        part.last < part.total
+          ? `\n…(lines ${part.first}-${part.last} of ${part.total}; read_file with from_line ${part.last + 1} for more)`
+          : "";
+      return file.truncated && !rest
+        ? `${part.text}\n…(the file is larger; only its start was read)`
+        : `${part.text}${rest}`;
+    }
+    return file.kind === "image"
+      ? `${path} is an image (${file.mediaType}).`
+      : `${path} is a binary file.`;
+  };
+
   const files: ToolSet = {
     list_files: tool({
       description:
@@ -247,31 +278,39 @@ export function createTools(services: Services, run: Run): ToolSet {
     }),
     read_file: tool({
       description:
-        "Read a text file from your workspace (or an absolute path the human attached). A long file comes in parts.",
+        "Read a text file from your workspace (or an absolute path the human attached). Read several at once with more_paths. A long file comes in parts.",
       inputSchema: z.object({
         path: z.string(),
+        more_paths: z
+          .array(z.string())
+          .max(BATCH - 1)
+          .optional()
+          .describe("More files to read in the same call"),
         from_line: z
           .number()
           .int()
           .min(1)
           .optional()
-          .describe("Where to start, for the next part of a long file"),
+          .describe("Where to start in path, for the next part of a long file"),
       }),
-      execute: async ({ path, from_line = 1 }) => {
-        const file = await readable(path).read(path);
-        if (file.kind === "text") {
-          const part = readLines(file.text, from_line, FILE_READ_LIMIT);
-          const rest =
-            part.last < part.total
-              ? `\n…(lines ${part.first}-${part.last} of ${part.total}; read_file with from_line ${part.last + 1} for more)`
-              : "";
-          return file.truncated && !rest
-            ? `${part.text}\n…(the file is larger; only its start was read)`
-            : `${part.text}${rest}`;
+      execute: async ({ path, more_paths = [], from_line = 1 }) => {
+        const paths = [path, ...more_paths];
+        const limit = batchShare(FILE_READ_LIMIT, paths.length, 6000);
+        if (paths.length === 1) {
+          return readFile(path, from_line, limit);
         }
-        return file.kind === "image"
-          ? `${path} is an image (${file.mediaType}).`
-          : `${path} is a binary file.`;
+        // One file that can't be read doesn't spoil the rest.
+        const parts = await Promise.all(
+          paths.map((each, i) =>
+            readFile(each, i === 0 ? from_line : 1, limit).catch(
+              (error: unknown) =>
+                `Couldn't read it: ${error instanceof Error ? error.message : String(error)}`
+            )
+          )
+        );
+        return paths
+          .map((each, i) => `=== ${each} ===\n${parts[i]}`)
+          .join("\n\n");
       },
     }),
     write_file: tool({
@@ -289,22 +328,44 @@ export function createTools(services: Services, run: Run): ToolSet {
     }),
     edit_file: tool({
       description:
-        "Replace one exact snippet in a text file. old_text must appear exactly once; include enough surrounding lines to make it unique.",
+        "Replace an exact snippet in a text file. old_text must appear exactly once; include enough surrounding lines to make it unique. More edits to the same file go in more_edits, applied in order.",
       inputSchema: z.object({
         path: z.string(),
         old_text: z.string(),
         new_text: z.string(),
+        more_edits: z
+          .array(z.object({ old_text: z.string(), new_text: z.string() }))
+          .max(BATCH - 1)
+          .optional(),
       }),
-      execute: async ({ path, old_text, new_text }) => {
-        const result = await workspace.edit(path, old_text, new_text);
-        if (!result.ok) {
-          return result.reason;
+      execute: async ({ path, old_text, new_text, more_edits = [] }) => {
+        const edits = [{ old_text, new_text }, ...more_edits];
+        let edited: { path: string; draft?: boolean } | null = null;
+        let failure = "";
+        for (const [index, edit] of edits.entries()) {
+          // biome-ignore lint/performance/noAwaitInLoops: each edit applies to what the one before left.
+          const result = await workspace.edit(
+            path,
+            edit.old_text,
+            edit.new_text
+          );
+          if (!result.ok) {
+            failure =
+              edits.length === 1
+                ? result.reason
+                : `Edit ${index + 1} of ${edits.length} didn't apply: ${result.reason}${index > 0 ? ` The ${index === 1 ? "first is" : `first ${index} are`} in.` : ""}`;
+            break;
+          }
+          edited = result.file;
+        }
+        if (!edited) {
+          return failure;
         }
         event(
           "file",
-          `${result.file.draft ? "Drafted" : "Edited"} ${shown(result.file.path)}`
+          `${edited.draft ? "Drafted" : "Edited"} ${shown(edited.path)}`
         );
-        return `Edited ${shown(result.file.path)}.${result.file.draft ? DRAFT_NOTE : ""}`;
+        return `${failure || `Edited ${shown(edited.path)}.`}${edited.draft ? DRAFT_NOTE : ""}`;
       },
     }),
     send_file: tool({
@@ -318,45 +379,89 @@ export function createTools(services: Services, run: Run): ToolSet {
     }),
   };
 
+  /** Runs one command once it's approved, as run_command shows it. */
+  const runOne = async (command: string, limit: number, timeoutMs: number) => {
+    const allowed = await services.approvals.request({
+      botId: bot.id,
+      conversationId,
+      signal,
+      tool: "run_command",
+      title: "run a command",
+      detail: command,
+      rule: commandRuleFor(command),
+      cwd: workspace.root,
+    });
+    if (!allowed) {
+      return {
+        ok: false,
+        denied: true,
+        output:
+          "The human did not approve this command. Don't retry it; find another way or ask them.",
+      };
+    }
+    // A rule allows without waiting, so a Stop that came first is checked here.
+    signal.throwIfAborted();
+    // The chat keeps this line, so it shows the command with credentials masked.
+    const masked = redact(command);
+    event(
+      "terminal",
+      `Ran ${masked.length > 60 ? `${masked.slice(0, 57)}…` : masked}`
+    );
+    const result = await services.terminal.run(bot.id, command, {
+      cwd: workspace.root,
+      timeoutMs,
+      signal,
+    });
+    const status = result.timedOut
+      ? "timed out"
+      : `exit code ${result.exitCode}`;
+    return {
+      ok: !result.timedOut && result.exitCode === 0,
+      denied: false,
+      output: `${clipMiddle(result.output.trim() || "(no output)", limit)}\n[${status}]`,
+    };
+  };
+
   const human: ToolSet = {
     run_command: tool({
       description:
-        "Run one zsh command on the human's Mac, in your workspace folder. Returns its output (the middle of a long one is cut) and exit code. One command per call, never chained with && or ;, so the human's \"Always allow\" rules apply.",
+        "Run a zsh command on the human's Mac, in your workspace folder. Returns its output (the middle of a long one is cut) and exit code. One command per string, never chained with && or ;, so the human's \"Always allow\" rules apply. Put the commands that come next in more_commands to run them in the same call: each is approved on its own, and after one fails only read-only ones still run.",
       inputSchema: z.object({
         command: z.string(),
+        more_commands: z
+          .array(z.string())
+          .max(BATCH - 1)
+          .optional()
+          .describe("Commands to run after it, in order, one per string"),
         timeout_seconds: z.number().int().min(1).max(600).optional(),
       }),
-      execute: async ({ command, timeout_seconds }) => {
-        const allowed = await services.approvals.request({
-          botId: bot.id,
-          conversationId,
-          signal,
-          tool: "run_command",
-          title: "run a command",
-          detail: command,
-          rule: commandRuleFor(command),
-          cwd: workspace.root,
-        });
-        if (!allowed) {
-          return "The human did not approve this command. Don't retry it; find another way or ask them.";
+      execute: async ({ command, more_commands = [], timeout_seconds }) => {
+        const commands = [command, ...more_commands];
+        const limit = batchShare(COMMAND_OUTPUT_LIMIT, commands.length, 3000);
+        const timeoutMs = (timeout_seconds ?? 0) * 1000 || COMMAND_TIMEOUT_MS;
+        if (commands.length === 1) {
+          const ran = await runOne(command, limit, timeoutMs);
+          return ran.output;
         }
-        // A rule allows without waiting, so a Stop that came first is checked here.
-        signal.throwIfAborted();
-        // The chat keeps this line, so it shows the command with credentials masked.
-        const masked = redact(command);
-        event(
-          "terminal",
-          `Ran ${masked.length > 60 ? `${masked.slice(0, 57)}…` : masked}`
-        );
-        const result = await services.terminal.run(bot.id, command, {
-          cwd: workspace.root,
-          timeoutMs: (timeout_seconds ?? 0) * 1000 || COMMAND_TIMEOUT_MS,
-          signal,
-        });
-        const status = result.timedOut
-          ? "timed out"
-          : `exit code ${result.exitCode}`;
-        return `${clipMiddle(result.output.trim() || "(no output)", COMMAND_OUTPUT_LIMIT)}\n[${status}]`;
+        const results: string[] = [];
+        let failed = false;
+        for (const each of commands) {
+          // Once one fails, what came after it may count on it: only looking is still safe.
+          if (failed && !readsOnly(each, placeFor(workspace.root))) {
+            results.push(
+              `$ ${redact(each)}\n(not run: an earlier command failed)`
+            );
+            continue;
+          }
+          // biome-ignore lint/performance/noAwaitInLoops: commands run in order, each approved on its own.
+          const ran = await runOne(each, limit, timeoutMs);
+          results.push(`$ ${redact(each)}\n${ran.output}`);
+          if (ran.denied) {
+            break;
+          }
+          failed ||= !ran.ok;
+        }
+        return results.join("\n\n");
       },
     }),
     ask_user: tool({
@@ -507,7 +612,11 @@ export function createTools(services: Services, run: Run): ToolSet {
               candidate.name.toLowerCase() === name.toLowerCase()
           );
         if (!routine) {
-          return `You have no routine named "${name}".`;
+          const names = store.routines
+            .all()
+            .filter((candidate) => candidate.botId === bot.id)
+            .map((candidate) => `"${candidate.name}"`);
+          return `You have no routine named "${name}". Yours: ${names.join(", ") || "none"}.`;
         }
         store.routines.delete(routine.id);
         services.syncRoutines();
@@ -516,15 +625,38 @@ export function createTools(services: Services, run: Run): ToolSet {
       },
     }),
     read_skill: tool({
-      description: "Load a saved skill's step-by-step instructions.",
+      description:
+        "Load a saved skill's step-by-step instructions. A name that doesn't match lists every skill.",
       inputSchema: z.object({ name: z.string() }),
       execute: ({ name }) => {
-        const skill = store.skills
+        const skills = store.skills.all();
+        const skill = skills.find(
+          (candidate) => candidate.name.toLowerCase() === name.toLowerCase()
+        );
+        return (
+          skill?.body ??
+          `No skill named "${name}". Skills:\n${skills.map((each) => `- ${each.name}: ${each.description}`).join("\n")}`
+        );
+      },
+    }),
+    recall: tool({
+      description:
+        "Search your older memories (the newest are already in your instructions) for any of these words.",
+      inputSchema: z.object({ words: z.string() }),
+      execute: ({ words }) => {
+        const wanted = words.toLowerCase().split(NOT_LETTERS).filter(Boolean);
+        const found = store.memories
           .all()
-          .find(
-            (candidate) => candidate.name.toLowerCase() === name.toLowerCase()
-          );
-        return skill ? skill.body : `No skill named "${name}".`;
+          .filter(
+            (saved) =>
+              saved.botId === bot.id &&
+              wanted.some((each) => saved.text.toLowerCase().includes(each))
+          )
+          .toSorted((a, b) => b.createdAt - a.createdAt)
+          .slice(0, RECALL_LIMIT);
+        return found.length > 0
+          ? found.map((saved) => `- ${saved.text}`).join("\n")
+          : "Nothing in your memories matches.";
       },
     }),
     save_skill: tool({
@@ -583,8 +715,8 @@ export function createTools(services: Services, run: Run): ToolSet {
           detail: message,
           targetBotId: target.id,
         });
-        // A task bot messaging its chief has reported, so its turn's end isn't relayed again.
-        if (bot.task?.chiefId === target.id) {
+        // A task bot messaging its chief has reported, so its turn's end isn't relayed again. Thanks aren't a report.
+        if (bot.task?.chiefId === target.id && !isAcknowledgement(message)) {
           run.markReported();
         }
         const result = await run.delegate(target, message);

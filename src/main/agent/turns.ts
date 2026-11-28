@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isBackgroundJob } from "@/agent/background-work";
 import type { Item } from "@/shared/types";
 import type { Store } from "@/store";
 
@@ -35,6 +36,11 @@ export type Job = {
    */
   repliesTo?: string;
   /**
+   * Set when the human's message folded into a turn the app started (see
+   * foldInto): the turn answers them too, so it speaks up like theirs would.
+   */
+  withHuman?: boolean;
+  /**
    * The message an outside caller (an `ngb ask`) is waiting on the answer to.
    * Its turn is its own: it never merges with another, and answers only that.
    */
@@ -45,30 +51,86 @@ export type LoggedJob = Job & { id: string };
 
 type Entry = { job: LoggedJob; started: boolean };
 
+/** Kinds of turn that read a chat as it is when they start, so one can stand in for several. */
+const FOLDING_KINDS: ReadonlySet<Job["kind"]> = new Set([
+  "user",
+  "mention",
+  "wake",
+  "message",
+]);
+
+const folds = (job: Job) =>
+  FOLDING_KINDS.has(job.kind) && job.messageId === undefined;
+
+/** Whether the human is in on a turn: their message, or replies to it in a group. */
+const humanFacing = (job: Job) => job.kind === "user" || job.kind === "mention";
+const withHuman = (job: Job) => humanFacing(job) || job.withHuman === true;
+
+/** A waiting turn that also takes on `job`: its trigger goes under the turn's own. */
+function absorb(into: LoggedJob, job: Job): LoggedJob {
+  const trigger =
+    into.trigger && job.trigger && !into.trigger.includes(job.trigger)
+      ? `${into.trigger}\n\n${job.trigger}`
+      : (into.trigger ?? job.trigger);
+  // An assignment or report stays one, so a task bot's turn still reaches its chief.
+  const kind =
+    into.kind === "wake" || job.kind === "wake"
+      ? "wake"
+      : ([into, job].find(humanFacing)?.kind ?? into.kind);
+  const human = withHuman(into) || withHuman(job);
+  return {
+    ...into,
+    kind,
+    trigger,
+    hops: Math.min(into.hops, job.hops),
+    // Once the human is in on it, it isn't background work and it isn't silent.
+    background:
+      isBackgroundJob(into) && isBackgroundJob(job) ? into.background : false,
+    ...(human && kind !== "user" && kind !== "mention"
+      ? { withHuman: true }
+      : {}),
+  };
+}
+
 /**
- * The job already waiting in a bot's queue that covers a new one, if any. A
- * pending turn in a chat already sees every newer message there, so a second
- * one for the same reason adds nothing (and @mention chains would multiply).
- * A pending run of a routine covers its next run too, so a routine due every
- * few minutes doesn't pile up while its bot is busy or the team is paused. An
- * outside caller's message is the exception: it always gets a turn of its
- * own, so the answer it gets back is only to what it asked.
+ * Where a new job goes when its bot already has turns running or waiting.
+ * Every bot turn starts by reading its chat, so one waiting turn in a chat
+ * already sees whatever lands there before it starts: a second turn for a
+ * report, a teammate's message or the human's next line would only read the
+ * same chat again. So it folds into the waiting one (`into`, which becomes
+ * `as`, its trigger added on), and a chief hearing from four task bots while
+ * it reviews a fifth takes one more turn, not four. A routine's waiting or
+ * running run covers its next one, so a routine due every few minutes doesn't
+ * pile up behind a slow run, a busy bot or a pause. An outside caller's
+ * message is the exception: it always gets a turn of its own, so the answer
+ * it gets back is only to what it asked. A turn held for its plan (`parked`)
+ * takes in only background work, so the human's message never waits with it.
  */
-export function coveredBy(queue: readonly LoggedJob[], job: Job) {
+export function foldInto(
+  queue: readonly LoggedJob[],
+  job: Job,
+  {
+    running,
+    parked = () => false,
+  }: { running?: LoggedJob; parked?: (id: string) => boolean } = {}
+): { into: LoggedJob; as: LoggedJob } | undefined {
   if (job.kind === "routine") {
-    return queue.find(
+    const into = [running, ...queue].find(
       (queued) =>
-        queued.kind === "routine" && queued.routineId === job.routineId
+        queued?.kind === "routine" && queued.routineId === job.routineId
     );
+    return into ? { into, as: into } : undefined;
   }
-  const merges = (candidate: Job) =>
-    (candidate.kind === "user" || candidate.kind === "mention") &&
-    candidate.messageId === undefined;
-  if (merges(job)) {
-    return queue.find(
-      (queued) => merges(queued) && queued.conversationId === job.conversationId
-    );
+  if (!folds(job)) {
+    return;
   }
+  const into = queue.find(
+    (queued) =>
+      folds(queued) &&
+      queued.conversationId === job.conversationId &&
+      (isBackgroundJob(job) || !parked(queued.id))
+  );
+  return into ? { into, as: absorb(into, job) } : undefined;
 }
 
 const KEY = "unfinishedJobs";
@@ -134,6 +196,15 @@ export function createTurnLog(store: Store) {
       write(
         read().map((entry) =>
           entry.job.id === job.id ? { job, started: false } : entry
+        )
+      );
+    },
+
+    /** Rewrites a job that's still waiting (another folded into it), keeping whether it had started. */
+    update(job: LoggedJob) {
+      write(
+        read().map((entry) =>
+          entry.job.id === job.id ? { ...entry, job } : entry
         )
       );
     },

@@ -109,3 +109,52 @@ test("a turn nobody started for a reason only notes the time", () => {
   expect(note).toEndWith(").]");
   expect(note).not.toContain("\n");
 });
+
+describe("what grows with a bot", () => {
+  const grown = buildInstructions({
+    bot: chief,
+    teammates: Array.from({ length: 40 }, (_, i) => bot(`t${i}`, `Bot ${i}`)),
+    groupWith: null,
+    memories: Array.from({ length: 100 }, (_, i) => ({
+      id: `m${i}`,
+      botId: "chief",
+      text: `Fact ${i}`,
+      createdAt: i,
+    })),
+    routines: [],
+    skills: Array.from({ length: 30 }, (_, i) => ({
+      id: `s${i}`,
+      name: `Skill ${i}`,
+      description: "How to",
+      body: "",
+      createdAt: 0,
+    })),
+    userName: "Sam",
+    workspaceDir: "/repos/anvil",
+    sharedDir: "/computer",
+    project: {
+      ...chiefRole([], 0),
+      project: { ...project, notes: "n".repeat(9000) },
+    },
+    connectorNames: [],
+    vision: true,
+  });
+
+  test("shows the newest memories and says where the rest are", () => {
+    expect(grown).toContain("- Fact 99");
+    expect(grown).toContain("- Fact 70\n");
+    expect(grown).not.toContain("- Fact 69\n");
+    expect(grown).toContain(
+      "(70 older memories aren't shown; recall searches them.)"
+    );
+  });
+
+  test("lists only so many skills and teammates, and cuts repo notes at their limit", () => {
+    expect(grown).toContain("…and 5 more (read_skill lists them all");
+    expect(grown).toContain("…and 15 more (message_bot lists everyone");
+    expect(grown).not.toContain("n".repeat(6001));
+    expect(grown).toContain(
+      "…(cut: the chief keeps these under 6000 characters)"
+    );
+  });
+});

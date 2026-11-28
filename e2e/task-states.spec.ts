@@ -17,6 +17,7 @@ import {
 // queue keeps every task until its bot is really there (through crashes and
 // git failures), and "task bots at once" holds even when work is sent back.
 
+const MESSAGED_CHIEF = /^Messaged ngb-repo-\w+ Chief$/u;
 const COULDNT_START = /^Couldn't start "Set a\.txt to "a"" yet$/u;
 
 test("a task that reports blocked stays blocked when its turn ends", async () => {
@@ -32,11 +33,12 @@ test("a task that reports blocked stays blocked when its turn ends", async () =>
       page.getByTestId("timeline").getByText("Spawned half-done.")
     ).toBeVisible();
 
-    // It commits what it has, reports blocked, and its turn ends there.
+    // It commits what it has and reports blocked, which ends its turn.
     await row(page, "half-done").click();
-    await expect(page.getByTestId("timeline").getByText("Done.")).toBeVisible({
-      timeout: 20_000,
-    });
+    await expect(
+      page.getByTestId("timeline").getByRole("button", { name: MESSAGED_CHIEF })
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
     await expect(row(page, "half-done")).toContainText("Blocked");
     await expect(page.getByTestId("task-stage")).toHaveText("Blocked");
     await expect(

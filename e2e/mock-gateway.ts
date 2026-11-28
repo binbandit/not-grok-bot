@@ -16,6 +16,7 @@ const AFTER_SPACE = /(?<= )/u;
 /** A task that sets a file's contents: Set README.md to "Hello". */
 const SET_FILE = /Set (?<path>\S+) to "(?<content>[^"]*)"/u;
 const REPORTING_BOT = /Task bot (?<name>\S+) reported "done"/u;
+const REPORTING_BOTS = /Task bot (?<name>\S+) reported "done"/gu;
 /** The app telling a chief that approved work changed before it merged. */
 const CHANGED_BOT = /\[(?<name>\S+)'s work changed after you approved it/u;
 const SEND_BACK = /send (?<name>\S+) back/iu;
@@ -43,6 +44,8 @@ type Reply =
   | { text: string; thoughts?: string; wordMs?: number }
   /** `delayMs` holds the reply back, like a slow model. */
   | { tool: string; args: Record<string, unknown>; delayMs?: number }
+  /** Several tools called at once, in one step. */
+  | { calls: { tool: string; args: Record<string, unknown> }[] }
   /** Starts answering and never finishes, like a long turn. */
   | { hold: true };
 
@@ -216,10 +219,13 @@ function assignmentReply(last: string, step: number): Reply {
     // Like the soak's task bots: looks over the toolchain and the repo, then reads outside it.
     ...(last.includes("after a look around") ? LOOK_AROUND : []),
     { tool: "write_file", args: { path, content: `${content}\n` } },
-    { tool: "run_command", args: { command: `git add ${path}` } },
+    // Batched, as the instructions ask: each command is still approved on its own.
     {
       tool: "run_command",
-      args: { command: `git commit -m 'Write ${path}'` },
+      args: {
+        command: `git add ${path}`,
+        more_commands: [`git commit -m 'Write ${path}'`],
+      },
     },
     // With a remote, the work goes up as a pull request first.
     ...(last.includes("open a pull request")
@@ -243,8 +249,38 @@ function assignmentReply(last: string, step: number): Reply {
   return plan[Math.floor(step / 2)] ?? { text: "Done." };
 }
 
+/** Several task bots' reports in one turn: the chief reviews them all at once, then approves them all. */
+function reviewAll(last: string, answered: number): Reply | undefined {
+  const names = [...last.matchAll(REPORTING_BOTS)].map(
+    (match) => match.groups?.name ?? ""
+  );
+  if (names.length < 2) {
+    return;
+  }
+  const plan: Reply[] = [
+    {
+      calls: names.map((name) => ({ tool: "review_task_bot", args: { name } })),
+    },
+    {
+      calls: names.map((name) => ({
+        tool: "approve_task_bot",
+        args: { name, risk: "low", reason: "Small, contained change" },
+      })),
+    },
+  ];
+  return plan[answered] ?? { text: `${names.join(", ")} are ready to merge.` };
+}
+
 /** A chief acting on what its task bots report, or on what the human says about one. */
-function reviewReply(last: string, step: number): Reply | undefined {
+function reviewReply(
+  last: string,
+  step: number,
+  answered: number
+): Reply | undefined {
+  const all = reviewAll(last, answered);
+  if (all) {
+    return all;
+  }
   // A chief reads what a task bot reports (or what changed since it approved it), rates it low risk and approves it.
   const approving = REPORTING_BOT.exec(last) ?? CHANGED_BOT.exec(last);
   if (approving) {
@@ -276,7 +312,11 @@ function reviewReply(last: string, step: number): Reply | undefined {
 }
 
 /** The script for repo work: chiefs studying, queueing, reviewing and merging, and task bots doing the tasks. */
-function projectReply(last: string, step: number): Reply | undefined {
+function projectReply(
+  last: string,
+  step: number,
+  answered: number
+): Reply | undefined {
   // A new chief studies its repo, saves notes on it, then says hi.
   if (
     last.includes("just added to the team") &&
@@ -320,7 +360,7 @@ function projectReply(last: string, step: number): Reply | undefined {
   if (last.includes("assigned you this task")) {
     return assignmentReply(last, step);
   }
-  const review = reviewReply(last, step);
+  const review = reviewReply(last, step, answered);
   if (review) {
     return review;
   }
@@ -387,6 +427,10 @@ function reply(messages: Message[]): Reply {
     messages.length -
     1 -
     messages.findLastIndex((message) => message.role === "user");
+  // How many times the model has answered since then (a step can call several tools).
+  const answered = messages
+    .slice(messages.findLastIndex((message) => message.role === "user") + 1)
+    .filter((message) => message.role === "assistant").length;
   if (last.includes("The app closed while you were in the middle")) {
     return { text: "Back on it." };
   }
@@ -412,7 +456,7 @@ function reply(messages: Message[]): Reply {
   if (check) {
     return check;
   }
-  const forProject = projectReply(last, step);
+  const forProject = projectReply(last, step, answered);
   if (forProject) {
     return forProject;
   }
@@ -438,6 +482,43 @@ function reply(messages: Message[]): Reply {
   }
   if (last.includes("Coffee")) {
     return { text: "Coffee it is." };
+  }
+  // Thanks between bots are delivered without waking anyone (see acknowledgements.ts).
+  if (last.includes("Thank the Researcher")) {
+    return step === 0
+      ? { tool: "message_bot", args: { to: "Researcher", message: "Thanks!" } }
+      : { text: "Thanked them." };
+  }
+  // Read-only work in one step: three files, then two commands (see batching.spec.ts).
+  if (last.includes("Look over the notes")) {
+    const plan: Reply[] = [
+      {
+        tool: "read_file",
+        args: { path: "a.md", more_paths: ["b.md", "missing.md"] },
+      },
+      {
+        tool: "run_command",
+        args: { command: "ls", more_commands: ["cat b.md"] },
+      },
+    ];
+    return plan[Math.floor(step / 2)] ?? { text: "Looked them over." };
+  }
+  // Several edits to one file in a step; the last doesn't match, and says so.
+  if (last.includes("Tidy the notes")) {
+    return step === 0
+      ? {
+          tool: "edit_file",
+          args: {
+            path: "a.md",
+            old_text: "Alpha",
+            new_text: "First",
+            more_edits: [
+              { old_text: "notes", new_text: "points" },
+              { old_text: "Gamma", new_text: "Third" },
+            ],
+          },
+        }
+      : { text: "Tidied them." };
   }
   if (last.toLowerCase().includes("think it over")) {
     return {
@@ -613,6 +694,19 @@ export async function startMockGateway(): Promise<{
     }
     if ("text" in answer) {
       await streamText(response, answer);
+    } else if ("calls" in answer) {
+      response.write(
+        chunk({
+          role: "assistant",
+          tool_calls: answer.calls.map((call, index) => ({
+            index,
+            id: `call_${index + 1}`,
+            type: "function",
+            function: { name: call.tool, arguments: JSON.stringify(call.args) },
+          })),
+        })
+      );
+      response.write(chunk({}, "tool_calls"));
     } else {
       await sleep(answer.delayMs ?? 0);
       response.write(

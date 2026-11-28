@@ -59,6 +59,14 @@ test("a teammate cut off while handling a hand-off picks it back up", async () =
         )
       )
     ).toBe(true);
+    // And the Chief of Staff, picking up too, waits for that answer instead of asking again.
+    expect(
+      gateway.requests.some((messages) =>
+        JSON.stringify(messages.at(-1)).includes(
+          "Researcher is still on what you asked and will message you the answer. Don't ask again."
+        )
+      )
+    ).toBe(true);
   } finally {
     await close();
   }

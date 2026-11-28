@@ -13,12 +13,11 @@ import { directConversationId } from "@/store";
 // chief-tools.ts); a task bot ships its branch as a pull request and reports
 // back to its chief.
 
-/** What a chief is asked to do when a task bot reports. */
+/** What a chief is asked to do when a task bot reports; the rest is in its system prompt. */
 const NEXT_STEP = {
-  done: "Review its work with review_task_bot, then approve_task_bot with a risk, or request_changes.",
+  done: "Review it, then approve or request changes.",
   blocked:
-    "Unblock it yourself if you can (message_bot). If only the human can decide, flag_for_human.",
-  update: "Nothing to do unless it needs something from you.",
+    "Unblock it yourself if you can (message_bot); flag_for_human only if just the human can decide.",
 } as const;
 
 export function createProjectTools(services: Services, run: Run): ToolSet {
@@ -99,13 +98,13 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
 
     report_to_chief: tool({
       description:
-        "Tell your chief where things stand: done when it's ready to merge, blocked when you need a decision, update for progress. Your chief decides; you don't message the human.",
+        "Your last step: tell your chief the work is done (ready to merge) or blocked (you need a decision). It ends your turn; your chief takes it from there.",
       inputSchema: z.object({
-        status: z.enum(["done", "blocked", "update"]),
+        status: z.enum(["done", "blocked"]),
         summary: z
           .string()
           .describe(
-            "What changed, how you verified it, and what's left or needs deciding"
+            "A few short lines: what changed, how you verified it, what needs deciding"
           ),
       }),
       execute: async ({ status, summary }) => {
@@ -149,7 +148,7 @@ export function createProjectTools(services: Services, run: Run): ToolSet {
         });
         run.wake(
           chief.id,
-          `[Task bot ${bot.name} reported "${status}" (above). ${NEXT_STEP[status]} The human hears about finished work in your digest, so don't message them about it.]`
+          `[Task bot ${bot.name} reported "${status}" (above). ${NEXT_STEP[status]}]`
         );
         return "Sent to your chief.";
       },
