@@ -34,6 +34,7 @@ import { Button, cx } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { splitFences } from "@/lib/fences";
 import { bytes, thoughtFor } from "@/lib/format";
+import { settingsPlaceIn } from "@/lib/settings-place";
 import { isReading, readAloud, stopReading } from "@/lib/speech";
 import {
   actions,
@@ -681,11 +682,22 @@ export function ActivityLine({ items }: { items: EventItem[] }) {
 }
 
 export function ErrorLine({ item }: { item: ErrorItem }) {
+  // "Sign in from Settings → Models": one click there, rather than a hunt for it.
+  const place = settingsPlaceIn(item.text);
   return (
     <div className="flex justify-center py-1">
       <div className="selectable bg-danger/10 text-danger flex max-w-[80%] items-start gap-1.5 rounded-xl px-3 py-2 text-[12.5px]">
         <AlertCircle className="mt-px shrink-0" size={14} />
         <span className="flex-1">{item.text}</span>
+        {place ? (
+          <button
+            className="ml-1 shrink-0 font-medium underline-offset-2 hover:underline"
+            onClick={() => actions.openModal({ kind: "settings", tab: place })}
+            type="button"
+          >
+            Open Settings
+          </button>
+        ) : null}
         <button
           className="ml-1 shrink-0 font-medium underline-offset-2 hover:underline"
           onClick={() => void api.retry(item.conversationId)}

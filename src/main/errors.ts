@@ -2,6 +2,10 @@ import { APICallError, RetryError } from "ai";
 import { MASK, redact } from "@/redact";
 
 const RATE_LIMITED = "The AI gateway is rate limiting requests.";
+/** How the AI SDK words a request that never got an answer: refused, no such host, offline. */
+const CANNOT_CONNECT = "Cannot connect to API:";
+const UNREACHABLE =
+  "Couldn't reach the AI gateway. Check its base URL, that it's running, and that this Mac is online.";
 /** Enough of a failure to say what went wrong; a provider's message can quote a whole request. */
 const SAID_CHARS = 500;
 const LOGGED_CHARS = 200;
@@ -36,6 +40,13 @@ function said(error: unknown): string {
   // The AI SDK retries a while before it gives up; the last attempt says what went wrong.
   const failure = RetryError.isInstance(error) ? error.lastError : error;
   if (APICallError.isInstance(failure)) {
+    if (
+      failure.statusCode === undefined &&
+      failure.message.startsWith(CANNOT_CONNECT)
+    ) {
+      const cause = failure.message.slice(CANNOT_CONNECT.length).trim();
+      return cause ? `${UNREACHABLE} It said: “${cause}”` : UNREACHABLE;
+    }
     const provider = providerMessage(failure.responseBody);
     if (failure.statusCode === 429 && provider?.code !== "insufficient_quota") {
       return provider?.message

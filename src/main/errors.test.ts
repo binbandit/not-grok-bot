@@ -21,6 +21,18 @@ const retried = (error: APICallError) =>
   });
 
 describe("describeError", () => {
+  test("a gateway that can't be reached says what to check, not the SDK's words", () => {
+    const refused = new APICallError({
+      message: "Cannot connect to API: connect ECONNREFUSED 127.0.0.1:9",
+      url: "http://127.0.0.1:9/v1/chat/completions",
+      requestBodyValues: {},
+      isRetryable: true,
+    });
+    expect(describeError(retried(refused))).toBe(
+      "Couldn't reach the AI gateway. Check its base URL, that it's running, and that this Mac is online. It said: “connect ECONNREFUSED 127.0.0.1:9”"
+    );
+  });
+
   test("a gateway 429 reads as a rate limit, with what the gateway said", () => {
     const error = apiError(
       429,

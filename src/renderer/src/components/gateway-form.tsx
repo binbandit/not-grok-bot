@@ -230,12 +230,6 @@ export function GatewayForm({
               {test.ms} ms
             </span>
           )}
-          {test && test !== "running" && !test.ok && (
-            <span className="text-danger flex items-start gap-1">
-              <CircleAlert className="mt-px shrink-0" size={14} />
-              <span className="selectable line-clamp-3">{test.error}</span>
-            </span>
-          )}
         </div>
         <Button
           disabled={!(baseURL && model) || saving}
@@ -245,6 +239,13 @@ export function GatewayForm({
           {submitLabel}
         </Button>
       </div>
+      {/* A failure gets a line of its own: what to check is worth reading whole. */}
+      {test && test !== "running" && !test.ok && (
+        <p className="bg-danger/10 text-danger mt-3 flex items-start gap-1.5 rounded-xl px-3 py-2 text-[12.5px]">
+          <CircleAlert className="mt-px shrink-0" size={14} />
+          <span className="selectable">{test.error}</span>
+        </p>
+      )}
     </div>
   );
 }
