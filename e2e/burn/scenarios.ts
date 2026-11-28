@@ -81,6 +81,19 @@ async function settled(rig: Rig, timeout = TIMEOUT) {
     .toBeGreaterThanOrEqual(4);
 }
 
+/** Waits until no bot is working. */
+async function idle(rig: Rig) {
+  await expect
+    .poll(
+      async () =>
+        Object.values((await snapshot(rig)).working).every(
+          (ids) => ids.length === 0
+        ),
+      { timeout: TIMEOUT, intervals: [100] }
+    )
+    .toBe(true);
+}
+
 /**
  * Waits for a bot's message in a chat that says `text`, what the script has
  * it say. A real model says what it likes, so then any reply after the
@@ -328,6 +341,8 @@ async function routines(rig: Rig) {
     await expect
       .poll(() => checksOf(rig.github), { timeout: TIMEOUT })
       .toBeGreaterThanOrEqual(tick);
+    // A run the check woke finishes before the clock moves on, however slow the Mac.
+    await idle(rig);
     rig.ledger.advance(10);
   }
   await invoke(rig.page, "saveRoutine", routine.id, {
