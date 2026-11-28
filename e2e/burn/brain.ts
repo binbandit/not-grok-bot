@@ -23,8 +23,8 @@ export const GREETINGS = [1, 2, 3, 4] as const;
 export const greetingTask = (n: number) =>
   `Fix greet-${n}.js so it says "Hello, ${n}!" and keep its test passing`;
 const GREETING_TASK = /Fix greet-(?<n>\d+)\.js/u;
-const REPORTED = /Task bot (?<name>\S+) reported "done"/u;
-const CHANGED = /\[(?<name>\S+)'s work changed after you approved it/u;
+const REPORTED = /Task bot (?<name>\S+) reported "done"/gu;
+const CHANGED = /\[(?<name>\S+)'s work changed after you approved it/gu;
 const CHAT_TURN = /Chat (?<n>\d+):/u;
 const GROUP_ASK = /Group (?<n>\d+):/gu;
 /** A browser snapshot line for the link the browsing scenario follows. */
@@ -37,34 +37,34 @@ const answer = (n: number) =>
 const at = (plan: BrainReply[], step: number, done: BrainReply) =>
   plan[step] ?? done;
 
-/** A task bot on its assignment: look, change, test, commit, report. */
+/** A task bot on its assignment: look, change, test and commit, report. It batches the way its instructions ask. */
 function taskBot(n: string, step: number): BrainReply {
   const file = `src/greet-${n}.js`;
+  const test = `test/greet-${n}.test.js`;
   return at(
     [
-      { tool: "read_file", args: { path: "README.md" } },
-      { tool: "read_file", args: { path: file } },
-      { tool: "read_file", args: { path: `test/greet-${n}.test.js` } },
+      {
+        tool: "read_file",
+        args: { path: "README.md", more_paths: [file, test] },
+      },
       {
         tool: "edit_file",
         args: { path: file, old_text: '"Hi"', new_text: `"Hello, ${n}!"` },
       },
       // The test expects the new greeting, so the first run passes.
       {
-        tool: "write_file",
+        tool: "edit_file",
+        args: { path: test, old_text: '"Hi"', new_text: `"Hello, ${n}!"` },
+      },
+      {
+        tool: "run_command",
         args: {
-          path: `test/greet-${n}.test.js`,
-          content: `import { test } from "node:test";\nimport assert from "node:assert";\nimport { greet } from "../${file}";\n\ntest("greets", () => assert.equal(greet(), "Hello, ${n}!"));\n`,
+          command: `node --test ${test}`,
+          more_commands: [
+            "git add -A",
+            `git commit -m 'Say hello from greet-${n}'`,
+          ],
         },
-      },
-      {
-        tool: "run_command",
-        args: { command: `node --test test/greet-${n}.test.js` },
-      },
-      { tool: "run_command", args: { command: "git add -A" } },
-      {
-        tool: "run_command",
-        args: { command: `git commit -m 'Say hello from greet-${n}'` },
       },
       {
         tool: "report_to_chief",
@@ -103,19 +103,25 @@ function chief(latest: string, step: number): BrainReply | null {
       ? { tool: "queue_tasks", args: { list: list.split("\n\n")[0] ?? list } }
       : { text: "Queued them. I'll send a digest when the batch lands." };
   }
-  const reported = REPORTED.exec(latest) ?? CHANGED.exec(latest);
-  if (reported?.groups) {
-    const { name } = reported.groups;
+  // Reports that land while the chief is busy join its next turn, so it may have several.
+  const names = [
+    ...new Set(
+      [...latest.matchAll(REPORTED), ...latest.matchAll(CHANGED)].map(
+        (match) => match.groups?.name ?? ""
+      )
+    ),
+  ].filter(Boolean);
+  if (names.length > 0) {
     return at(
-      [
+      names.flatMap((name): BrainReply[] => [
         { tool: "review_task_bot", args: { name } },
         {
           tool: "approve_task_bot",
           args: { name, risk: "low", reason: "One-line change, test passes" },
         },
-      ],
+      ]),
       step,
-      { text: `${name} is approved.` }
+      { text: `Approved ${names.join(", ")}.` }
     );
   }
   return null;

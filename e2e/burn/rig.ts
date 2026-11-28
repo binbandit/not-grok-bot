@@ -126,7 +126,7 @@ export type Rig = {
 
 const MODELS: Record<EngineId, string> = {
   gateway: "mock-model",
-  claude: "default",
+  claude: "sonnet",
   codex: "",
   copilot: "gpt-fake",
 };
