@@ -1,6 +1,7 @@
 // Copy all over the app says where to fix something ("Sign in from
-// Settings → Models"), or names what's set up there ("Couldn't reach the AI
-// gateway"). Where it does, the line can take you there.
+// Settings → Models"), or names what's fixed there ("Couldn't reach the AI
+// gateway", "Your Claude plan's limit is reached"). Where it does, the line
+// can take you there.
 
 const TABS = {
   General: "general",
@@ -13,21 +14,32 @@ const TABS = {
   Developer: "developer",
 } as const;
 
+type TabTitle = keyof typeof TABS;
+export type SettingsPlace = (typeof TABS)[TabTitle];
+
 const SETTINGS_PLACE =
   /Settings → (?<tab>General|Models|Permissions|Connectors|Skills|Mods|Data|Developer)\b/u;
-
-export type SettingsPlace = (typeof TABS)[keyof typeof TABS];
-
 /** Trouble with the gateway (unreachable, rate limited) is fixed where it's set up. */
 const GATEWAY = /\bAI gateway\b/u;
+/** A plan that ran out with nothing to take over: another can be lined up ("When a plan runs out"). */
+const PLAN_LIMIT = /\bplan's limit is reached\b/u;
 
-/** The Settings tab a line of text sends you to, if it names one. */
-export function settingsPlaceIn(text: string): SettingsPlace | null {
-  const tab = SETTINGS_PLACE.exec(text)?.groups?.tab as
-    | keyof typeof TABS
-    | undefined;
+/** Where a line of text sends you to fix what it says, and what the button says. */
+export type Fix = { tab: SettingsPlace; where: string; label: string };
+
+const fix = (title: TabTitle, label = "Fix it"): Fix => ({
+  tab: TABS[title],
+  where: `Settings → ${title}`,
+  label,
+});
+
+export function fixIn(text: string): Fix | null {
+  const tab = SETTINGS_PLACE.exec(text)?.groups?.tab as TabTitle | undefined;
   if (tab) {
-    return TABS[tab];
+    return fix(tab);
   }
-  return GATEWAY.test(text) ? "models" : null;
+  if (GATEWAY.test(text)) {
+    return fix("Models");
+  }
+  return PLAN_LIMIT.test(text) ? fix("Models", "Use another plan") : null;
 }
