@@ -55,6 +55,17 @@ const WIND_DOWN_MS = 5000;
 
 const CONFIG = `# Written by Not Grok Bot. Bots act only through the app's own tools.
 web_search = "disabled"
+# Every model call carries what Codex adds, so nothing a bot doesn't use: the
+# app's own prompt already has the bot's folder and the time, and its tools
+# don't run in Codex's sandbox, so Codex's word on it would only mislead.
+include_permissions_instructions = false
+include_environment_context = false
+include_apps_instructions = false
+include_collaboration_mode_instructions = false
+
+# Bots ask the human with ask_user, which waits for the answer in the chat.
+[tools.experimental_request_user_input]
+enabled = false
 
 [agents]
 enabled = false
@@ -72,6 +83,15 @@ in_app_browser = false
 skill_search = false
 memories = false
 skill_mcp_dependency_install = false
+sleep_tool = false
+view_image = false
+
+# The bot's tools run inside Codex's code-mode exec, which by default hands
+# back to the model after 30 seconds, and the model then polls with wait,
+# each poll a model call over the whole thread. A tool can wait on the human
+# for an approval (10 minutes) or a takeover (15), so exec waits up to 30.
+[features.code_mode]
+default_exec_yield_time_ms = 1800000
 
 # Codex finds skills on its own: the user's ~/.agents/skills, the repo's, and
 # ones it bundles. Bots use the app's skills, so Codex's aren't listed for the
@@ -86,7 +106,7 @@ enabled = false
 
 /** Added to every bot's instructions: Codex still offers a few tools of its own. */
 const CODEX_RULES =
-  "Act only through the tools you're given here. Don't spawn sub-agents or use apply_patch: write files with write_file or edit_file, and run commands with run_command. Codex's read-only sandbox only limits Codex's own built-in tools; it doesn't apply to yours, so never call your workspace read-only. Your tools can write in your folder, and run_command can run git and your project's commands (the human approves when needed). Never sleep, wait or poll for a teammate: end your turn, and their reply arrives as a new message.";
+  "Act only through your own tools: write files with write_file or edit_file (not apply_patch) and run commands with run_command. Never wait or poll for a teammate: end your turn, and their reply arrives as a new message.";
 
 const codexContent = (part: ToolPart) =>
   part.type === "text"
@@ -482,7 +502,19 @@ export function createCodexEngine(home: string, version: string) {
               ],
               isError: true,
             };
-        waitingOnHuman ||= request.endsTurn.includes(call.tool);
+        if (request.endsTurn.includes(call.tool) && !waitingOnHuman) {
+          waitingOnHuman = true;
+          // Once Codex has the result, it would ask the model what's next,
+          // a call over the whole thread whose answer nobody sees: the turn
+          // stops there instead (readTurn hears it wind down).
+          setImmediate(() => {
+            if (turnId) {
+              void codex
+                .request("turn/interrupt", { threadId: thread.id, turnId })
+                .catch(() => undefined);
+            }
+          });
+        }
         return {
           contentItems: outcome.parts.map(codexContent),
           success: !outcome.isError,
