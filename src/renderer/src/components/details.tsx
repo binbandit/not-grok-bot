@@ -4,6 +4,7 @@ import {
   FileDown,
   FileText,
   Monitor,
+  Palette,
   Play,
   Plus,
   Trash2,
@@ -77,10 +78,15 @@ function PanelHeader({
   );
 }
 
-/** Name, role, and the character picker: 11 colors × 8 shapes. */
+/**
+ * Name, role, and the character picker: 11 colors × 8 shapes. The picker
+ * opens from its row, so what a lead comes here for (instructions, model,
+ * routines) isn't under a palette.
+ */
 function Identity({ bot }: { bot: Bot }) {
   const [name, setName] = useState(bot.name);
   const [role, setRole] = useState(bot.role);
+  const [picking, setPicking] = useState(false);
   useEffect(() => {
     setName(bot.name);
     setRole(bot.role);
@@ -115,49 +121,60 @@ function Identity({ bot }: { bot: Bot }) {
           value={role}
         />
       </div>
-      <Group caption="How this bot's mark looks everywhere" title="Character">
-        <div className="grid grid-cols-6 justify-items-center gap-y-3 p-4">
-          {(Object.keys(MARK_COLORS) as MarkColor[]).map((color) => (
-            <button
-              aria-label={color}
-              className={cx(
-                "size-7 rounded-full transition hover:scale-110",
-                // Black would vanish on a dark sheet without the marks' outline.
-                color === "black" && "mark-black",
-                bot.mark.color === color &&
-                  "ring-2 ring-offset-2 ring-offset-surface"
-              )}
-              key={color}
-              onClick={() =>
-                void api.updateBot(bot.id, { mark: { ...bot.mark, color } })
-              }
-              style={{
-                background: MARK_COLORS[color],
-                ["--tw-ring-color" as string]: MARK_COLORS[color],
-              }}
-              type="button"
-            />
-          ))}
-        </div>
-        <div className="border-line flex justify-between border-t px-3 py-3">
-          {MARK_SHAPES.map((shape) => (
-            <button
-              aria-label={shape}
-              className={cx(
-                "rounded-full p-1 transition hover:bg-surface-strong",
-                bot.mark.shape === shape && "bg-raised ring-1 ring-line"
-              )}
-              key={shape}
-              onClick={() =>
-                void api.updateBot(bot.id, { mark: { ...bot.mark, shape } })
-              }
-              type="button"
-            >
-              <MarkGlyph mark={{ ...bot.mark, shape }} size={26} />
-            </button>
-          ))}
-        </div>
-      </Group>
+      {picking ? null : (
+        <Group>
+          <Row onClick={() => setPicking(true)}>
+            <Palette className="text-fg-2" size={16} />
+            <span className="flex-1">Change look</span>
+            <ChevronRight className="text-fg-3" size={15} />
+          </Row>
+        </Group>
+      )}
+      {picking ? (
+        <Group caption="How this bot's mark looks everywhere" title="Character">
+          <div className="grid grid-cols-6 justify-items-center gap-y-3 p-4">
+            {(Object.keys(MARK_COLORS) as MarkColor[]).map((color) => (
+              <button
+                aria-label={color}
+                className={cx(
+                  "size-7 rounded-full transition hover:scale-110",
+                  // Black would vanish on a dark sheet without the marks' outline.
+                  color === "black" && "mark-black",
+                  bot.mark.color === color &&
+                    "ring-2 ring-offset-2 ring-offset-surface"
+                )}
+                key={color}
+                onClick={() =>
+                  void api.updateBot(bot.id, { mark: { ...bot.mark, color } })
+                }
+                style={{
+                  background: MARK_COLORS[color],
+                  ["--tw-ring-color" as string]: MARK_COLORS[color],
+                }}
+                type="button"
+              />
+            ))}
+          </div>
+          <div className="border-line flex justify-between border-t px-3 py-3">
+            {MARK_SHAPES.map((shape) => (
+              <button
+                aria-label={shape}
+                className={cx(
+                  "rounded-full p-1 transition hover:bg-surface-strong",
+                  bot.mark.shape === shape && "bg-raised ring-1 ring-line"
+                )}
+                key={shape}
+                onClick={() =>
+                  void api.updateBot(bot.id, { mark: { ...bot.mark, shape } })
+                }
+                type="button"
+              >
+                <MarkGlyph mark={{ ...bot.mark, shape }} size={26} />
+              </button>
+            ))}
+          </div>
+        </Group>
+      ) : null}
     </>
   );
 }
