@@ -21,6 +21,8 @@ import type { ScreenInfo } from "@/shared/types";
 
 export const SCREEN_WIDTH = 1280;
 export const SCREEN_HEIGHT = 800;
+/** How wide a bot's screenshot is: about a third fewer image tokens than the full screen. */
+const SHOT_WIDTH = 1024;
 const PARTITION = "persist:computer";
 const ELECTRON_TOKEN = / Electron\/\S+/u;
 const APP_TOKEN = / not-grok-bot\/\S+/iu;
@@ -382,7 +384,16 @@ export function createScreens(emit: Emit, downloadsDir: string) {
         const image = await window.webContents
           .capturePage()
           .catch(() => lastFrame);
-        return image && !image.isEmpty() ? image.toJPEG(70) : null;
+        if (!image || image.isEmpty()) {
+          return null;
+        }
+        // A model pays for an image by its size, and text still reads at this width.
+        const { width } = image.getSize();
+        return (
+          width > SHOT_WIDTH
+            ? image.resize({ width: SHOT_WIDTH, quality: "good" })
+            : image
+        ).toJPEG(70);
       }),
 
     /** Streams frames for one screen to the computer view (null stops streaming). */
