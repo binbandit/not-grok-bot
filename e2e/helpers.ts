@@ -91,6 +91,8 @@ export async function launchApp({
         NGB_BACKGROUND: "1",
         NGB_HOME: home,
         NGB_SAFE_MODE: "0",
+        // Never the human's own Claude Code settings (their gateway and its token).
+        NGB_CLAUDE_CONFIG_DIR: join(dataDir, "claude-code"),
         ...env,
         NGB_DATA_DIR: dataDir,
       },

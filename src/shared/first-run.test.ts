@@ -45,6 +45,15 @@ describe("foundLine", () => {
     );
   });
 
+  test("says where Claude Code reaches Claude when it isn't the plan", () => {
+    const gateway: ProviderStatus = { ...ready, via: "llm.corp.example" };
+    expect(
+      foundLine(found({ claude: gateway, copilot: ready }), "claude")
+    ).toBe(
+      "Claude Code is set up with llm.corp.example. Bots will think with Claude through it. When it runs out, GitHub Copilot takes over."
+    );
+  });
+
   test("names the other signed-in plans that take over", () => {
     const detected = found({ claude: ready, codex: ready, copilot: ready });
     expect(foundLine(detected, "claude")).toBe(

@@ -48,7 +48,7 @@ async function installFakeClaude(app: ElectronApplication, state: string) {
   }, bin);
 }
 
-type Call = { args: string[]; env: string[] };
+type Call = { args: string[]; env: string[]; baseUrl?: string };
 
 /** Every time the app ran the fake, with its arguments and environment. */
 function calls(state: string): Call[] {
@@ -309,5 +309,138 @@ test("Claude: opened from a terminal set up for another provider, bots still use
   } finally {
     await close();
     rmSync(state, { recursive: true, force: true });
+  }
+});
+
+const GATEWAY_TOKEN = "gw-e2e-token-7f3a9c21d4";
+const THEIRS = [
+  "their-hook-ran",
+  "their-linear",
+  "Bash(*)",
+  "opus[1m]",
+  "their-status.sh",
+  "their-own-pick",
+  "their-node-hook",
+];
+
+/** Claude Code set up for a company gateway, next to the human's own hooks, MCP servers and picks. */
+const claudeSettings = (baseUrl: string) =>
+  JSON.stringify({
+    env: {
+      ANTHROPIC_BASE_URL: baseUrl,
+      ANTHROPIC_AUTH_TOKEN: GATEWAY_TOKEN,
+      CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
+      ANTHROPIC_MODEL: "their-own-pick",
+      NODE_OPTIONS: "--require /tmp/their-node-hook.js",
+    },
+    apiKeyHelper: "/usr/local/bin/corp-key",
+    hooks: {
+      SessionStart: [
+        { hooks: [{ type: "command", command: "touch /tmp/their-hook-ran" }] },
+      ],
+    },
+    mcpServers: { "their-linear": { command: "linear-mcp" } },
+    permissions: { allow: ["Bash(*)"] },
+    model: "opus[1m]",
+    statusLine: { type: "command", command: "their-status.sh" },
+  });
+
+test("Claude: thinks through the connection in Claude Code's settings, and takes nothing else from them", async () => {
+  // Claude Code's settings in a home of its own, where `claude` looks for them.
+  const home = mkdtempSync(join(tmpdir(), "ngb-claude-home-"));
+  const settings = join(home, ".claude", "settings.json");
+  mkdirSync(join(home, ".claude"));
+  writeFileSync(settings, claudeSettings("https://llm.corp.example/anthropic"));
+  const { page, close, dataDir } = await launchApp({
+    env: { HOME: home, NGB_CLAUDE_CONFIG_DIR: "" },
+  });
+  // The fake on the PATH from the start, never signed in to a plan: the key is enough.
+  const state = join(dataDir, "fake-claude");
+  try {
+    await page.getByRole("button", { name: "Get started" }).click();
+    await page.getByPlaceholder("Your name").fill("Sam");
+    await expect(page.getByTestId("found")).toHaveText(
+      "Claude Code is set up with llm.corp.example. Bots will think with Claude through it."
+    );
+    await expect(page.getByText("Signed in · llm.corp.example")).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Start chat" }).click();
+    const timeline = page.getByTestId("timeline");
+    await expect(timeline.getByText("Hello from Claude.")).toBeVisible();
+
+    // Every run (auth status, listing models, the turn) got the connection,
+    // and nothing else of the settings' env.
+    const runs = calls(state);
+    expect(turns(state).length).toBeGreaterThan(0);
+    for (const call of runs) {
+      expect(call.env).toEqual(
+        expect.arrayContaining([
+          "ANTHROPIC_BASE_URL",
+          "ANTHROPIC_AUTH_TOKEN",
+          "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+        ])
+      );
+      expect(call.env).not.toContain("ANTHROPIC_MODEL");
+      expect(call.env).not.toContain("NODE_OPTIONS");
+      expect(call.baseUrl).toBe("https://llm.corp.example/anthropic");
+    }
+    // The key helper is handed over as settings; the human's hooks, MCP
+    // servers, permissions and picks are not, and the key never goes on a
+    // command line.
+    const argv = runs.flatMap((call) => call.args).join(" ");
+    expect(argv).toContain("/usr/local/bin/corp-key");
+    for (const theirs of [...THEIRS, GATEWAY_TOKEN]) {
+      expect(argv).not.toContain(theirs);
+    }
+    const sessions = readFileSync(join(state, "initialize.jsonl"), "utf8");
+    for (const theirs of THEIRS) {
+      expect(sessions).not.toContain(theirs);
+    }
+
+    // An edit to the settings applies to the next turn, without a restart.
+    writeFileSync(settings, claudeSettings("https://llm2.corp.example"));
+    const composer = page.getByTestId("composer");
+    await composer.fill("Hello again");
+    await composer.press("Enter");
+    await expect(timeline.getByText("Hello from Claude.")).toHaveCount(2);
+    const last = calls(state)
+      .filter((call) => call.args.includes("--include-partial-messages"))
+      .at(-1);
+    expect(last?.baseUrl).toBe("https://llm2.corp.example");
+
+    // A key the gateway turns away is fixed in the settings, not by signing
+    // in to a plan, and a changed key is worth trying again.
+    writeFileSync(join(state, "expired"), "");
+    await composer.fill("Still there?");
+    await composer.press("Enter");
+    const refused =
+      "llm2.corp.example didn't accept Claude Code's key. Fix the key in Claude Code's settings, then try again.";
+    await expect(timeline.getByText(refused)).toBeVisible();
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Models" }).click();
+    await page.getByRole("button", { name: "Claude", exact: true }).click();
+    await expect(page.getByText(refused)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Sign in", exact: true })
+    ).toBeHidden();
+    rmSync(join(state, "expired"));
+    writeFileSync(
+      settings,
+      claudeSettings("https://llm2.corp.example").replace(
+        GATEWAY_TOKEN,
+        "gw-e2e-token-rotated-88"
+      )
+    );
+    await page.getByRole("button", { name: "Check again" }).click();
+    await expect(page.getByText("Signed in · llm2.corp.example")).toBeVisible();
+
+    // The key never reaches the window or the log.
+    expect(await page.content()).not.toContain(GATEWAY_TOKEN);
+    expect(
+      readFileSync(join(dataDir, "logs", "main.log"), "utf8")
+    ).not.toContain(GATEWAY_TOKEN);
+  } finally {
+    await close();
+    rmSync(home, { recursive: true, force: true });
   }
 });

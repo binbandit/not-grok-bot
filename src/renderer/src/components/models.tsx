@@ -43,7 +43,7 @@ import { EFFORTS, PROVIDERS } from "@/shared/types";
 
 const ABOUT: Record<SubscriptionId, string> = {
   claude:
-    "Uses Claude Code on this Mac and the Claude plan it's signed in with. No API key needed.",
+    "Uses Claude Code on this Mac as it's set up in your terminal: your Claude plan, or the gateway or cloud you gave it. No API key needed.",
   codex: "Uses Codex on this Mac with your ChatGPT plan. No API key needed.",
   copilot:
     "Uses GitHub Copilot CLI on this Mac with your Copilot plan. No API key needed.",

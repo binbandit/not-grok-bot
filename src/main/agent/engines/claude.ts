@@ -22,7 +22,17 @@ import {
   TRANSCRIPT_RULES,
   transcriptBlocks,
 } from "@/agent/engines/bridge";
-import { claudeFailure, SIGNED_OUT_ERROR } from "@/agent/engines/failures";
+import type { ClaudeSetup } from "@/agent/engines/claude-setup";
+import {
+  claudeSetup,
+  fingerprintOf,
+  masked,
+} from "@/agent/engines/claude-setup";
+import {
+  claudeFailure,
+  EngineFailure,
+  SIGNED_OUT_ERROR,
+} from "@/agent/engines/failures";
 import { runtimeEnv } from "@/agent/engines/runtime-env";
 import type {
   SubscriptionEngine,
@@ -37,10 +47,12 @@ import type { Effort } from "@/shared/types";
 import { EFFORTS } from "@/shared/types";
 
 // A Claude subscription, through the Claude Code app on this Mac and its login
-// (like t3code). Claude Code runs the loop; the bot's own tools reach it through
-// an in-process MCP server. Its built-in tools, the user's settings, CLAUDE.md
-// and MCP servers are all left out, so a bot only acts through the app's tools,
-// with the app's approvals and workspace limits.
+// (like t3code), or whatever connection the human set Claude Code up with (a
+// gateway, Bedrock, an API key helper; see claude-setup.ts). Claude Code runs
+// the loop; the bot's own tools reach it through an in-process MCP server. Its
+// built-in tools, the rest of the user's settings, CLAUDE.md and MCP servers
+// are all left out, so a bot only acts through the app's tools, with the app's
+// approvals and workspace limits.
 //
 // Each turn is a new Claude Code session: resuming one would keep sessions in
 // the user's own ~/.claude. So the chat goes in as one user message of text
@@ -57,6 +69,9 @@ const EXPIRED_HINT =
   "Claude Code's sign-in has run out. Sign in again with your Claude plan.";
 const NOT_INSTALLED =
   "Claude Code isn't installed. Install it from claude.com/code, then come back here to sign in.";
+/** A connection's key turned away: signing in to the plan wouldn't help, since the key comes first. */
+const refusedBy = (via: string) =>
+  `${via} didn't accept Claude Code's key. Fix the key in Claude Code's settings, then try again.`;
 
 /** What's offered when Claude Code can't list its models: its aliases, which always work. */
 const FALLBACK_MODELS: ProviderModel[] = [
@@ -75,12 +90,20 @@ function claudePath() {
 }
 
 /**
- * Only what Claude Code needs to run on the plan it's signed in with: an API
- * key, a base URL, Bedrock or Vertex, or another config folder exported in a
- * terminal the app was opened from would bill something else.
+ * Only what Claude Code needs to run: an API key, a base URL, Bedrock or
+ * Vertex, or another config folder exported in a terminal the app was opened
+ * from would bill something else. The connection the human set up for
+ * Claude Code comes on top, from their own settings.
  */
 const planEnv = () =>
   runtimeEnv(process.env, { CLAUDE_AGENT_SDK_CLIENT_APP: "not-grok-bot" });
+
+/** The environment a run gets: the connection's keys never go on a command line. */
+const runEnv = (setup: ClaudeSetup) => ({ ...planEnv(), ...setup.env });
+
+/** The credential helpers go in Claude Code's flag settings, so it runs and refreshes them as it would for the human. */
+const helperSettings = ({ settings }: ClaudeSetup) =>
+  Object.keys(settings).length > 0 ? { settings } : {};
 
 const isEffort = (level: string): level is Effort =>
   EFFORTS.some((effort) => effort === level);
@@ -134,8 +157,13 @@ async function botServer(
   });
 }
 
-/** Options shared by turns and one-off answers: nothing from the user's own Claude Code setup. */
-function baseOptions(model: string, instructions: string, cwd?: string) {
+/** Options shared by turns and one-off answers: of the user's own Claude Code setup, only its connection. */
+function baseOptions(
+  model: string,
+  instructions: string,
+  setup: ClaudeSetup,
+  cwd?: string
+) {
   return {
     pathToClaudeCodeExecutable: claudePath(),
     systemPrompt: instructions,
@@ -148,7 +176,8 @@ function baseOptions(model: string, instructions: string, cwd?: string) {
     strictMcpConfig: true,
     persistSession: false,
     cwd,
-    env: planEnv(),
+    env: runEnv(setup),
+    ...helperSettings(setup),
   };
 }
 
@@ -157,9 +186,10 @@ type ResultMessage = Extract<SDKMessage, { type: "result" }>;
 /**
  * Keeps what a turn's stream says about its API calls and the plan's limits,
  * since a failed result alone doesn't say when the plan resets. `onSignedOut`
- * hears when the failure was the login.
+ * hears when the failure was the login. A gateway that quotes the run's key
+ * back has it masked before the words go anywhere.
  */
-function failureWatch(onSignedOut: () => void) {
+function failureWatch(setup: ClaudeSetup, onSignedOut: () => void) {
   let error: SDKAssistantMessageError | undefined;
   let limit: SDKRateLimitInfo | undefined;
   return {
@@ -171,15 +201,20 @@ function failureWatch(onSignedOut: () => void) {
       }
     },
     explain(message: ResultMessage) {
-      const detail =
+      const detail = masked(
         message.subtype === "success"
           ? message.result
-          : message.errors.join("\n") || message.subtype;
+          : message.errors.join("\n") || message.subtype,
+        setup
+      );
       const failure = claudeFailure({ detail, error, limit });
-      if (failure.refusal === "signed-out") {
-        onSignedOut();
+      if (failure.refusal !== "signed-out") {
+        return failure;
       }
-      return failure;
+      onSignedOut();
+      return setup.via
+        ? new EngineFailure(refusedBy(setup.via), "signed-out")
+        : failure;
     },
   };
 }
@@ -284,13 +319,17 @@ const asProviderModel = (info: ModelInfo): ProviderModel => ({
   efforts: info.supportedEffortLevels?.filter(isEffort),
 });
 
-/** The models the plan offers, with the efforts each takes. They come with Claude Code's handshake, so no prompt is sent. */
-async function planModels(): Promise<ProviderModel[]> {
+/**
+ * The models the plan (or the gateway, with model discovery on) offers, with
+ * the efforts each takes. They come with Claude Code's handshake, so no
+ * prompt is sent.
+ */
+async function planModels(setup: ClaudeSetup): Promise<ProviderModel[]> {
   const { query } = await claudeSdk();
   const controller = new AbortController();
   const probe = query({
     prompt: silence(controller.signal),
-    options: { ...baseOptions("", ""), abortController: controller },
+    options: { ...baseOptions("", "", setup), abortController: controller },
   });
   const timeout = AbortSignal.timeout(STATUS_TIMEOUT_MS);
   try {
@@ -317,18 +356,26 @@ async function planModels(): Promise<ProviderModel[]> {
   }
 }
 
-type AuthStatus = { loggedIn?: boolean; email?: string };
+type AuthStatus = { loggedIn?: boolean; email?: string; apiProvider?: string };
+
+/** The clouds Claude Code can run on, as `auth status` names them; it knows of managed settings that pick one. */
+const CLOUDS: Record<string, string> = {
+  bedrock: "Amazon Bedrock",
+  vertex: "Google Vertex AI",
+  foundry: "Microsoft Foundry",
+};
 
 /**
  * What `claude auth status --json` says. Signed out, it exits 1 but still
  * prints the JSON (and nothing on stderr), so the output counts either way.
+ * A key in the connection's environment counts as signed in.
  */
-function authStatus(path: string) {
+function authStatus(path: string, setup: ClaudeSetup) {
   return new Promise<AuthStatus>((resolve, reject) => {
     execFile(
       path,
       ["auth", "status", "--json"],
-      { timeout: STATUS_TIMEOUT_MS, env: planEnv() },
+      { timeout: STATUS_TIMEOUT_MS, env: runEnv(setup) },
       (error, stdout, stderr) => {
         try {
           resolve(JSON.parse(stdout) as AuthStatus);
@@ -350,12 +397,14 @@ const envAssignments = (env: Record<string, string>) =>
     .join(" ");
 
 export function createClaudeEngine() {
-  // `claude auth status` still says signed in after a login expires; only a
-  // turn finds out. So a refused login is remembered until the human signs in again.
-  let loginRefused = false;
-  const watchFailures = () =>
-    failureWatch(() => {
-      loginRefused = true;
+  // `claude auth status` still says signed in after a login expires (or a
+  // gateway stops taking a key); only a turn finds out. So the connection a
+  // turn found refused is remembered until the human signs in again or
+  // changes it.
+  let refused: string | null = null;
+  const watchFailures = (setup: ClaudeSetup) =>
+    failureWatch(setup, () => {
+      refused = fingerprintOf(setup);
     });
 
   const engine: SubscriptionEngine = {
@@ -365,7 +414,10 @@ export function createClaudeEngine() {
       const server = await botServer(request.tools, request.signal, (name) => {
         waitingOnHuman ||= request.endsTurn.includes(name);
       });
-      const { query } = await claudeSdk();
+      const [{ query }, setup] = await Promise.all([
+        claudeSdk(),
+        claudeSetup(),
+      ]);
       // A Stop during that await has already fired, so the listener below
       // would never hear it and the query would start anyway.
       request.signal.throwIfAborted();
@@ -385,6 +437,7 @@ export function createClaudeEngine() {
           ...baseOptions(
             request.model,
             `${request.instructions}\n\n${TRANSCRIPT_RULES}`,
+            setup,
             request.cwd
           ),
           effort: request.effort,
@@ -404,7 +457,7 @@ export function createClaudeEngine() {
         },
       });
       const blocks: OpenBlocks = new Map();
-      const failures = watchFailures();
+      const failures = watchFailures(setup);
       try {
         for await (const message of turn) {
           if (waitingOnHuman) {
@@ -435,12 +488,15 @@ export function createClaudeEngine() {
     },
 
     async complete({ model, instructions, prompt }) {
-      const { query } = await claudeSdk();
+      const [{ query }, setup] = await Promise.all([
+        claudeSdk(),
+        claudeSetup(),
+      ]);
       let answer = "";
-      const failures = watchFailures();
+      const failures = watchFailures(setup);
       for await (const message of query({
         prompt,
-        options: { ...baseOptions(model, instructions), maxTurns: 1 },
+        options: { ...baseOptions(model, instructions, setup), maxTurns: 1 },
       })) {
         failures.see(message);
         if (message.type === "result") {
@@ -458,23 +514,31 @@ export function createClaudeEngine() {
       if (!path) {
         return { state: "missing", hint: NOT_INSTALLED };
       }
+      // The human looking is the cue to read their login shell again too.
+      const setup = await claudeSetup({ fresh: true });
       try {
-        const status = await authStatus(path);
-        if (status.loggedIn && loginRefused) {
-          return { state: "signed-out", hint: EXPIRED_HINT };
+        const status = await authStatus(path, setup);
+        if (!status.loggedIn) {
+          return { state: "signed-out", hint: SIGN_IN_HINT };
         }
-        return status.loggedIn
-          ? {
-              state: "ready",
-              account: status.email ?? null,
-              models: await planModels(),
-            }
-          : { state: "signed-out", hint: SIGN_IN_HINT };
+        const via = CLOUDS[status.apiProvider ?? ""] ?? setup.via;
+        if (refused === fingerprintOf(setup)) {
+          return via
+            ? { state: "error", error: refusedBy(via) }
+            : { state: "signed-out", hint: EXPIRED_HINT };
+        }
+        return {
+          state: "ready",
+          account: via ?? status.email ?? null,
+          models: await planModels(setup),
+          ...(via ? { via } : {}),
+        };
       } catch (error) {
+        const said = masked(describeError(error), setup);
         // Older versions only said so in words.
-        return SIGNED_OUT_ERROR.test(describeError(error))
+        return SIGNED_OUT_ERROR.test(said)
           ? { state: "signed-out", hint: SIGN_IN_HINT }
-          : { state: "error", error: describeError(error) };
+          : { state: "error", error: said };
       }
     },
   };
@@ -492,7 +556,7 @@ export function createClaudeEngine() {
         return { error: NOT_INSTALLED };
       }
       // Whether the new login works is up to the next turn.
-      loginRefused = false;
+      refused = null;
       const script = join(
         tmpdir(),
         `sign-in-to-claude-${randomUUID()}.command`
@@ -503,7 +567,8 @@ export function createClaudeEngine() {
           "#!/bin/zsh",
           "# Opened by Not Grok Bot to sign Claude Code in to your Claude plan.",
           'rm -f -- "$0"',
-          // The same environment turns get, so the login lands where they look.
+          // The environment turns get, so the login lands where they look,
+          // less the connection's keys, which never go in a file.
           `if env -i ${envAssignments(planEnv())} ${quoted(path)} auth login --claudeai; then`,
           "  echo",
           '  echo "Signed in. You can close this window and go back to Not Grok Bot."',

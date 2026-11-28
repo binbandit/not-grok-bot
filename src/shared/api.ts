@@ -75,7 +75,13 @@ export type ProviderModel = {
 export type ProviderStatus =
   | { state: "missing"; hint: string }
   | { state: "signed-out"; hint: string }
-  | { state: "ready"; account: string | null; models: ProviderModel[] }
+  | {
+      state: "ready";
+      account: string | null;
+      models: ProviderModel[];
+      /** Where the plan's app reaches its models when it isn't the plan itself: a gateway's host, "Amazon Bedrock". */
+      via?: string;
+    }
   | { state: "error"; error: string };
 
 export type SubscriptionId = "claude" | "codex" | "copilot";

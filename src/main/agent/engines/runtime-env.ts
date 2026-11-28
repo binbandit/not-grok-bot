@@ -5,6 +5,9 @@
 // (CLAUDE_CODE_USE_BEDROCK with AWS credentials, ANTHROPIC_BASE_URL,
 // CLAUDE_CONFIG_DIR, OPENAI_BASE_URL, GH_TOKEN) or loads code into the runtime
 // (NODE_OPTIONS). A bot then bills the plan Settings shows however the app was opened.
+// Claude Code's own connection, as the human set it up for their `claude`,
+// comes from claude-setup.ts instead: their settings and login shell, not
+// whichever terminal opened the app.
 
 /** Where home, programs and temp files are, who the user is, and the locale. */
 const SYSTEM = [
@@ -21,7 +24,7 @@ const SYSTEM = [
 ];
 
 /** How to reach the internet, which many company networks need. */
-const NETWORK = [
+export const NETWORK = [
   "HTTPS_PROXY",
   "HTTP_PROXY",
   "ALL_PROXY",

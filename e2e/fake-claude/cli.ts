@@ -7,8 +7,9 @@ import { createInterface } from "node:readline";
 // protocol (the initialize handshake, a streamed reply, a plan limit) and the
 // `auth` commands. State lives in $FAKE_CLAUDE_DIR: `signed-in` marks the
 // login, `expired` makes turns fail on it (while `auth status` still says
-// signed in, as Claude Code does), `calls.jsonl` gets each run's arguments and
-// the names of the environment variables it was started with,
+// signed in, as Claude Code does), and a key in its environment counts as
+// signed in too. `calls.jsonl` gets each run's arguments, the names of the
+// environment variables it was started with and the base URL among them,
 // `initialize.jsonl` each session's initialize request (the system prompt is
 // in it), and `prompts.jsonl` each user message as the Agent SDK sent it.
 
@@ -18,7 +19,7 @@ const expired = join(dir, "expired");
 const args = process.argv.slice(2);
 appendFileSync(
   join(dir, "calls.jsonl"),
-  `${JSON.stringify({ args, env: Object.keys(process.env) })}\n`
+  `${JSON.stringify({ args, env: Object.keys(process.env), baseUrl: process.env.ANTHROPIC_BASE_URL })}\n`
 );
 
 /** Splits text into words that keep their trailing space, to stream them like tokens. */
@@ -236,7 +237,14 @@ function answer(message: Incoming) {
   }
 }
 
-if (args[0] === "auth" && args[1] === "status") {
+/** What `auth status` says of a key in the environment: signed in, with no account to name. */
+const keyed = process.env.ANTHROPIC_AUTH_TOKEN
+  ? { loggedIn: true, authMethod: "oauth_token", apiProvider: "firstParty" }
+  : null;
+
+if (args[0] === "auth" && args[1] === "status" && keyed) {
+  process.stdout.write(JSON.stringify(keyed));
+} else if (args[0] === "auth" && args[1] === "status") {
   const loggedIn = existsSync(signedIn);
   process.stdout.write(
     JSON.stringify(

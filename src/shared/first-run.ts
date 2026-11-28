@@ -49,7 +49,8 @@ export function foundLine(detected: Detected, best: ProviderId): string | null {
     return "Claude Code, Codex and Copilot CLI aren't on this Mac. Connect an AI gateway, or install one of them and open the app again.";
   }
   const plan = PROVIDER_NAMES[best];
-  if (detected[best].state !== "ready") {
+  const status = detected[best];
+  if (status.state !== "ready") {
     return null;
   }
   const backups = backupsFor(detected, best).map((id) => PROVIDER_NAMES[id]);
@@ -57,5 +58,8 @@ export function foundLine(detected: Detected, best: ProviderId): string | null {
     backups.length > 0
       ? ` When it runs out, ${listed(backups)} ${backups.length > 1 ? "take" : "takes"} over.`
       : "";
-  return `${APPS[best]} is signed in. Bots will think with your ${plan} plan.${takeOver}`;
+  // A gateway or a cloud the human set the app up with, not the plan's own sign-in.
+  return status.via
+    ? `${APPS[best]} is set up with ${status.via}. Bots will think with ${plan} through it.${takeOver}`
+    : `${APPS[best]} is signed in. Bots will think with your ${plan} plan.${takeOver}`;
 }
