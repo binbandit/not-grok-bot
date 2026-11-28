@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ProviderModel } from "@/shared/api";
 import {
+  backgroundModel,
   lightClaudeModel,
   lightCodexModel,
   lightCopilotModel,
@@ -171,4 +172,23 @@ test("the picker says what a model costs next to the others", () => {
   expect(
     modelTradeoff("codex", { id: "gpt-6.2-sol", label: "GPT-6.2-Sol" })
   ).toBeNull();
+});
+
+test("background work thinks at low effort unless the human picked one", () => {
+  expect(backgroundModel({ provider: "codex", model: "" }, listed)).toEqual({
+    provider: "codex",
+    model: "",
+    effort: "low",
+  });
+  // A pick stands, and a model that takes no effort (or isn't listed yet) is left as it is.
+  const picked = { provider: "claude", model: "opus", effort: "high" } as const;
+  expect(backgroundModel(picked, listed)).toEqual(picked);
+  const unlisted = { provider: "codex", model: "gpt-7" } as const;
+  expect(backgroundModel(unlisted, listed)).toEqual(unlisted);
+  expect(backgroundModel(unlisted, null)).toEqual(unlisted);
+  // No effort to set on the gateway, and none worth setting on Copilot, which bills by the request.
+  const gateway = { provider: "gateway", model: "big-model" } as const;
+  expect(backgroundModel(gateway, listed)).toEqual(gateway);
+  const copilot = { provider: "copilot", model: "" } as const;
+  expect(backgroundModel(copilot, listed)).toEqual(copilot);
 });

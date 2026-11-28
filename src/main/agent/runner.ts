@@ -399,6 +399,7 @@ export function createRunner(services: Services) {
     const request: TurnRequest = {
       model,
       effort,
+      background,
       instructions: buildInstructions({
         bot,
         teammates: teammatesOf(bot, bots),
@@ -482,8 +483,12 @@ export function createRunner(services: Services) {
         prepare: async (model, note) =>
           prepare(
             bot,
-            // A light routine (a quick check) runs on the provider's light model.
-            routineRun?.routine.light ? await lightModels.for(model) : model,
+            // A light routine (a quick check) runs on the provider's light
+            // model, and other background work at low effort.
+            await lightModels.for(model, {
+              light: routineRun?.routine.light === true,
+              background,
+            }),
             conversationId,
             [trigger, note].filter(Boolean).join("\n\n") || null,
             signal,

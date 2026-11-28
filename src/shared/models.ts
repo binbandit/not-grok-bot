@@ -209,3 +209,30 @@ export function lightModel(
     ? { provider: model.provider, model: id, effort: "low" }
     : { provider: model.provider, model: id };
 }
+
+/**
+ * What background work (routines, task bots, teammates' hand-offs) thinks
+ * with when nobody picked an effort: its model at low effort, when the model
+ * takes one (see `models`, the provider's list). Nobody reads along while it
+ * works, and the thinking a higher effort buys is billed as output on every
+ * model call of the turn. An effort the human picked for the bot or the team
+ * stands. The gateway has no effort to set, and Copilot bills a request
+ * whatever its effort (which is part of its session, so changing it between
+ * turns would start a new one).
+ */
+export function backgroundModel(
+  model: ModelRef,
+  models: readonly ProviderModel[] | null
+): ModelRef {
+  if (
+    model.provider === "gateway" ||
+    model.provider === "copilot" ||
+    model.effort
+  ) {
+    return model;
+  }
+  const takesLow = models
+    ?.find((option) => option.id === model.model)
+    ?.efforts?.includes("low");
+  return takesLow ? { ...model, effort: "low" } : model;
+}

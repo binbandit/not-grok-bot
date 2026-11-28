@@ -1,12 +1,14 @@
 import type { Engines } from "@/agent/engines";
 import type { ProviderModel, SubscriptionId } from "@/shared/api";
-import { lightModel } from "@/shared/models";
+import { backgroundModel, lightModel } from "@/shared/models";
 import type { ModelRef } from "@/shared/types";
 import type { Store } from "@/store";
 
-// A light routine thinks with its provider's light model (see lightModel in
-// shared/models.ts). Which one that is comes from the provider's own model
-// list, which takes a moment to ask for, so a list is kept for an hour.
+// A light routine thinks with its provider's light model, and other
+// background work at low effort (see lightModel and backgroundModel in
+// shared/models.ts). Which model is light and which efforts a model takes
+// come from the provider's own model list, which takes a moment to ask for,
+// so a list is kept for an hour.
 
 const FRESH_MS = 60 * 60_000;
 
@@ -36,12 +38,21 @@ export function createLightModels(store: Store, engines: Engines) {
     return models;
   }
 
+  const listFor = (model: ModelRef) =>
+    model.provider === "gateway" ? null : modelsOf(model.provider);
+
   return {
-    /** What a light routine's turn runs on instead of `model`. */
-    async for(model: ModelRef): Promise<ModelRef> {
-      const models =
-        model.provider === "gateway" ? null : await modelsOf(model.provider);
-      return lightModel(model, store.settings(), models);
+    /** What a turn runs on instead of `model`: a light routine's light model, or background work's lower effort. */
+    async for(
+      model: ModelRef,
+      turn: { light: boolean; background: boolean }
+    ): Promise<ModelRef> {
+      if (turn.light) {
+        return lightModel(model, store.settings(), await listFor(model));
+      }
+      return turn.background
+        ? backgroundModel(model, await listFor(model))
+        : model;
     },
   };
 }

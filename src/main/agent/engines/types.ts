@@ -10,6 +10,8 @@ export type TurnRequest = {
   model: string;
   /** How hard to think; unset leaves it to the model. Only Claude and Codex use it. */
   effort?: Effort;
+  /** Nobody is waiting on it (a routine, a task bot): engines that can cap its output do. */
+  background?: boolean;
   instructions: string;
   /** The chat so far, oldest first. */
   history: HistoryLine[];
