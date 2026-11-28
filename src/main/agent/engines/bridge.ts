@@ -187,6 +187,24 @@ export const transcriptBlocks = (lines: readonly HistoryLine[], note: string) =>
     text,
   }));
 
+/**
+ * The blocks with a cache mark on the last one, for Claude Code. It marks its
+ * own blocks too, but on its newest models its last mark is on an environment
+ * block it puts after the chat, a prefix the next turn's longer chat never
+ * repeats. This mark ends where the next turn carries on, so that turn reads
+ * the whole chat back from the cache. (Its 2 system marks, this one and its
+ * last make the API's limit of 4.)
+ */
+export function cacheMarked(blocks: ReturnType<typeof transcriptBlocks>) {
+  const last = blocks.at(-1);
+  return last
+    ? [
+        ...blocks.slice(0, -1),
+        { ...last, cache_control: { type: "ephemeral" as const } },
+      ]
+    : blocks;
+}
+
 /** A kept thread this small always carries on. */
 const RESUME_FLOOR_TOKENS = 20_000;
 /** Roughly how many characters a token is, to size a prompt without a tokenizer. */

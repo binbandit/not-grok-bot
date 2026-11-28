@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { tool } from "ai";
 import { z } from "zod";
 import {
+  cacheMarked,
   outgrown,
   runTool,
   transcript,
@@ -120,6 +121,21 @@ describe("transcript", () => {
     );
     expect(next.slice(0, sent.length)).toEqual(sent);
     expect(next.at(-1)).toEqual({ type: "text", text: "[Now: 9:01]" });
+  });
+
+  test("only the last block is marked for the cache, where the next turn carries on", () => {
+    const marked = cacheMarked(
+      transcriptBlocks([line("a", "user", "Book a table")], "[Now: 9:00]")
+    );
+    expect(marked).toEqual([
+      { type: "text", text: "Them: Book a table" },
+      {
+        type: "text",
+        text: "[Now: 9:00]",
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    expect(cacheMarked([])).toEqual([]);
   });
 });
 

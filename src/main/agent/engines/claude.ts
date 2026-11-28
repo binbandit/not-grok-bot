@@ -16,6 +16,7 @@ import { shell } from "electron";
 import { z } from "zod";
 import type { ToolPart } from "@/agent/engines/bridge";
 import {
+  cacheMarked,
   descriptionOf,
   inputJsonSchema,
   runTool,
@@ -100,6 +101,23 @@ const planEnv = () =>
 
 /** The environment a run gets: the connection's keys never go on a command line. */
 const runEnv = (setup: ClaudeSetup) => ({ ...planEnv(), ...setup.env });
+
+/**
+ * Claude Code's own switches for a bot's model calls. Every turn is a new
+ * Claude Code session, and Claude Code would first ask the turn's model to
+ * name it, a call the size of the chat that nobody ever sees; turning off its
+ * "nonessential traffic" (titles, telemetry, update checks) stops that. The
+ * bot's tools are always loaded, so its tool search (a placeholder tool on
+ * every call) is off too. Background turns also get the output cap Claude
+ * Code had before its newest models (32K a call, thinking included, instead
+ * of 128K), so a turn nobody watches can't run away.
+ */
+const turnEnv = (setup: ClaudeSetup, background = false) => ({
+  ...runEnv(setup),
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  ENABLE_TOOL_SEARCH: "false",
+  ...(background ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: "32000" } : {}),
+});
 
 /** The credential helpers go in Claude Code's flag settings, so it runs and refreshes them as it would for the human. */
 const helperSettings = ({ settings }: ClaudeSetup) =>
@@ -409,10 +427,16 @@ export function createClaudeEngine() {
 
   const engine: SubscriptionEngine = {
     async *stream(request: TurnRequest) {
-      // After ask_user the bot waits for the human, so whatever it starts next is cut off.
+      // After ask_user (or nothing_to_report) the bot waits for the human, so
+      // Claude Code is stopped before it asks the model what's next: a call
+      // over the whole turn whose answer nobody would see.
       let waitingOnHuman = false;
+      let stop: (() => void) | null = null;
       const server = await botServer(request.tools, request.signal, (name) => {
-        waitingOnHuman ||= request.endsTurn.includes(name);
+        if (request.endsTurn.includes(name) && !waitingOnHuman) {
+          waitingOnHuman = true;
+          stop?.();
+        }
       });
       const [{ query }, setup] = await Promise.all([
         claudeSdk(),
@@ -429,7 +453,9 @@ export function createClaudeEngine() {
           type: "user",
           message: {
             role: "user",
-            content: transcriptBlocks(request.history, request.note),
+            content: cacheMarked(
+              transcriptBlocks(request.history, request.note)
+            ),
           },
           parent_tool_use_id: null,
         }),
@@ -440,6 +466,7 @@ export function createClaudeEngine() {
             setup,
             request.cwd
           ),
+          env: turnEnv(setup, request.background),
           effort: request.effort,
           mcpServers: { [SERVER]: server },
           allowedTools: Object.keys(request.tools).map(
@@ -456,28 +483,36 @@ export function createClaudeEngine() {
           abortController: controller,
         },
       });
+      stop = () => {
+        void turn.interrupt().catch(() => undefined);
+      };
       const blocks: OpenBlocks = new Map();
       const failures = watchFailures(setup);
       try {
         for await (const message of turn) {
-          if (waitingOnHuman) {
+          failures.see(message);
+          if (message.type === "result") {
+            yield usageOf(message);
+            // Stopped on purpose after ask_user: the turn did its job.
+            if (
+              message.is_error &&
+              !request.signal.aborted &&
+              !waitingOnHuman
+            ) {
+              throw failures.explain(message);
+            }
             break;
           }
-          failures.see(message);
-          if (message.type === "stream_event") {
-            const part = turnPart(message.event, blocks);
-            if (part) {
-              yield part;
-            }
-          } else if (message.type === "rate_limit_event") {
+          if (message.type === "rate_limit_event") {
             const window = windowOf(message.rate_limit_info);
             if (window) {
               yield window;
             }
-          } else if (message.type === "result") {
-            yield usageOf(message);
-            if (message.is_error && !request.signal.aborted) {
-              throw failures.explain(message);
+          } else if (message.type === "stream_event" && !waitingOnHuman) {
+            // Whatever it starts after ask_user is cut off.
+            const part = turnPart(message.event, blocks);
+            if (part) {
+              yield part;
             }
           }
         }
@@ -496,7 +531,11 @@ export function createClaudeEngine() {
       const failures = watchFailures(setup);
       for await (const message of query({
         prompt,
-        options: { ...baseOptions(model, instructions, setup), maxTurns: 1 },
+        options: {
+          ...baseOptions(model, instructions, setup),
+          env: turnEnv(setup),
+          maxTurns: 1,
+        },
       })) {
         failures.see(message);
         if (message.type === "result") {

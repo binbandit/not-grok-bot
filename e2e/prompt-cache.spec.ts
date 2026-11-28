@@ -115,10 +115,22 @@ test("a Claude turn's prompt starts with the last one's blocks, which Claude Cod
       await moveClockOn(app, 3);
       await say(page, text, "Hello from Claude.", n + 1);
     }
-    const prompts = linesOf(join(state, "prompts.jsonl")).map(
+    const marked = linesOf(join(state, "prompts.jsonl")).map(
       (message) =>
-        (message.message as { content: { type: string; text: string }[] })
-          .content
+        (
+          message.message as {
+            content: { type: string; text: string; cache_control?: unknown }[];
+          }
+        ).content
+    );
+    // Only the last block is marked for the cache: where the next turn carries on.
+    for (const blocks of marked) {
+      expect(blocks.map((block) => Boolean(block.cache_control))).toEqual(
+        blocks.map((_, i) => i === blocks.length - 1)
+      );
+    }
+    const prompts = marked.map((blocks) =>
+      blocks.map(({ type, text }) => ({ type, text }))
     );
     expect(prompts).toHaveLength(3);
     for (const [i, blocks] of prompts.entries()) {
