@@ -278,20 +278,19 @@ export function createTools(services: Services, run: Run): ToolSet {
     }),
     read_file: tool({
       description:
-        "Read a text file from your workspace (or an absolute path the human attached). Read several at once with more_paths. A long file comes in parts.",
+        "Read a text file from your workspace (or an absolute path the human attached), and any more_paths with it. A long file comes in parts.",
       inputSchema: z.object({
         path: z.string(),
         more_paths: z
           .array(z.string())
           .max(BATCH - 1)
-          .optional()
-          .describe("More files to read in the same call"),
+          .optional(),
         from_line: z
           .number()
           .int()
           .min(1)
           .optional()
-          .describe("Where to start in path, for the next part of a long file"),
+          .describe("Where to start, for the next part of a long file"),
       }),
       execute: async ({ path, more_paths = [], from_line = 1 }) => {
         const paths = [path, ...more_paths];
@@ -328,7 +327,7 @@ export function createTools(services: Services, run: Run): ToolSet {
     }),
     edit_file: tool({
       description:
-        "Replace an exact snippet in a text file. old_text must appear exactly once; include enough surrounding lines to make it unique. More edits to the same file go in more_edits, applied in order.",
+        "Replace an exact snippet in a text file, then any more_edits in order. old_text must appear exactly once; include enough surrounding lines to make it unique.",
       inputSchema: z.object({
         path: z.string(),
         old_text: z.string(),
@@ -425,14 +424,13 @@ export function createTools(services: Services, run: Run): ToolSet {
   const human: ToolSet = {
     run_command: tool({
       description:
-        "Run a zsh command on the human's Mac, in your workspace folder. Returns its output (the middle of a long one is cut) and exit code. One command per string, never chained with && or ;, so the human's \"Always allow\" rules apply. Put the commands that come next in more_commands to run them in the same call: each is approved on its own, and after one fails only read-only ones still run.",
+        "Run a zsh command on the human's Mac, in your workspace folder, then any more_commands in order, each approved on its own (after a failure only read-only ones run). Returns output (the middle of a long one is cut) and exit codes. One command per string, never chained with && or ;, so the human's \"Always allow\" rules apply.",
       inputSchema: z.object({
         command: z.string(),
         more_commands: z
           .array(z.string())
           .max(BATCH - 1)
-          .optional()
-          .describe("Commands to run after it, in order, one per string"),
+          .optional(),
         timeout_seconds: z.number().int().min(1).max(600).optional(),
       }),
       execute: async ({ command, more_commands = [], timeout_seconds }) => {

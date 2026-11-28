@@ -467,7 +467,7 @@ export function createChiefTools(
     }),
 
     save_repo_notes: tool({
-      description: `Replace the repo notes every task bot reads on every step: how to build, test, lint and typecheck, the layout, conventions, gotchas. Pass the whole notes (what you leave out is dropped), under ${PROMPT_LIMITS.repoNotes} characters: point to the repo's own docs for the rest.`,
+      description: `Replace the repo notes every task bot reads on every step: how to build, test, lint and typecheck, the layout, conventions, gotchas. Pass the whole notes (what you leave out is dropped), under ${PROMPT_LIMITS.repoNotes} characters.`,
       inputSchema: z.object({ notes: z.string() }),
       execute: ({ notes }) => {
         if (notes.trim().length > PROMPT_LIMITS.repoNotes) {
