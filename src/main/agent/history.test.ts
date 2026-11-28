@@ -117,6 +117,40 @@ describe("historyLines", () => {
     ]);
   });
 
+  test("a report reads once, says who sent it after they retire, and long details stay short", () => {
+    const items: Item[] = [
+      {
+        ...base(),
+        kind: "event",
+        botId: "gone",
+        icon: "message-in",
+        text: "Message from fix-login",
+        targetBotId: "gone",
+      },
+      { ...base(), kind: "bot", botId: "gone", text: "Fixed the redirect." },
+      {
+        ...base(),
+        kind: "event",
+        botId: "cos",
+        icon: "memory",
+        text: "Updated the repo notes",
+        detail: "x".repeat(5000),
+      },
+    ];
+    const names = {
+      get: (id: string) =>
+        bots.get(id) ?? (id === "gone" ? { name: "fix-login" } : undefined),
+    };
+    const [report, notes, ...rest] = historyLines(items, slm, names, {
+      userName: "",
+      group: false,
+    }).map((line) => line.text);
+    expect(report).toBe("fix-login: Fixed the redirect.");
+    expect(notes?.length).toBeLessThan(900);
+    expect(notes).toEndWith("…]");
+    expect(rest).toEqual([]);
+  });
+
   test("thoughts stay out, the bot's own and its teammates'", () => {
     const items: Item[] = [
       { ...base(), kind: "user", text: "Plan my week", attachments: [] },

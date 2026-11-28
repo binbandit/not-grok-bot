@@ -8,13 +8,27 @@ import type { Bot, Item } from "@/shared/types";
 
 const LETTERS = "ABCDEFGHIJ";
 const KEEP_PAGE_RESULTS = 2;
+/**
+ * An event's detail (a teammate's reply, a saved note, a command) in a later
+ * turn. The bot read it in full when it happened; afterwards it rides along
+ * in every turn's prompt for a long while, so only its start does.
+ */
+const DETAIL_LIMIT = 800;
+
+const clipped = (text: string) =>
+  text.length > DETAIL_LIMIT ? `${text.slice(0, DETAIL_LIMIT - 1)}…` : text;
+
+/** Who wrote something, by id: the team, and bots that have since left it (retired task bots). */
+export type Names = {
+  get: (botId: string) => Pick<Bot, "name"> | undefined;
+};
 
 type Line = Omit<HistoryLine, "id">;
 
 function describe(
   item: Item,
   self: Bot,
-  bots: ReadonlyMap<string, Bot>,
+  bots: Names,
   userName: string,
   group: boolean
 ): Line | null {
@@ -40,7 +54,13 @@ function describe(
         ? { role: "assistant", text: item.text }
         : { role: "user", text: `${nameOf(item.botId)}: ${item.text}` };
     case "event": {
-      const text = item.detail ? `${item.text}: ${item.detail}` : item.text;
+      // "Message from X" heads X's message, which is the next line anyway.
+      if (item.icon === "message-in" && !item.detail) {
+        return null;
+      }
+      const text = item.detail
+        ? `${item.text}: ${clipped(item.detail)}`
+        : item.text;
       return mine
         ? { role: "assistant", text: `[${text}]` }
         : {
@@ -71,7 +91,7 @@ function describe(
       return mine
         ? {
             role: "assistant",
-            text: `[Asked for approval to ${item.title}: ${redact(item.detail)} → ${item.status}]`,
+            text: `[Asked for approval to ${item.title}: ${clipped(redact(item.detail))} → ${item.status}]`,
           }
         : null;
     case "takeover":
@@ -102,7 +122,7 @@ export type HistoryLine = {
 export function historyLines(
   items: readonly Item[],
   self: Bot,
-  bots: ReadonlyMap<string, Bot>,
+  bots: Names,
   options: { userName: string; group: boolean }
 ): HistoryLine[] {
   const userName = options.userName || "The human";
