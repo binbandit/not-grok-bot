@@ -29,6 +29,9 @@ export function useLoginShellPath() {
   }
 }
 
+/** Whether a program is on the PATH. */
+export const isInstalled = (name: string) => findExecutable(name) !== null;
+
 /** Where a program is on the PATH, such as the Claude Code or Codex app; null when it isn't installed. */
 export function findExecutable(name: string): string | null {
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {

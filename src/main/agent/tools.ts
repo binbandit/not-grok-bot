@@ -6,8 +6,10 @@ import { Cron } from "croner";
 import { z } from "zod";
 import { isAcknowledgement } from "@/agent/acknowledgements";
 import { placeFor } from "@/agent/approvals";
+import { builtinSkills, withBuiltins } from "@/agent/builtin-skills";
 import { waitFor } from "@/agent/waiters";
 import { formatSnapshot } from "@/computer/page-script";
+import { isInstalled } from "@/env";
 import { redact } from "@/redact";
 import { watchCommands, watchProblem } from "@/routine-watch";
 import type { Services } from "@/services";
@@ -624,10 +626,13 @@ export function createTools(services: Services, run: Run): ToolSet {
     }),
     read_skill: tool({
       description:
-        "Load a saved skill's step-by-step instructions. A name that doesn't match lists every skill.",
+        "Load a skill's step-by-step instructions (saved or built in). A name that doesn't match lists every skill.",
       inputSchema: z.object({ name: z.string() }),
       execute: ({ name }) => {
-        const skills = store.skills.all();
+        const skills = withBuiltins(
+          store.skills.all(),
+          builtinSkills(isInstalled)
+        );
         const skill = skills.find(
           (candidate) => candidate.name.toLowerCase() === name.toLowerCase()
         );

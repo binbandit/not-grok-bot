@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { dialog, shell } from "electron";
 
 import { backgroundHold } from "@/agent/background-work";
+import { builtinSkills } from "@/agent/builtin-skills";
 import { createProviderChecks } from "@/agent/engines/checks";
 import { createPlans } from "@/agent/engines/plans";
 import type { Runner } from "@/agent/runner";
@@ -10,6 +11,7 @@ import { draftSkill } from "@/agent/teach";
 import { settleWaiter } from "@/agent/waiters";
 import { addBot, freshMark, removeBot } from "@/bots";
 import { createDataControls } from "@/data";
+import { isInstalled } from "@/env";
 import { listModels, saveGateway, testGateway } from "@/gateway";
 import { changesSince } from "@/git";
 import { createDeveloperControls } from "@/local-api/developer";
@@ -82,6 +84,7 @@ export function createApi(
       routines: store.routines.all(),
       memories: store.memories.all(),
       skills: store.skills.all(),
+      builtinSkills: builtinSkills(isInstalled),
       connectors: store.connectors.all(),
       approvalRules: store.approvalRules.all(),
       projects: store.projects.all(),

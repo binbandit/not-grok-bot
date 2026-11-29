@@ -97,6 +97,7 @@ export const useStore = create<State>()(() => ({
   paused: false,
   waiting: {},
   workspaceDir: "",
+  builtinSkills: [],
   photo: null,
   items: {},
   selectedId: null,

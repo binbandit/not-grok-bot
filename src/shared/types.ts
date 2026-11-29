@@ -602,6 +602,8 @@ export type Snapshot = {
   routines: Routine[];
   memories: Memory[];
   skills: Skill[];
+  /** Skills that ship with the app, for tools installed on this Mac (Kite, Acre). */
+  builtinSkills: Skill[];
   connectors: Connector[];
   approvalRules: ApprovalRule[];
   projects: Project[];

@@ -28,6 +28,7 @@ import { ModsSettings } from "@/components/mods";
 import { TeamPlans } from "@/components/plans";
 import {
   Button,
+  Chip,
   cx,
   Field,
   Group,
@@ -484,8 +485,24 @@ function Connectors() {
 
 function Skills() {
   const skills = useStore((state) => state.skills);
+  const builtin = useStore((state) => state.builtinSkills);
   return (
-    <Group caption="A skill is a recipe for a task, such as how you file expenses. Cite one with / in any chat and the bot follows it. Teach one by recording a task in a bot's computer view.">
+    <Group caption="A skill is a recipe for a task, such as how you file expenses. Cite one with / in any chat and the bot follows it. Teach one by recording a task in a bot's computer view. Built-in skills come with the app, for tools installed on this Mac.">
+      {/* They ship with the app, so they're read, not edited. A saved skill with the same name takes over. */}
+      {builtin.map((skill) => (
+        <Row data-testid="builtin-skill" key={skill.id}>
+          <Sparkles className="text-fg-2" size={16} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              {skill.name}
+              <Chip>Built in</Chip>
+            </span>
+            <span className="text-fg-3 block truncate text-[12px]">
+              {skill.description}
+            </span>
+          </span>
+        </Row>
+      ))}
       {skills.map((skill) => (
         <Row
           key={skill.id}
