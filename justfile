@@ -58,6 +58,10 @@ bench:
 bench-tokens:
     bun run bench:tokens
 
+# Renders resources/icon.svg into the app icon, resources/icon.png.
+icon:
+    ./node_modules/.bin/electron scripts/render-icon.mjs resources/icon.svg resources/icon.png 1024
+
 # Builds the macOS app into release/.
 package:
     bun run dist:dir
