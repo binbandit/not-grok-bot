@@ -156,25 +156,35 @@ Portkey takes your Portkey API key (sent as `x-portkey-api-key`) and a Model Cat
 
 ## Running it
 
+You need macOS, [Bun](https://bun.sh) and [just](https://just.systems) (`brew install just`).
+
 ```sh
-bun install
-bun run dev        # app with hot reload
-bun run dist       # signed .dmg in release/ (dist:dir builds an unpacked app)
+just setup     # install dependencies
+just install   # build the app and put it in ~/Applications
+just dev       # or run it from source, reloading as you edit
 ```
+
+`just install` quits a running copy first, as ⌘Q would, and replaces it; your bots and chats stay in `~/Library/Application Support/Not Grok Bot`. The app is signed when a Developer ID is in your keychain; a build made on your own Mac opens without one. `just dist` builds a `.dmg` to share, and `just uninstall` takes the app out of `~/Applications`.
 
 Projects need `git`. Pull requests need the GitHub CLI (`gh auth login`). The app picks up your login shell's `PATH`, so Homebrew tools work when it's opened from Finder.
 
 ## Development
 
+`just` lists every command.
+
 ```sh
-bun run typecheck  # main/preload, renderer and the ngb command
-bun run check      # Ultracite (Biome) lint + format
-bun run test       # unit tests (bun test)
-bun run e2e        # builds, then drives the real app against a scripted mock gateway
-bun run bench:tokens  # every model call of six everyday scenarios, through the real engines
+just check         # Ultracite (Biome) lint + format; just fix fixes what it can
+just typecheck     # main/preload, renderer and the ngb command
+just test          # unit tests (bun test); pass paths to run some
+just e2e           # builds, then drives the real app against a scripted mock gateway
+just gate          # all of the above: what must pass before a commit
+just bench         # the UI on a big seeded team
+just bench-tokens  # every model call of six everyday scenarios, through the real engines
 ```
 
-`bench:tokens` runs a 10-message chat, a task bot's change, a chief's batch of four, a day of watched routines, a group chat and a bot browsing through the real `claude` and `codex` CLIs (against local mock APIs, with throwaway homes and fake keys), the AI SDK and the fake Copilot, and writes `bench-results/token-burn.md`: calls, input tokens cached and not, output and premium requests, and where every token went. `BURN_ENGINES`, `BURN_SCENARIOS` and `BURN_CLAUDE=real` (through this Mac's own Claude Code endpoint, at real cost) narrow or widen it. The gate's `e2e/token-budget.spec.ts` runs the same scenarios on the mock gateway and the fakes, and fails when one takes more model calls or tokens than its budget.
+End-to-end runs keep their windows see-through and click-through, so you can keep working while they run.
+
+`just bench-tokens` runs a 10-message chat, a task bot's change, a chief's batch of four, a day of watched routines, a group chat and a bot browsing through the real `claude` and `codex` CLIs (against local mock APIs, with throwaway homes and fake keys), the AI SDK and the fake Copilot, and writes `bench-results/token-burn.md`: calls, input tokens cached and not, output and premium requests, and where every token went. `BURN_ENGINES`, `BURN_SCENARIOS` and `BURN_CLAUDE=real` (through this Mac's own Claude Code endpoint, at real cost) narrow or widen it. The gate's `e2e/token-budget.spec.ts` runs the same scenarios on the mock gateway and the fakes, and fails when one takes more model calls or tokens than its budget.
 
 ### How it's put together
 

@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "AI teammates that do real work, on any AI gateway.",
+  "license": "MIT",
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
