@@ -37,10 +37,22 @@ While a bot works, the send button becomes **Stop**. Stopping ends its turn ("Re
 
 If a turn fails (the gateway was down, a plan signed out), the chat says why, in plain words. **Try again** asks the bot to take its last turn again. When the error names a place in Settings, a button opens it.
 
+## Reactions
+
+React to a message the way you would in Messages: hover over it and pick the smiley, or right-click it. The tapbacks come first (❤️ 👍 👎 😂 ‼️ ❓), and the last button takes any emoji, from the Mac's emoji picker or typed.
+
+- **One each.** Everyone in a chat, you and each bot, can put one emoji on a message. Choosing another replaces yours, and choosing the same one again takes it off.
+- **They stack** on the message's top corner, yours in blue and the bots' in gray. Hover over them to see who reacted.
+- **Yours wakes nobody.** A bot doesn't take a turn because you reacted; it reads your reaction in the chat the next time it does.
+- **Bots react too.** When a message only needs an acknowledgement (thanks, ok, a joke), a bot reacts instead of replying. That's its whole answer: no message, no notification, and nothing more for it to spend on the turn. In a group, bots react to each other's messages as well.
+
+Messages you send, a bot's finished messages and the files bots send can all take reactions. They show up in exports, in `ngb chat` and `ngb ask`, over MCP, and to mods.
+
 ## A message's menu
 
 Right-click any message for:
 
+- **The tapbacks**, to react to it.
 - **Reply**, to answer that message specifically. The bot sees which one.
 - **Copy**.
 - **Read aloud** (and **Stop reading**), for a bot's finished message.
@@ -78,7 +90,7 @@ A few rules keep this sensible:
 - **No bouncing work back.** A bot can't send work back to a teammate who's waiting on it.
 - **A busy bot answers later.** Each bot takes one turn at a time across all its chats. A message to a busy bot is queued, and it replies once it's free.
 - **Chains stay short.** After three bots are waiting on each other, the next one has to finish the work itself (or ask you).
-- **Thanks don't cost a turn.** "Thanks!" is delivered, but nobody stops to answer it.
+- **Thanks don't cost a turn.** "Thanks!" from one bot to another is delivered, but nobody stops to answer it. In a chat, a bot answers thanks with a reaction.
 - **Inside a group, they @mention.** A bot that wants a teammate who's in the same group mentions them there rather than messaging privately.
 
 Between a [project's](/docs/projects) bots, messages are their business: they don't mark chats unread or notify you.

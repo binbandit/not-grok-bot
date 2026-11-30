@@ -40,10 +40,10 @@ A bot has one computer, so it takes **one turn at a time across all its chats**.
 `prepare` in `runner.ts` puts together the `TurnRequest` every engine takes:
 
 - **Instructions** (`instructions.ts`): who the bot is, its job and instructions, its teammates, its newest memories, skills, routines and connectors, its repo notes, and how to use its tools. It changes only when one of those does, so providers can cache it.
-- **History** (`history.ts`, `threads.ts`): the chat as a transcript, one line per item, from the bot's point of view. A bot reads up to 80 items. Past that, the oldest 40 drop at once rather than one per turn, so the prompt starts the same way for many turns in a row. Thoughts never go back in.
+- **History** (`history.ts`, `threads.ts`): the chat as a transcript, one line per item, from the bot's point of view. A bot reads up to 80 items. Past that, the oldest 40 drop at once rather than one per turn, so the prompt starts the same way for many turns in a row. Thoughts never go back in. A reaction reads as a line of its own where it happened, so the lines a bot was already shown never change and the cache holds.
 - **The note** that ends the latest message: why the turn started, and what's true right now: the time, and for a chief, where its task bots stand. Things that change every turn go here, not in the instructions.
 - **Tools**: the bot's own (`tools.ts`), a project's (`chief-tools.ts`, `project-tools.ts`), a routine run's (`nothing_to_report`, `save_routine_state`), its connectors', and every mod's, trimmed to what its role uses (`tool-sets.ts`). Every definition rides along with every model call, so each role gets only its own.
-- **Limits**: at most 40 steps, and the tools after which the turn ends because someone else takes it from there: `ask_user`, `nothing_to_report` and `report_to_chief`.
+- **Limits**: at most 40 steps, and the tools after which the turn ends because there's nothing more for the bot to do: `ask_user` and `report_to_chief` (someone else takes it from there), `nothing_to_report` (a quiet routine run) and `react` (a reaction was the whole answer).
 
 ### Built to be cached
 

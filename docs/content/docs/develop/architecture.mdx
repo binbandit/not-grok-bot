@@ -65,7 +65,7 @@ The main process is the source of truth. Everything a bot does (thinking, tools,
 - **`local-api/`**: the socket `ngb` talks to, and installing the command.
 - **`store.ts`**: everything persists here. See [The store](/docs/develop/store).
 - **`api.ts`**: the handlers behind the typed `Api`. See [The typed Api](/docs/develop/api).
-- **`chat.ts`** posts items to chats and decides what marks a chat unread or notifies.
+- **`chat.ts`** posts items to chats, puts reactions on them, and decides what marks a chat unread or notifies.
 - **`logs.ts`** and **`redact.ts`** keep secrets out of logs, exports and history.
 
 ### src/shared: the contract

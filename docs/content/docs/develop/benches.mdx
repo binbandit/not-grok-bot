@@ -77,4 +77,4 @@ Most of what the benches guard is in how a turn's prompt is built; see [Built to
 - Old browser snapshots are swapped for a stub; only the latest pages ride along.
 - Background work thinks at low effort, light routines on light models, and watched routines don't wake a model at all when nothing changed.
 - Folded turns: a bot that's already going to read a chat doesn't get a second turn to read it again.
-- Thanks between bots are delivered without a turn.
+- Thanks between bots are delivered without a turn, and a bot answers a thanks in a chat with a reaction, which ends its turn with no model call after.

@@ -18,7 +18,8 @@ This page is built from the same file in the repo, [`src/shared/ngb.d.ts`](https
 | --- | --- |
 | `ModBot` | A bot: `id`, `name`, `role` (its job), `mark`, `project` (the repo it belongs to, by name, or `null`), and `task` for a task bot (`description`, `branch`, `status` of `working`, `review` or `blocked`, `prUrl`) |
 | `ModConversation` | A chat: `id`, `kind` (`direct` or `group`), `name`, `botIds`, `unread`, `pinned`, `preview`, `updatedAt` |
-| `ModMessage` | One item in a chat: `id`, `conversationId`, `kind`, `botId` (`null` for you and the app), `text`, `streaming`, `createdAt` |
+| `ModMessage` | One item in a chat: `id`, `conversationId`, `kind`, `botId` (`null` for you and the app), `text`, `streaming`, `createdAt`, and `reactions` |
+| `ModReaction` | An emoji on a message, like a tapback: `emoji`, `botId` (`null` for you) and `at`. One each, oldest first |
 | `ModMark` | A mark: `color` (a `MarkColor`), `shape` (a `MarkShape`) and optional `eyes` (a `MarkEyes`; unset is `slanted`) |
 
 A message's `kind` is `user` (you), `bot`, `thoughts`, or one of the cards and notes: `event`, `file`, `choice`, `approval`, `takeover`, `error`.
