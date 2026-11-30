@@ -55,7 +55,7 @@ test("clearing the open chat empties it", async () => {
 - **A scripted gateway** (`e2e/mock-gateway.ts`): a tiny OpenAI-compatible server with scripted replies, streamed like tokens, so runs are deterministic and free.
 - **Fakes for the plans' CLIs** first on the app's `PATH`: `e2e/fake-claude/`, `e2e/fake-codex/` and `e2e/fake-copilot/`, signed out until a test signs them in, so the real ones on your Mac never start.
 - **A signed-out `gh`** after any fake a test brings (`e2e/fake-gh/` plays GitHub), so your GitHub account never answers a test.
-- **A throwaway data folder and home folder** (`NGB_DATA_DIR`, `NGB_HOME`), and a throwaway Claude Code config, never yours.
+- **A throwaway data folder and home folder** (`NGB_DATA_DIR`, `NGB_HOME`), and a throwaway Claude Code config, never yours. `NGB_SKILLS_HOME` points at an empty folder too, so Settings → Skills never lists your own skills; a test can bring a folder of its own.
 - **`restart()`**, to quit and reopen on the same profile, or crash it the way a power loss would, with a hook to change the profile on disk in between.
 
 `e2e/project-helpers.ts` makes scratch git repos (and fake GitHub ones) for project specs.

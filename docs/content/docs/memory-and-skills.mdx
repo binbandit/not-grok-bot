@@ -1,6 +1,6 @@
 ---
 title: Memory and skills
-description: What bots remember about you, and the recipes any of them can follow, including the built-in Kite and Acre skills.
+description: What bots remember about you, and the recipes any of them can follow, including the built-in Kite and Acre skills and the skills on your Mac you turn on.
 ---
 
 ## Memory
@@ -55,6 +55,41 @@ For several commands in a row it acquires a workspace, works in it, and releases
 - treats pull requests from forks as untrusted, and asks you before running anything from one
 - never creates a branch unless you want one, and never runs `acre setup` or `acre clean --yes`
 
-### Your own version wins
+## Skills on this Mac
 
-A skill you save with the same name as a built-in one (say, your own "Kite") takes its place for every bot.
+Skills you installed for other agent tools, like Claude Code, Codex or Copilot CLI, can work for your bots too. **Settings → Skills** lists them under **Skills on this Mac**, each with its name, what it's for and where it lives. They're all off until you turn one on, so nothing from your own setup reaches the bots by itself.
+
+- **Turn one on** with its switch, or all of them at once with **Use all** (which then reads **Turn all off**). A skill you install later stays off until you turn it on.
+- **See its files** with the folder button, which opens the skill's folder in the Finder.
+- **A skill the app can't use**, like one whose `SKILL.md` has no description, shows with the reason instead of a switch.
+
+The app looks in these folders in your home folder:
+
+| Folder | Kept there by |
+| --- | --- |
+| `~/.claude/skills` | Claude Code |
+| `~/.claude/plugins` | Claude Code plugins: the `skills/` folder of each installed plugin |
+| `~/.agents/skills` | Codex, Copilot CLI, OpenCode and others |
+| `~/.codex/skills` | Codex |
+| `~/.copilot/skills` | Copilot CLI |
+| `~/.config/opencode/skills` | OpenCode |
+| `~/.cursor/skills` | Cursor |
+| `~/.gemini/skills` | Gemini CLI |
+| `~/.factory/skills` | Factory |
+| `~/.pi/agent/skills` | Pi |
+
+Each skill is a folder with a `SKILL.md`: a short header with its `name` and `description`, then its steps, sometimes with `references/` and `scripts/` folders beside it. A skill linked into several of these folders shows once, where it's found first. When two different skills have the same name, the one found first is used. Hidden folders, like Codex's own `.system`, are skipped.
+
+The app looks again each time you open Settings → Skills, and before a bot's turn when its last look is more than half a minute old. It only reads the skills that changed, and while every skill is off, turns don't look at all.
+
+### What bots get
+
+A skill you turn on works like a saved one: each bot sees its one-line description and loads the full steps when a task calls for it. Ask for one by name ("use the pdf skill"); <kbd>/</kbd> in the message box lists your saved skills only.
+
+When a skill's steps point at a file in its folder, like `references/forms.md`, a bot can open that file, and only files inside the skill's folder. It can't step out with `..`, a path from `/` or `~`, or a link that leads somewhere else. A skill's scripts run in the bot's terminal like any other command, with your usual [approvals](/docs/approvals).
+
+Skills on this Mac stay on this Mac: a [bot pack](/docs/packs) you share doesn't carry them.
+
+## When two skills share a name
+
+Bots load skills by name, so only one skill per name counts. A skill you saved comes first, then a skill on this Mac you turned on, then a built-in one. Save your own "Kite" and it takes the built-in one's place for every bot. Turn on a `kite` skill from `~/.claude/skills` and it does the same, unless you've saved one.

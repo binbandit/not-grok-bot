@@ -54,7 +54,8 @@ The main process is the source of truth. Everything a bot does (thinking, tools,
   - `tools.ts` is every bot's tools; `chief-tools.ts` and `project-tools.ts` are a chief's and a task bot's; `routine-runs.ts` adds a routine run's own; `tool-sets.ts` gives each role only what it uses.
   - `approvals.ts` decides what asks; `waiters.ts` holds a turn until you answer.
   - `provider-turns.ts` hands a turn to the next plan when one turns it away; `background-work.ts` holds background work to its own plan and a bot's daily limit; `light-models.ts` picks light and low-effort models.
-  - `quiet-runs.ts`, `thoughts.ts`, `teach.ts`, `builtin-skills.ts` and `acknowledgements.ts` are smaller pieces, named for what they do.
+  - `host-skills.ts` finds the skills other agent tools installed on this Mac and reads one for `read_skill`, never outside its folder; `builtin-skills.ts` ships Kite and Acre and merges every kind of skill by name.
+  - `quiet-runs.ts`, `thoughts.ts`, `teach.ts` and `acknowledgements.ts` are smaller pieces, named for what they do.
 - **`agent/engines/`**: where a turn runs. See [Engines](/docs/develop/engines).
 - **`computer/`**: the offscreen Chromium screens (`screens.ts`), the script that reads a page into a snapshot with refs (`page-script.ts`), the terminal, and workspaces (folders a bot may read and write).
 - **`projects.ts`** and **`git.ts`**: repos, worktrees, the task queue, merge detection, retiring and digests. `auto-merge.ts` merges approved work under a project's policy. `backlog.ts`, `digest.ts`, `repo-knowledge.ts`, `task-queue.ts` and `build-setup.ts` are the pure parts: parsing a backlog, writing a digest, finding a repo's commands, planning slots, and reading whether a build setup is trusted.

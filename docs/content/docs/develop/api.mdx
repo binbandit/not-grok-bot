@@ -58,7 +58,7 @@ export type Handlers = {
 
 ## The snapshot
 
-`bootstrap` returns a `Snapshot`: settings, bots, chats, routines, memories, skills (saved and built in), connectors, approval rules, projects, former bots, who's working where, whether the team is paused, what each chat waits on you for, the workspace folder and your photo. The window's Zustand store (`src/renderer/src/lib/store.ts`) starts from it, and every `snapshot` event replaces the parts that changed. Chat items load per chat with `listItems` and stay current through `items` events.
+`bootstrap` returns a `Snapshot`: settings, bots, chats, routines, memories, skills (saved and built in; the ones on this Mac come from `hostSkills`, which looks again each time), connectors, approval rules, projects, former bots, who's working where, whether the team is paused, what each chat waits on you for, the workspace folder and your photo. The window's Zustand store (`src/renderer/src/lib/store.ts`) starts from it, and every `snapshot` event replaces the parts that changed. Chat items load per chat with `listItems` and stay current through `items` events.
 
 ## Adding a method
 

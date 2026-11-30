@@ -13,7 +13,7 @@ If Codex isn't installed, install it with `brew install codex` (or `npm i -g @op
 
 ## A home of its own
 
-Codex gets its own home inside the app's data folder, so you sign in once there, separately from any Codex you use yourself. None of your own Codex setup reaches the bots: not your `~/.codex` config, MCP servers, `~/.agents/skills` or `AGENTS.md`. Codex's own shell, plugins, web search and skills are off too, along with the context and tools bots don't use.
+Codex gets its own home inside the app's data folder, so you sign in once there, separately from any Codex you use yourself. None of your own Codex setup reaches the bots: not your `~/.codex` config, MCP servers, `~/.agents/skills` or `AGENTS.md`. A skill in `~/.codex/skills` or `~/.agents/skills` reaches bots only once you turn it on in [Settings → Skills](/docs/memory-and-skills#skills-on-this-mac), and then through the app's own tools. Codex's own shell, plugins, web search and skills are off too, along with the context and tools bots don't use.
 
 Like Claude Code, Codex gets only what it needs from the app's environment, so an `OPENAI_BASE_URL` or API key exported in a terminal is ignored.
 
