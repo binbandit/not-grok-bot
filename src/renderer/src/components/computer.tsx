@@ -385,11 +385,12 @@ function TerminalLog({ botId }: { botId: string }) {
     (entry) => scope === "all" || entry.botId === botId
   );
 
+  // A block, not an arrow's value: scrollIntoView returns a promise now, which
+  // React would take for the cleanup and call when the log closes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: follow the log as commands arrive.
-  useEffect(
-    () => end.current?.scrollIntoView({ block: "end" }),
-    [shown.length]
-  );
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [shown.length]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#0d0d0e]">

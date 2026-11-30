@@ -105,3 +105,22 @@ test("keys still on their way to a screen that closes are dropped quietly", asyn
     await close();
   }
 });
+
+test("closing the computer from its terminal keeps the window", async () => {
+  const { page, gateway, close } = await launchApp();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await onboard(page, gateway.url);
+    await page.getByRole("button", { name: "Computer view" }).click();
+    const computer = page.getByTestId("computer");
+    await computer.getByRole("button", { name: "Terminal" }).click();
+    await expect(computer.getByText("No commands yet.")).toBeVisible();
+    await computer.getByRole("button", { name: "Close" }).click();
+    await expect(computer).toHaveCount(0);
+    await expect(page.getByTestId("composer")).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});
