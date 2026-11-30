@@ -297,7 +297,7 @@ export function createCodexEngine(home: string, version: string) {
       return Promise.resolve(server);
     }
     starting ??= (async () => {
-      const command = findExecutable("codex");
+      const command = await findExecutable("codex");
       if (!command) {
         throw new Error(NOT_INSTALLED);
       }
@@ -614,7 +614,7 @@ export function createCodexEngine(home: string, version: string) {
     },
 
     async status() {
-      if (!findExecutable("codex")) {
+      if (!(await findExecutable("codex"))) {
         return { state: "missing", hint: NOT_INSTALLED };
       }
       try {

@@ -382,7 +382,7 @@ export function createCopilotEngine(home: string, version: string) {
    * through it) is started again; a ping is how to tell.
    */
   async function connect(): Promise<CopilotClient> {
-    const path = findExecutable("copilot");
+    const path = await findExecutable("copilot");
     if (!path) {
       throw new Error(NOT_INSTALLED);
     }
@@ -624,7 +624,7 @@ export function createCopilotEngine(home: string, version: string) {
     },
 
     async status() {
-      if (!findExecutable("copilot")) {
+      if (!(await findExecutable("copilot"))) {
         return { state: "missing", hint: NOT_INSTALLED };
       }
       try {
@@ -674,7 +674,7 @@ export function createCopilotEngine(home: string, version: string) {
      * login` into the app's Copilot home. The script deletes itself once it starts.
      */
     async signIn(): Promise<{ ok: true } | { error: string }> {
-      const path = findExecutable("copilot");
+      const path = await findExecutable("copilot");
       if (!path) {
         return { error: NOT_INSTALLED };
       }

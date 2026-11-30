@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   connectionOf,
-  exportsIn,
   fingerprintOf,
   masked,
 } from "@/agent/engines/claude-setup";
@@ -116,17 +115,15 @@ test("a changed connection has another fingerprint, the same one the same", () =
   expect(fingerprintOf(before)).not.toContain("gw-token");
 });
 
-test("reads the connection out of a login shell's output, after whatever its startup printed", () => {
-  const output = `Welcome back!\n__NGB_EXPORTS__${[
-    "HOME=/Users/sam",
-    "ANTHROPIC_API_KEY=key=with=equals",
-    "GH_TOKEN=not-for-claude",
-    "AWS_PROFILE=work",
-    "",
-  ].join("\0")}`;
-  expect(exportsIn(output)).toEqual({
+test("takes only the connection out of everything the login shell exports", () => {
+  const exports = {
+    HOME: "/Users/sam",
+    ANTHROPIC_API_KEY: "key=with=equals",
+    GH_TOKEN: "not-for-claude",
+    AWS_PROFILE: "work",
+  };
+  expect(connectionOf(exports, null).env).toEqual({
     ANTHROPIC_API_KEY: "key=with=equals",
     AWS_PROFILE: "work",
   });
-  expect(exportsIn("zsh: exec fish")).toBeNull();
 });

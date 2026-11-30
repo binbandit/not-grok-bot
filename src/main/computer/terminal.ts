@@ -1,9 +1,21 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { maskSecrets, secretMasker } from "@/redact";
 import type { TerminalEntry } from "@/shared/types";
+import type { CommandEnvironment } from "@/shell-env";
+import { commandEnvironment } from "@/shell-env";
 
 // Runs bot commands in the workspace and keeps a short log for the computer view.
+//
+// Commands get the human's own environment (see shell-env.ts) but always run
+// in zsh, whatever shell the human uses: the approval rules read a command as
+// zsh would (plainWords), and another shell reads the same text differently.
+// fish takes \' inside single quotes as an escaped quote, so
+// `echo 'a\' '; rm -rf build; echo ' 'b\' ''`, plain words to zsh, runs rm in fish.
+// What a command prints has the environment's secrets masked before anything
+// (the model, the chat, the computer view) sees it; the command itself gets
+// the real values.
 
 const LOG_SIZE = 200;
 const OUTPUT_LIMIT = 40_000;
@@ -17,17 +29,26 @@ const ESCAPE_CODES =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: every escape code starts with the ESC control character.
   /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/gu;
 
-const shell = (): [string, string[]] =>
+/**
+ * zsh, as a plain shell when it has the human's environment already. A
+ * login one would rebuild PATH from the system's list first (path_helper)
+ * and put what the human added behind it; it's only for when their shell
+ * couldn't be read, to find Homebrew and the like at all.
+ */
+const shell = (login: boolean): [string, string[]] =>
   process.platform === "win32"
     ? ["cmd.exe", ["/d", "/s", "/c"]]
-    : // A login shell picks up the user's PATH even when the app was opened from Finder.
-      [existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh", ["-lc"]];
+    : [existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh", [login ? "-lc" : "-c"]];
 
 /** After the shell exits, how long to wait for its last output before answering. */
 const OUTPUT_DRAIN_MS = 150;
 const KILL_GRACE_MS = 2000;
 
-export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
+export function createTerminal(
+  onEntry: (entry: TerminalEntry) => void,
+  /** The unit tests hand in their own, so they never read the human's shell. */
+  environment: () => Promise<CommandEnvironment> = commandEnvironment
+) {
   const log: TerminalEntry[] = [];
   // Every command runs in its own process group, so a timeout, a Stop or quitting
   // the app takes down whatever it started, background servers included.
@@ -46,22 +67,28 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
     groups.delete(pid);
   };
 
-  function run(
+  async function run(
     botId: string,
     command: string,
     options: { cwd: string; timeoutMs: number; signal?: AbortSignal }
   ) {
+    const stopped = () =>
+      new Error("The turn was stopped, so the command didn't run.");
     // An abort that already fired won't fire again for the listener below, so
     // a command asked for after Stop must not start at all.
     if (options.signal?.aborted) {
-      return Promise.reject(
-        new Error("The turn was stopped, so the command didn't run.")
-      );
+      throw stopped();
     }
+    // Only the first command after launch waits here, for the human's shell to be read.
+    const { env, secrets, login } = await environment();
+    if (options.signal?.aborted) {
+      throw stopped();
+    }
+    const masker = secretMasker(secrets);
     const entry: TerminalEntry = {
       id: randomUUID(),
       botId,
-      command,
+      command: maskSecrets(command, secrets),
       output: "",
       exitCode: null,
       startedAt: Date.now(),
@@ -75,10 +102,10 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
       exitCode: number | null;
       timedOut: boolean;
     }>((done) => {
-      const [program, args] = shell();
+      const [program, args] = shell(login);
       const child = spawn(program, [...args, command], {
         cwd: options.cwd,
-        env: process.env,
+        env,
         detached: true,
       });
       if (child.pid) {
@@ -89,17 +116,23 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
       let finished = false;
 
       // Output keeps streaming into the log after the command returns (a dev server started with &).
-      const append = (chunk: Buffer) => {
-        // Cleaned as a whole, so a code split across two chunks still goes.
-        entry.output = (entry.output + chunk.toString("utf8"))
+      let settled = "";
+      const append = (chunk: string) => {
+        // Masked as it comes, then cleaned as a whole, so an escape code split
+        // across two chunks still goes.
+        settled = (settled + masker.push(chunk))
           .replace(ESCAPE_CODES, "")
           .slice(-OUTPUT_LIMIT);
+        entry.output = settled;
         // Stream output to the view, but no faster than ~10 updates a second.
         if (Date.now() - lastFlush > 100) {
           lastFlush = Date.now();
           onEntry({ ...entry });
         }
       };
+      // Decoded per stream, so a character split between two chunks stays whole.
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
       child.stdout.on("data", append);
       child.stderr.on("data", append);
 
@@ -121,12 +154,16 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
         finished = true;
         clearTimeout(timer);
         options.signal?.removeEventListener("abort", kill);
+        // What's held back can't be a whole secret, and the command is done, so it shows.
+        entry.output = (settled + masker.held())
+          .replace(ESCAPE_CODES, "")
+          .slice(-OUTPUT_LIMIT);
         entry.exitCode = exitCode;
         onEntry({ ...entry });
         done({ output: entry.output, exitCode, timedOut });
       };
       child.on("error", (error) => {
-        entry.output += `\n${error.message}`;
+        append(`\n${error.message}`);
         finish(127);
       });
       // Answer when the shell itself exits: waiting for every pipe to close would hang

@@ -5,8 +5,11 @@ import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ChecksState } from "@/shared/policy";
 import type { Changes } from "@/shared/types";
+import { commandEnvironment } from "@/shell-env";
 
-// Thin wrappers over git and the GitHub CLI for repos and task worktrees.
+// Thin wrappers over git and the GitHub CLI for repos and task worktrees. They
+// run with the human's own environment (see shell-env.ts), so git and gh see
+// the tokens and settings the human's terminal has.
 
 const run = promisify(execFile);
 const ORIGIN_PREFIX = /^origin\//u;
@@ -21,7 +24,8 @@ async function git(
   timeout = 60_000,
   maxBuffer = 10 * 1024 * 1024
 ) {
-  const { stdout } = await run("git", args, { cwd, timeout, maxBuffer });
+  const { env } = await commandEnvironment();
+  const { stdout } = await run("git", args, { cwd, env, timeout, maxBuffer });
   return stdout.trim();
 }
 
@@ -333,8 +337,10 @@ export async function branchTaken(repo: string, branch: string) {
   return local || remote;
 }
 
-const gh = async (cwd: string, args: string[], timeout = 30_000) =>
-  (await run("gh", args, { cwd, timeout })).stdout.trim();
+const gh = async (cwd: string, args: string[], timeout = 30_000) => {
+  const { env } = await commandEnvironment();
+  return (await run("gh", args, { cwd, env, timeout })).stdout.trim();
+};
 
 /**
  * Whether a pull request is "OPEN", "MERGED" or "CLOSED", and its head: the
@@ -566,6 +572,7 @@ export async function openPullRequest(
       ],
       {
         cwd: worktree,
+        env: (await commandEnvironment()).env,
         timeout: 60_000,
       }
     );

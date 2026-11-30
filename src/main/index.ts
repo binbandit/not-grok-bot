@@ -29,7 +29,6 @@ import type { Workspace } from "@/computer/workspace";
 import { createWorkspace } from "@/computer/workspace";
 import { createConnectors } from "@/connectors";
 import { finishWipe } from "@/data";
-import { useLoginShellPath } from "@/env";
 import { createLocalHandlers } from "@/local-api/handlers";
 import { serveLocalApi } from "@/local-api/server";
 import { log, openLog } from "@/logs";
@@ -46,6 +45,7 @@ import type { Handlers, MenuCommand } from "@/shared/api";
 import { SOCKET_NAME } from "@/shared/local-api";
 import { CLAUDE_BALANCED, onBalancedModel } from "@/shared/models";
 import type { Bot, Conversation } from "@/shared/types";
+import { useLoginShell } from "@/shell-env";
 import type { Store } from "@/store";
 import { openStore } from "@/store";
 import { addTemplateWatches } from "@/teammates";
@@ -391,7 +391,8 @@ function notify(conversationId: string | null, title: string, body: string) {
 }
 
 app.whenReady().then(async () => {
-  useLoginShellPath();
+  // Never holds up launch: commands and the plans' apps wait for it if they come first.
+  useLoginShell();
   // A packaged app's bundle carries its icon, and in the background there's no
   // Dock, so only a run from source sets it: that holds the start up ~85 ms.
   if (process.platform === "darwin" && !app.isPackaged && !background) {

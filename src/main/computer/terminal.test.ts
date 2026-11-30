@@ -3,6 +3,8 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTerminal } from "@/computer/terminal";
+import type { TerminalEntry } from "@/shared/types";
+import { commandEnvOf } from "@/shell-env";
 
 const terminal = createTerminal(() => undefined);
 const options = { cwd: tmpdir(), timeoutMs: 5000 };
@@ -58,4 +60,42 @@ test("color codes are left out of what a command prints", async () => {
     options
   );
   expect(result.output).toBe("bun test (v1.4.5)\n2 pass\ndone");
+});
+
+const TOKEN = ["shell", "token", "4Rk9"].join("-");
+/** The human's environment as shell-env.ts would hand it over, with one secret. */
+const humanEnvironment = () =>
+  Promise.resolve({
+    env: commandEnvOf(process.env, { GREETING: "hello", API_TOKEN: TOKEN }),
+    secrets: [{ name: "API_TOKEN", value: TOKEN }],
+    login: false,
+  });
+
+test("commands run with the human's environment, and their secrets never show in what's printed", async () => {
+  const seen: TerminalEntry[] = [];
+  const human = createTerminal((entry) => seen.push(entry), humanEnvironment);
+  const result = await human.run(
+    "bot",
+    `printf '%s %s' "$GREETING" "$API_TOKEN"; echo ' ${TOKEN}'`,
+    options
+  );
+  expect(result.output).toBe(
+    "hello {{secret:API_TOKEN}} {{secret:API_TOKEN}}\n"
+  );
+  expect(JSON.stringify([seen, human.log()])).not.toContain(TOKEN);
+});
+
+test("a secret printed in two parts is masked, and no part of it shows while it streams", async () => {
+  const seen: string[] = [];
+  const human = createTerminal(
+    (entry) => seen.push(entry.output),
+    humanEnvironment
+  );
+  const result = await human.run(
+    "bot",
+    `printf '%s' "\${API_TOKEN:0:6}"; sleep 0.3; printf '%s done' "\${API_TOKEN:6}"`,
+    options
+  );
+  expect(result.output).toBe("{{secret:API_TOKEN}} done");
+  expect(seen.some((output) => output.includes(TOKEN.slice(0, 6)))).toBe(false);
 });

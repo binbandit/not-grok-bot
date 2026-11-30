@@ -82,8 +82,8 @@ const FALLBACK_MODELS: ProviderModel[] = [
   { id: "haiku", label: "Haiku", light: true },
 ];
 
-function claudePath() {
-  const path = findExecutable("claude");
+async function claudePath() {
+  const path = await findExecutable("claude");
   if (!path) {
     throw new Error(NOT_INSTALLED);
   }
@@ -176,14 +176,14 @@ async function botServer(
 }
 
 /** Options shared by turns and one-off answers: of the user's own Claude Code setup, only its connection. */
-function baseOptions(
+async function baseOptions(
   model: string,
   instructions: string,
   setup: ClaudeSetup,
   cwd?: string
 ) {
   return {
-    pathToClaudeCodeExecutable: claudePath(),
+    pathToClaudeCodeExecutable: await claudePath(),
     systemPrompt: instructions,
     model: model || "default",
     tools: [],
@@ -347,7 +347,10 @@ async function planModels(setup: ClaudeSetup): Promise<ProviderModel[]> {
   const controller = new AbortController();
   const probe = query({
     prompt: silence(controller.signal),
-    options: { ...baseOptions("", "", setup), abortController: controller },
+    options: {
+      ...(await baseOptions("", "", setup)),
+      abortController: controller,
+    },
   });
   const timeout = AbortSignal.timeout(STATUS_TIMEOUT_MS);
   try {
@@ -460,12 +463,12 @@ export function createClaudeEngine() {
           parent_tool_use_id: null,
         }),
         options: {
-          ...baseOptions(
+          ...(await baseOptions(
             request.model,
             `${request.instructions}\n\n${TRANSCRIPT_RULES}`,
             setup,
             request.cwd
-          ),
+          )),
           env: turnEnv(setup, request.background),
           effort: request.effort,
           mcpServers: { [SERVER]: server },
@@ -532,7 +535,7 @@ export function createClaudeEngine() {
       for await (const message of query({
         prompt,
         options: {
-          ...baseOptions(model, instructions, setup),
+          ...(await baseOptions(model, instructions, setup)),
           env: turnEnv(setup),
           maxTurns: 1,
         },
@@ -549,7 +552,7 @@ export function createClaudeEngine() {
     },
 
     async status() {
-      const path = findExecutable("claude");
+      const path = await findExecutable("claude");
       if (!path) {
         return { state: "missing", hint: NOT_INSTALLED };
       }
@@ -590,7 +593,7 @@ export function createClaudeEngine() {
      * `claude auth login`. The script deletes itself once it starts.
      */
     async signIn(): Promise<{ ok: true } | { error: string }> {
-      const path = findExecutable("claude");
+      const path = await findExecutable("claude");
       if (!path) {
         return { error: NOT_INSTALLED };
       }

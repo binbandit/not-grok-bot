@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { app } from "electron";
@@ -11,13 +10,11 @@ import {
   removeLink,
 } from "@/local-api/command";
 import type { Handlers, NgbCommand } from "@/shared/api";
+import { shellEnvironment } from "@/shell-env";
 
 // Settings → Developer: installing the `ngb` command, and the lines that set
 // it up for Claude Code and Codex.
 
-/** Long enough for a heavy shell config; the PATH check is only a hint. */
-const SHELL_TIMEOUT_MS = 4000;
-const PATH_MARKS = /<<ngb:(?<path>[^>]*)>>/u;
 /** Paths a shell takes as one word without quotes. */
 const SHELL_SAFE = /^[\w./~@%+=:,-]+$/u;
 const SHELL_SPECIAL = /["\\$`]/gu;
@@ -29,33 +26,12 @@ const launcher = () =>
     : join(app.getAppPath(), "out", "cli", "ngb");
 
 /**
- * The PATH the human's terminal gets, from their own shell (zsh, bash or
- * fish) run the way a terminal runs it, so `.zshrc` counts. The marks skip
- * anything the shell's startup prints.
+ * The PATH the human's terminal gets, from their own shell (see shell-env.ts),
+ * read again in case they just changed their config.
  */
-function terminalPath() {
-  const shell = process.env.SHELL;
-  const fallback = (process.env.PATH ?? "").split(delimiter);
-  if (!shell) {
-    return Promise.resolve(fallback);
-  }
-  return new Promise<string[]>((done) => {
-    // Interactive shells can wait on an open stdin, so it gets none.
-    const child = spawn(shell, ["-ilc", 'printf "<<ngb:%s>>" "$PATH"'], {
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: SHELL_TIMEOUT_MS,
-    });
-    let output = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      output += chunk;
-    });
-    child.on("error", () => done(fallback));
-    child.on("close", () => {
-      const path = PATH_MARKS.exec(output)?.groups?.path;
-      done(path ? path.split(":") : fallback);
-    });
-  });
+async function terminalPath() {
+  const { PATH } = await shellEnvironment({ fresh: true });
+  return (PATH ?? process.env.PATH ?? "").split(delimiter);
 }
 
 function shellWord(path: string, home: string) {

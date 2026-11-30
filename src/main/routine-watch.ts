@@ -5,6 +5,7 @@ import { placeFor } from "@/agent/approvals";
 import { redact } from "@/redact";
 import { plainWords, readsOnly } from "@/shared/approval-rules";
 import type { Bot, Routine, WatchCheck } from "@/shared/types";
+import { commandEnvironment } from "@/shell-env";
 import type { Store } from "@/store";
 
 // Most routine runs find nothing new, and each one is a full model turn. A
@@ -64,13 +65,19 @@ function reasonOf(error: ExecFileException, stderr: string, program: string) {
 }
 
 /** Runs one command that only looks; resolves with what it printed. */
-function runOne(command: string, cwd: string) {
+function runOne(command: string, cwd: string, env: Record<string, string>) {
   const [program = "", ...args] = plainWords(command) ?? [];
   return new Promise<string>((resolve, reject) => {
     execFile(
       program,
       args,
-      { cwd, timeout: TIMEOUT_MS, maxBuffer: OUTPUT_LIMIT, encoding: "utf8" },
+      {
+        cwd,
+        env,
+        timeout: TIMEOUT_MS,
+        maxBuffer: OUTPUT_LIMIT,
+        encoding: "utf8",
+      },
       (error, stdout, stderr) =>
         error
           ? reject(new Error(reasonOf(error, stderr, program)))
@@ -92,8 +99,10 @@ export async function runWatch(
     return { error: problem };
   }
   try {
+    // With the human's environment, so gh sees their token as in their terminal.
+    const { env } = await commandEnvironment();
     const outputs = await Promise.all(
-      commands.map((command) => runOne(command, cwd))
+      commands.map((command) => runOne(command, cwd, env))
     );
     return { fingerprint: fingerprintOf(commands, outputs) };
   } catch (error) {

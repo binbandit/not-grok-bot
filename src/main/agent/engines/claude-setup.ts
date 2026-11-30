@@ -1,11 +1,11 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Settings } from "@anthropic-ai/claude-agent-sdk";
-import { NETWORK, runtimeEnv } from "@/agent/engines/runtime-env";
+import { NETWORK } from "@/agent/engines/runtime-env";
 import { MASK } from "@/redact";
+import { shellEnvironment } from "@/shell-env";
 
 // How the human's own `claude` reaches a model, so bots reach it the same way.
 // Bots run Claude Code with no setting sources, which keeps the human's hooks,
@@ -187,77 +187,6 @@ export const fingerprintOf = ({ env, settings }: ClaudeSetup) =>
     .update(JSON.stringify([env, settings]))
     .digest("hex");
 
-/** Comes before the environment in the shell's output, after whatever its startup files print. */
-const MARK = "__NGB_EXPORTS__";
-
-/** The connection variables in a shell's `env -0` output, or null when it never got that far. */
-export function exportsIn(output: string): Record<string, string> | null {
-  const start = output.indexOf(MARK);
-  if (start < 0) {
-    return null;
-  }
-  const exports: Record<string, string> = {};
-  for (const pair of output.slice(start + MARK.length).split("\0")) {
-    const equals = pair.indexOf("=");
-    const name = pair.slice(0, equals);
-    if (equals > 0 && isConnectionVariable(name)) {
-      exports[name] = pair.slice(equals + 1);
-    }
-  }
-  return exports;
-}
-
-const SHELL_TIMEOUT_MS = 10_000;
-
-function loginShell() {
-  try {
-    return userInfo().shell || "/bin/zsh";
-  } catch {
-    return "/bin/zsh";
-  }
-}
-
-/** What `flags` (an interactive login shell, say) exports. */
-function readShell(flags: string[]) {
-  const shell = loginShell();
-  return new Promise<Record<string, string> | null>((resolve) => {
-    const child = execFile(
-      shell,
-      [...flags, `printf '%s' ${MARK}; /usr/bin/env -0`],
-      {
-        // The shell builds the rest from its startup files.
-        env: runtimeEnv(process.env, { SHELL: shell }),
-        timeout: SHELL_TIMEOUT_MS,
-        maxBuffer: 4 * 1024 * 1024,
-      },
-      // A startup file that fails still leaves an environment to read.
-      (_error, stdout) => resolve(exportsIn(stdout))
-    );
-    child.stdin?.end();
-  });
-}
-
-/**
- * What the human's login shell exports for Claude Code, as their terminal's
- * `claude` would see it. Interactive first, since that's where most people
- * export things (.zshrc); a shell whose interactive start hands off to another
- * (`exec fish` in .zshrc) never prints, so then as a plain login shell.
- * NGB_KEEP_PATH, which keeps the e2e tests from borrowing the login shell's
- * PATH, keeps them from reading the human's exports too.
- */
-async function loginShellExports() {
-  if (process.env.NGB_KEEP_PATH || process.platform === "win32") {
-    return {};
-  }
-  return (
-    (await readShell(["-i", "-l", "-c"])) ??
-    (await readShell(["-l", "-c"])) ??
-    {}
-  );
-}
-
-let shellExports: Promise<Record<string, string>> | null = null;
-
 /** Claude Code's user settings folder. NGB_CLAUDE_CONFIG_DIR is for the e2e tests, which never read the human's. */
 const configDir = () =>
   process.env.NGB_CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
@@ -272,13 +201,12 @@ function userSettings(): unknown {
 }
 
 /**
- * Claude Code's connection on this Mac. settings.json is small and read
- * every time; the login shell is slow to start, so it's read once and again
- * when `fresh` (a status check, which is when the human looks).
+ * Claude Code's connection on this Mac, as the human's own `claude` would
+ * see it. settings.json is small and read every time; the login shell is slow
+ * to start, so it's read once and again when `fresh` (a status check, which
+ * is when the human looks). See shell-env.ts for how, and for why the e2e
+ * tests never read the human's.
  */
 export async function claudeSetup({ fresh = false } = {}) {
-  if (fresh || !shellExports) {
-    shellExports = loginShellExports();
-  }
-  return connectionOf(await shellExports, userSettings());
+  return connectionOf(await shellEnvironment({ fresh }), userSettings());
 }

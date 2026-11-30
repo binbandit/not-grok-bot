@@ -16,6 +16,7 @@ import type { Emit } from "@/services";
 import type { Handlers } from "@/shared/api";
 import { MAX_PHOTO_BYTES, TOO_BIG } from "@/shared/photo";
 import type { PhotoSource } from "@/shared/types";
+import { commandEnvironment } from "@/shell-env";
 import type { Store } from "@/store";
 
 const run = promisify(execFile);
@@ -33,7 +34,10 @@ const errorCode = (error: unknown) =>
 async function githubUser(): Promise<{ name: string | null; avatar: string }> {
   let answer: string;
   try {
-    answer = (await run("gh", ["api", "user"], { timeout: 15_000 })).stdout;
+    // The human's environment, so a GH_TOKEN their terminal has counts.
+    const { env } = await commandEnvironment();
+    answer = (await run("gh", ["api", "user"], { env, timeout: 15_000 }))
+      .stdout;
   } catch (error) {
     throw new Error(
       errorCode(error) === "ENOENT"
