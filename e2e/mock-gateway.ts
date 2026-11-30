@@ -517,6 +517,16 @@ function reply(messages: Message[]): Reply {
   if (credential) {
     return credential;
   }
+  // Reads what the human's login shell exports (see shell-env.spec.ts); the tool's answer is echoed back.
+  if (last.includes("What does my shell say?") && step === 0) {
+    return {
+      tool: "run_command",
+      args: {
+        command: "printenv NGB_E2E_GREETING",
+        more_commands: ["printenv NGB_E2E_API_TOKEN"],
+      },
+    };
+  }
   if (last.includes("Coffee")) {
     return { text: "Coffee it is." };
   }
