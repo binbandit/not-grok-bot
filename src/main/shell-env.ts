@@ -13,10 +13,10 @@ import { redactShapes, rememberSecrets } from "@/redact";
 // (runtime-env.ts, claude-setup.ts).
 //
 // Reading it means starting the human's shell, which can take seconds, so it
-// happens in the background from launch and is kept. A command that finds it
-// older than a few minutes still runs with it and has it read again for the
-// next, so a new export shows up soon and nothing waits on the shell but the
-// very first command.
+// happens in the background from launch and is kept. Only what comes before
+// that first read is done waits for it (a command, a plan's status). A command
+// that finds it older than a few minutes still runs with it and has it read
+// again for the next, so a new export shows up soon without anyone waiting.
 
 /** Come before and after the environment in the shell's output, so what startup files print around it doesn't count. */
 const START = "__NGB_ENV__";
@@ -136,7 +136,10 @@ function readShell(shell: string, flags: readonly string[]) {
         resolve(envIn(output));
       }
     });
-    child.on("error", () => resolve(null));
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
     // A startup file that fails still leaves an environment to read. Something
     // it started in the background can hold the output open, so the shell
     // exiting is the end, not the output closing.

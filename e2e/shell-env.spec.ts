@@ -18,6 +18,7 @@ const GREETING = "hello from the login shell";
 /** Built from parts, so it never looks like a real credential to a scanner. */
 const SECRET = ["e2e", "shell", "secret", "7Qx4"].join("-");
 const PLACEHOLDER = "{{secret:NGB_E2E_API_TOKEN}}";
+const ALWAYS_ALLOW = /Always allow/u;
 
 /** A login shell that prints on startup, like many do, exports what a .zshrc would, then runs its command. */
 function standInShell(folder: string) {
@@ -49,13 +50,15 @@ const shot = async (page: Page, name: string) => {
   if (!SCREENSHOTS) {
     return;
   }
-  for (const colorScheme of ["light", "dark"] as const) {
+  const save = async (colorScheme: "light" | "dark") => {
     await page.emulateMedia({ colorScheme });
     await page.waitForTimeout(400);
     await page.screenshot({
       path: join(SCREENSHOTS, `${name}-${colorScheme}.png`),
     });
-  }
+  };
+  await save("light");
+  await save("dark");
   await page.emulateMedia({ colorScheme: null });
 };
 
@@ -73,16 +76,17 @@ test("a bot's command gets what the human's shell exports, with its secrets mask
     // printenv prints the environment, so each one asks, and can't be always allowed.
     const timeline = page.getByTestId("timeline");
     const allow = timeline.getByRole("button", { name: "Allow once" });
-    for (const name of ["NGB_E2E_GREETING", "NGB_E2E_API_TOKEN"]) {
+    const asksOnce = async (name: string) => {
       await expect(timeline.getByText(`printenv ${name}`)).toBeVisible();
       await expect(
-        timeline.getByRole("button", { name: /Always allow/u })
+        timeline.getByRole("button", { name: ALWAYS_ALLOW })
       ).toHaveCount(0);
-      if (name === "NGB_E2E_API_TOKEN") {
-        await shot(page, "shell-env-approval");
-      }
-      await allow.click();
-    }
+    };
+    await asksOnce("NGB_E2E_GREETING");
+    await allow.click();
+    await asksOnce("NGB_E2E_API_TOKEN");
+    await shot(page, "shell-env-approval");
+    await allow.click();
 
     // The command had the real values; the model and the chat see the placeholder.
     await expect(timeline.getByText(GREETING)).toBeVisible();
@@ -103,7 +107,8 @@ test("a bot's command gets what the human's shell exports, with its secrets mask
       .map((name) => join(dataDir, name))
       .filter((path) => existsSync(path))
       .map((path) => readFileSync(path, "latin1"));
-    for (const surface of [sent, await page.content(), terminal, ...kept]) {
+    const shown = await page.content();
+    for (const surface of [sent, shown, terminal, ...kept]) {
       expect(surface).not.toContain(SECRET);
     }
   } finally {
