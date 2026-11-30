@@ -1,0 +1,54 @@
+---
+title: Notifications and always-on
+description: When the app tells you something, how bots keep working with the window closed, and pausing the whole team.
+---
+
+## Notifications
+
+You get a macOS notification when a bot says something in a chat you're not looking at: a message, a file, a question, an approval or a takeover. The title is the bot (or the group, with the bot's name in front of its words), and clicking it opens that chat.
+
+Plenty doesn't notify you, on purpose:
+
+- **A routine run that found nothing new** stays quiet; see [Routines](/docs/routines#quiet-when-nothings-new).
+- **A project's bots talking among themselves**: task bots reporting to their chief, the chief sending work back. You hear about it in the [digest](/docs/projects/digests).
+- **Merges the app makes** under your policy.
+- **A reply someone is waiting on** from `ngb ask` or an agent over MCP, while they're reading it.
+- **Thanks** between bots.
+
+A question or approval always gets through, even from a bot whose other posts are held back.
+
+The Dock icon counts chats with something unread, like Messages.
+
+## Bots keep working with the window closed
+
+Closing the window doesn't stop anything. Bots finish what they're doing, routines keep running, and Not Grok Bot stays in the menu bar. Click its Dock icon or the menu bar item to bring the window back.
+
+### The menu bar
+
+The menu bar item is the team's mark. Its eyes glance aside while bots work and close while the team is paused, and a number beside it counts the chats that need you. Its menu has:
+
+- a line on how the team is doing: "3 bots working · 1 chat needs you", or "All quiet"
+- **Open Not Grok Bot**
+- **Needs You**: up to eight chats waiting on an approval, a question or a takeover, each with what it's waiting for. Pick one to open it.
+- **Pause All Bots** (or **Resume All Bots**)
+- **Quit Not Grok Bot**
+
+## Pause all bots
+
+**Pause All Bots**, in the menu bar item, the app menu or the [quick switcher](/docs/getting-around#the-quick-switcher), stops anything new from starting: messages, routines and hand-offs wait their turn. Running turns stop at their next step, without running it.
+
+While paused, the top of the sidebar says so ("Bots are paused · Nothing new starts", or "Wrapping up a step" while running turns finish) with a **Resume** button.
+
+**Resume** picks everything up where it stopped, in order. A routine that came due several times while paused runs once. A pause outlasts a restart.
+
+## Open at login
+
+**Settings → General → Open at login** opens the app in the menu bar when you log in, without its window, so routines and watchers keep going after a restart. macOS may ask you to allow it first: the setting says so, with a button that opens **System Settings → Login Items**.
+
+## Keeping the Mac awake
+
+**Settings → General → Keep the Mac awake while bots work** (on by default) holds off sleep while any bot is working, and for the five minutes before a routine is due, so a Mac that dozes off doesn't strand a bot halfway through a change or miss a routine. The display can still sleep.
+
+## Quitting
+
+Quit with <kbd>⌘</kbd><kbd>Q</kbd> or **Quit Not Grok Bot**. Bots stop where they are. Next time the app opens, each one picks up where it left off ("Researcher is picking up where it left off"), checking where things stand rather than redoing finished steps. A turn that's interrupted a second time waits for you to send a message instead.

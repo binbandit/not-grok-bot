@@ -1,0 +1,90 @@
+---
+title: Install and run
+description: Build the app from source with just, and keep it up to date.
+---
+
+Not Grok Bot is a macOS app you build from its source. It takes a few minutes the first time.
+
+## What you need
+
+- **A Mac.**
+- **[Bun](https://bun.sh)**, which installs the dependencies and runs the build.
+- **[just](https://just.systems)**, which runs the project's commands: `brew install just`.
+- **Something to think with**, any one of:
+  - [Claude Code](https://docs.anthropic.com/en/docs/claude-code), for a Claude plan
+  - [Codex](https://developers.openai.com/codex), for a ChatGPT plan
+  - [GitHub Copilot CLI](https://github.com/features/copilot/cli) (`brew install copilot-cli`), for a Copilot plan
+  - or the address and key of an AI gateway, such as OpenAI, OpenRouter or a local Ollama
+
+For [projects](/docs/projects) you also want `git`, and the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`) for pull requests. The app borrows your login shell's `PATH`, so tools you installed with Homebrew or a version manager work even when it's opened from the Finder.
+
+## Install
+
+<Steps>
+<Step>
+
+### Get the source
+
+```sh
+git clone https://github.com/binbandit/not-grok-bot.git
+cd not-grok-bot
+```
+
+</Step>
+<Step>
+
+### Install the dependencies
+
+```sh
+just setup
+```
+
+</Step>
+<Step>
+
+### Build it and put it in your Applications folder
+
+```sh
+just install
+```
+
+This builds the app into `release/` and copies it to `~/Applications/Not Grok Bot.app`. If a copy is already running, it quits it first, the way <kbd>⌘</kbd><kbd>Q</kbd> would, so bots finish writing what they're doing.
+
+</Step>
+<Step>
+
+### Open it
+
+Open **Not Grok Bot** from `~/Applications`, Spotlight or Launchpad. The app is signed when a Developer ID is in your keychain; a build made on your own Mac opens without one.
+
+</Step>
+</Steps>
+
+## Or run it from source
+
+```sh
+just dev
+```
+
+This runs the app straight from the source and reloads as you edit. It's how you'd work on the app itself; see [Work on the app](/docs/develop).
+
+## Updating
+
+Pull the latest source and install again. Your bots and chats aren't touched.
+
+```sh
+git pull
+just setup
+just install
+```
+
+## Other commands
+
+| Command | What it does |
+| --- | --- |
+| `just` | Lists every command. |
+| `just dist` | Builds a `.dmg` you can share. |
+| `just uninstall` | Takes the app out of `~/Applications`. Your bots and chats stay. |
+| `just clean` | Removes build output and test results. |
+
+Everything the app keeps (bots, chats, settings, the bots' computer folder) lives in `~/Library/Application Support/Not Grok Bot`. Uninstalling leaves it there, so a later install picks up where you left off. To remove it too, use **Settings → Data → Delete all data** first; see [Your data](/docs/data).

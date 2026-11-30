@@ -1,0 +1,69 @@
+---
+title: Running it from source
+description: Every just command, the environment variables, and how to work on the app day to day.
+---
+
+Not Grok Bot is a TypeScript app: Electron, React 19, Tailwind 4 and Zustand, with SQLite through `node:sqlite`. It thinks through the AI SDK, the Claude Agent SDK, `codex app-server` and GitHub's Copilot SDK. [Bun](https://bun.sh) installs and runs the scripts, and [just](https://just.systems) is the front door: `just` lists every command.
+
+## Getting set up
+
+```sh
+git clone https://github.com/binbandit/not-grok-bot.git
+cd not-grok-bot
+just setup   # bun install
+just dev     # the app from source, reloading as you edit
+```
+
+`just dev` builds the `ngb` command first, then runs `electron-vite dev`: the window reloads on renderer changes, and the main process restarts on its own.
+
+## The commands
+
+| Command | What it does |
+| --- | --- |
+| `just setup` | Installs the dependencies. |
+| `just dev` | Runs the app from source, reloading as you edit. |
+| `just build` | Builds the app and the `ngb` CLI into `out/`. |
+| `just start` | Opens the last build (run `just build` first). |
+| `just check` | Lints and checks formatting (Ultracite, on Biome). |
+| `just fix` | Fixes what lint and formatting can fix on their own. |
+| `just typecheck` | Type-checks every part: main and preload, the renderer, the `ngb` command, and the UI bench. |
+| `just test [paths]` | Runs the unit tests, or just the ones you name. |
+| `just e2e [args]` | Builds, then runs the end-to-end tests. Pass specs or Playwright flags. |
+| `just gate` | Everything that must pass before a commit: lint, types, unit and end-to-end tests. |
+| `just bench` | Measures the UI on a big seeded team. |
+| `just bench-tokens` | Measures token burn through the real engines, against local mock APIs. |
+| `just icon` | Renders `resources/icon.svg` into the app icon, `resources/icon.png`. |
+| `just package` | Builds the macOS app into `release/`. |
+| `just dist` | Builds the `.dmg` to share. |
+| `just install` | Builds the app and puts it in `~/Applications`, quitting a running copy first. |
+| `just uninstall` | Takes the app out of `~/Applications`. Your bots and chats stay. |
+| `just docs` | Runs these docs locally; see [Working on the docs](/docs/develop/docs). |
+| `just docs-build` | Builds these docs as the static site GitHub Pages serves. |
+| `just clean` | Removes build output and test results. |
+
+See [Tests and the gate](/docs/develop/testing) and [Benches and the token budget](/docs/develop/benches) for what the test commands do.
+
+## Environment variables
+
+| Variable | What it does |
+| --- | --- |
+| `NGB_DATA_DIR` | Uses another data folder instead of `~/Library/Application Support/Not Grok Bot`. A separate team, settings and all. |
+| `NGB_HOME` | Uses another home folder instead of `~/.config/not-grok-bot` (theme, mods, `AGENTS.md`). |
+| `NGB_SAFE_MODE=1` | Starts without any mods or `theme.css`, like holding Option. `0` keeps them even with Option held. |
+| `NGB_BACKGROUND=1` | Runs without taking over the Mac: a see-through, click-through window, no Dock icon, no notifications, and no Finder, browser, Terminal or file dialogs. The tests use it; see [Invisible test windows](/docs/develop/testing#invisible-test-windows). |
+| `NGB_KEEP_PATH=1` | Keeps the `PATH` the app was launched with instead of the login shell's, so the tests' fakes stay first. |
+
+A throwaway team for trying something out:
+
+```sh
+NGB_DATA_DIR="$(mktemp -d)" NGB_HOME="$(mktemp -d)" just dev
+```
+
+## Where to go next
+
+<Cards>
+  <Card title="How it's put together" href="/docs/develop/architecture">The processes, and what lives where in src/.</Card>
+  <Card title="How a turn runs" href="/docs/develop/turns">From a message to a reply, step by step.</Card>
+  <Card title="Engines" href="/docs/develop/engines">The gateway, Claude, Codex and Copilot, behind one interface.</Card>
+  <Card title="Contributing" href="/docs/develop/contributing">What we build, and how we write it.</Card>
+</Cards>

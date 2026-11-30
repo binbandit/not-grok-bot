@@ -1,0 +1,29 @@
+---
+title: Connectors
+description: Give bots more tools, like GitHub, Linear or a database, through any MCP server.
+---
+
+A connector is an [MCP](https://modelcontextprotocol.io) server: something that gives bots more tools. Add it once for the team, then switch it on for the bots that should use it.
+
+## Adding one
+
+**Settings → Connectors → Add connector**:
+
+- **Name**, like "Google Calendar", and **What it's for**, like "List, search and create events". Bots read both to know when to use it.
+- **Type**:
+  - **Remote (URL)**: the **MCP server URL** (`https://mcp.example.com/mcp`) and any **Headers**, one per line (`Authorization: Bearer …`).
+  - **Local (command)**: the **Command** that starts it (`npx -y @modelcontextprotocol/server-memory`) and its **Environment**, one per line (`API_TOKEN=…`).
+
+**Test** connects and lists the tools it offers, so you know it works before a bot tries.
+
+Then open a bot's details and switch the connector on under **Connectors**. Only bots you switch it on for get its tools.
+
+## While bots use it
+
+The app connects to a server the first time a bot needs it, not when it opens, and keeps the connection until you change the connector. A local server starts with your login shell's `PATH`, so `npx` and other tools you installed work.
+
+If a server can't be reached when a turn starts, the chat says so in a line ("Couldn't reach Google Calendar") and the bot carries on without it.
+
+## Sharing bots that use connectors
+
+A [bot pack](/docs/packs) carries the connectors its bots use, with every key, token and secret-looking value replaced by a placeholder. Whoever imports it fills in their own.

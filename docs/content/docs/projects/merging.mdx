@@ -1,0 +1,60 @@
+---
+title: Reviews and merging
+description: The chief reviews every task with a risk, and your merge policy decides what happens next.
+---
+
+Nobody reviews a thousand diffs or clicks a thousand merges. The chief reviews each task bot's work, and one decision of yours (the merge policy) covers every pull request after it.
+
+## The chief's review
+
+When a task bot reports done, the chief reads its commits and the full diff of what it committed, then either:
+
+- **approves it with a risk** (low, medium or high) and a reason: how much could break if the change is wrong
+- or **sends it back** with what to fix: a bug, a missing test, a conflict. The task bot reports back when it's done.
+
+An approval covers exactly the commit the chief read. A later push needs a new review before anything merges, and a task that reported blocked stays blocked until it's sent back to work or reports done.
+
+## Who merges: the merge policy
+
+**Merging** in the chief's details decides what happens to approved work:
+
+| Policy | What happens |
+| --- | --- |
+| **I merge each one** (the default) | The chief reviews each task and rates its risk; you merge. |
+| **When the chief approves and checks pass** | Approved work merges once its checks pass. |
+| **When the chief approves** | Approved work merges right away. |
+
+With either of the last two, **Only low-risk work** holds medium-risk work for you too.
+
+**High-risk work always waits for you**, whatever the policy, and the chief tells you about it straight away.
+
+### What "checks" means
+
+- **With a GitHub remote**, the checks are the CI of the exact commit the chief approved.
+- **Without one**, they're the repo's own typecheck, lint and tests, run on a separate checkout of that commit (with the task's installed dependencies copied in), so your checkout is never touched. Choosing this policy is your OK to run them, whatever the project's command setting, as long as the task didn't change the build setup (see [Commands](/docs/projects/commands)). If it did, they wait for you.
+
+### How it merges
+
+- **With a remote**, merges go through `gh` the way the repo merges (squash, merge or rebase), and only while the pull request's head is still the approved commit.
+- **Without one**, the app merges the approved commit into the base branch in your checkout. The checkout must be on the base branch with nothing uncommitted; otherwise the work is left for you to merge, and the chief's chat says why.
+- **On a conflict** nothing is merged, and the task bot goes back to bring in the latest base and resolve it, then reports again.
+
+Right before every merge, the app decides again under the policy as it is now. Tightening **Merging** stops auto-merges already waiting on checks, and a newer push stops a merge of the old commit.
+
+Every merge the app makes is noted in the chief's chat, and none of them notifies you; they're in the next [digest](/docs/projects/digests).
+
+## Merging yourself
+
+Work waiting for you shows **PR open** or **Ready to merge**. Merge the pull request on GitHub as usual, or use **Merge into main** on the task bot's card for local work. Either way the task bot retires once its work lands.
+
+You can also ask the chief: "merge the login fix". It merges a task bot's branch into the base in the main checkout, after you approve.
+
+## Changing it by telling the chief
+
+You don't have to open the settings. Tell the chief:
+
+- "Merge low-risk stuff yourself once CI is green."
+- "Run 8 at once."
+- "Stop auto-merging for now."
+
+Anything that lets the team do more without you (merging more, asking less, dropping **Only low-risk work**) asks for your OK first. Tightening never does.

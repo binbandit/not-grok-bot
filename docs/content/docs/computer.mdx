@@ -1,0 +1,65 @@
+---
+title: The computer
+description: Each bot's browser screen, terminal and folder, and how you take over or teach it a task.
+---
+
+Every bot has a computer of its own: a browser screen, a terminal and a folder. Open it with <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd>, or **Open computer** in the bot's details, to watch what it's doing live.
+
+<Screenshot name="computer" alt="A bot's computer: its browser screen beside the chat, with Screen, Terminal and Files tabs" />
+
+The computer has a tab for each part:
+
+- **Screen**: the bot's browser.
+- **Terminal**: every command the bot ran, with its output and exit code.
+- **Files**: the bot's folder. Open a text file or picture to read it, or show it in the Finder.
+- **Changes**, for a [project's](/docs/projects) bots: the commits on its branch and the full diff, plus edits not committed yet.
+- **Mods**, when a [mod](/docs/mods/main#panels) adds panels.
+
+## The screen
+
+Each bot's screen is a Chromium browser window, 1280 by 800, that only the app can see. Bots drive it by reading the page as text with numbered refs for everything they can click or type in, so any model that can call tools can use it. Models that can see images also look at screenshots.
+
+All the screens share one browser profile, like one computer with one browser. A login done once, by a bot or by you, works for every bot. What bots download lands in the shared computer's `downloads/` folder.
+
+## Taking over
+
+Some steps only you should do: signing in, two-factor codes, CAPTCHAs, payments. A bot that reaches one asks you to take over. A card in its chat says what's needed ("Needs you: Sign in to Zendesk"), its computer opens, and the chat shows an orange dot until you're done.
+
+Do the step on its screen, then **Hand back to bot**. It carries on from there. A request you don't answer in 15 minutes expires.
+
+You can also take over any time: **Take control** in the screen tab gives you its mouse and keyboard, and the address bar. **Hand back to bot** when you're done.
+
+## Teach a task
+
+Show a bot how to do something once, and it remembers how.
+
+<Steps>
+<Step>
+
+**Teach a task** in the screen tab starts recording, and gives you the controls.
+
+</Step>
+<Step>
+
+Do the task on the screen, start to finish: the pages you open, what you click and type.
+
+</Step>
+<Step>
+
+Say what you were teaching, like "Export weekly signups", and **Stop and save skill**.
+
+</Step>
+</Steps>
+
+The app drafts a [skill](/docs/memory-and-skills#skills) from your steps with the team's model. From then on, any bot can follow it. **Cancel** throws the recording away.
+
+## The folder
+
+The **Files** tab browses the bot's folder:
+
+- the **shared computer** (`~/Library/Application Support/Not Grok Bot/Computer`) for most bots, so they can pass files to each other
+- the repo's main checkout for a project's chief and teammates
+- its own git worktree for a task bot
+- the app's home folder for the Modder
+
+Bots write only inside their own folder. They can read the shared computer too, for your attachments (in `uploads/`) and their downloads (in `downloads/`). Reading anywhere else on your Mac goes through a command, and that asks first; see [Approvals](/docs/approvals).

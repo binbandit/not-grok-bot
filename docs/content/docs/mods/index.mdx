@@ -1,0 +1,136 @@
+---
+title: Mods
+description: Change how the app looks and works by editing files. Saves apply while it runs.
+---
+
+Not Grok Bot's interface is also a folder of files. Restyle the whole window, give every bot new tools, add menu items and panels, react when work finishes, or swap built-in pieces of the UI for your own. Save a file and the change applies within a second, while the app runs.
+
+<Screenshot name="mods" alt="Settings → Mods: each mod with its status and what it adds, and a switch to turn it off" />
+
+## The home folder
+
+It's `~/.config/not-grok-bot` (or wherever `NGB_HOME` points):
+
+<Files>
+  <Folder name="~/.config/not-grok-bot" defaultOpen>
+    <File name="AGENTS.md" />
+    <File name="AGENTS.local.md" />
+    <File name="ngb.d.ts" />
+    <File name="theme.css" />
+    <Folder name="mods" defaultOpen>
+      <Folder name="dice" defaultOpen>
+        <File name="mod.json" />
+        <File name="main.js" />
+        <File name="ui.js" />
+        <File name="status.json" />
+      </Folder>
+    </Folder>
+    <Folder name="data">
+      <Folder name="dice" />
+    </Folder>
+  </Folder>
+</Files>
+
+| File | What it decides | Applied |
+| --- | --- | --- |
+| `theme.css` | The look: colors, fonts, spacing, on top of the app's styles. See [Themes](/docs/mods/theme). | Live |
+| `mods/<name>/mod.json` | A mod's name and description. | Live |
+| `mods/<name>/main.js` | What the mod does in the main process, and the files it imports. See [main.js](/docs/mods/main). | Live (reloads the mod) |
+| `mods/<name>/ui.js` | What the mod adds to the window, and the files it imports. See [ui.js](/docs/mods/ui). | Live (reloads the mod) |
+| `mods/<name>/status.json` | Whether the mod loaded, its error, and what it added. | Written by the app |
+| `data/<name>/` | A mod's own files (`ngb.dataDir`). | Yours |
+| `AGENTS.md` | A guide to all of this, for you and your agents. | Rewritten on every start |
+| `ngb.d.ts` | The mod API's types, for this version. | Rewritten on every start |
+| `AGENTS.local.md` | Your own notes on your setup. | Never written by the app |
+
+Every start, the app writes `AGENTS.md` (what's possible, the color tokens, examples) and `ngb.d.ts` (the types of the mod API, exactly as this version is built against). Don't edit those two; they're overwritten. Put your own notes in `AGENTS.local.md`, which the app never touches. Coding agents you point at the folder read both.
+
+## Three ways to make a change
+
+- **Ask the Modder.** Hire the [Modder](/docs/bots#hiring-a-ready-made-bot) from New chat and say what you want: "Make the app warmer in light mode", "Add a menu command that tidies my chats", "Give the bots a tool for our wiki". It works in the home folder, reads `AGENTS.md`, writes the mod and checks its status. Its changes wait for your OK.
+- **Edit the files yourself.** Open the folder (**Mods → Open Mods Folder**) in your editor. Saves apply at once.
+- **Point a coding agent at the folder.** Claude Code, Codex or any agent: `AGENTS.md` tells it what it needs, and `ngb.d.ts` gives it the types.
+
+## A mod
+
+A mod is a folder in `mods/` with one or two JavaScript files and a `mod.json`:
+
+```json title="mods/dice/mod.json"
+{ "name": "Dice", "description": "Gives bots a dice roller." }
+```
+
+- The folder's name (lowercase letters, digits, `-` and `_`) is the mod's id. It names the mod's tools, so keep it short. `mod.json` takes only `name` (shown in Settings) and `description`.
+- **`main.js`** runs in the app's main process, with full access to your Mac: tools every bot gets, Mods menu commands, Markdown panels in each bot's computer, and events. See [main.js](/docs/mods/main).
+- **`ui.js`** runs in the window, with the app's own React, its UI kit and read-only app state: components in named places, and replacements for built-in pieces like the bot bubble or the composer. See [ui.js](/docs/mods/ui).
+- A mod needs `main.js`, `ui.js` or both. Each one default-exports `setup(ngb)`, which may be async and may return a cleanup function.
+
+Here's a whole mod that gives every bot a dice roller:
+
+```js title="mods/dice/main.js"
+/** @param {import("../../ngb").Ngb} ngb */
+export default function setup(ngb) {
+  ngb.tool({
+    name: "roll",
+    description: "Roll a die. Use it whenever someone wants a random number.",
+    input: {
+      type: "object",
+      properties: { sides: { type: "integer", minimum: 2 } },
+      required: ["sides"],
+    },
+    run: ({ sides }) => `Rolled ${1 + Math.floor(Math.random() * sides)}`,
+  });
+}
+```
+
+Save it, and ask any bot to roll a d20. The JSDoc line at the top lets your editor check the mod against `ngb.d.ts`.
+
+## Reloading, and when a mod breaks
+
+Saving any file in a mod's folder reloads it: its cleanup runs, then its new setup. Files it imports reload with it.
+
+### When a mod breaks
+
+- **A broken save keeps the last good version running.** If the new version fails to import or its setup throws, the old one comes back, and `mods/<name>/status.json` says what failed and where (`main.js:4:7`).
+- **A component that throws** shows a small error in its place (a replaced piece falls back to the original), and the rest of the app carries on.
+- **Safe mode** is the escape hatch: hold <kbd>⌥</kbd> Option while opening the app, or start it with `NGB_SAFE_MODE=1`. It loads no mods (neither file) and no `theme.css`, so a broken style or mod can always be fixed. Settings → Mods says when it's on.
+
+### status.json
+
+Rewritten on every load. Read it after every change:
+
+```json title="mods/dice/status.json"
+{
+  "ok": true,
+  "enabled": true,
+  "tools": ["mod_dice__roll"],
+  "commands": ["lucky"],
+  "panels": ["waiting"],
+  "handles": [],
+  "ui": { "ok": true, "slots": ["sidebar.bottom"], "replaces": ["message.bot"] },
+  "loadedAt": "2026-01-01T09:00:00.000Z"
+}
+```
+
+- `ok: false` comes with `error`: the reason and where (`main.js:4:7`, or `ui.js: …`). The lists then show what's still running from the last good version.
+- `ui` is there when the mod has a `ui.js`: its slots and replaced pieces. `ui.ok` is null until the window has loaded the latest save (it loads when the window is open).
+- `enabled: false` means it's turned off in Settings → Mods, so nothing runs.
+- `runtimeError` is the latest error a handler, command, panel or component threw since the mod loaded, with `in` (which one, like `slot sidebar.top`) and `at`.
+
+## Settings → Mods
+
+Lists each mod with its status, its error if it has one, and what it adds ("Adds 1 tool and changes 2 places in the window"), with a switch to turn it off. A mod that's off stops and stays off across restarts. **Open mods folder** and **Reload mods** are there too, and in the **Mods** menu, alongside every mod's commands.
+
+## A bot's changes wait for your OK
+
+Mod code runs the moment it's saved, and a theme could restyle the window enough to disguise an approval card. So no bot can change what runs without you:
+
+- **What the Modder writes** under `mods/` or to `theme.css` is a **draft**, wherever the request came from (you, another bot, `ngb` or an agent over MCP). The Modder reads its drafts back as if they were saved, but nothing of them runs or shows.
+- **When a change is complete**, the Modder asks to load it, and a card in its chat shows the mod's name and each file's diff. **Show files** opens the draft in the Finder. **Allow** loads exactly that version, and the Modder hears how it loaded and fixes what it reports. **Deny** drops the draft.
+- **Until then**, the version you last approved keeps running.
+- **Other bots** can't write mods or `theme.css` at all, and a mod's `main.js` can only import files inside `mods/`.
+
+Your own edits (in your editor, or an agent in a terminal) still apply as you save.
+
+<Callout type="warn" title="Mods are code">
+  Mods run with full access to your Mac: files, programs, the network. Only add mods you wrote, asked for, or trust. Mods that arrive in a [bot pack](/docs/packs) come switched off until you've read them.
+</Callout>

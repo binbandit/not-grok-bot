@@ -1,0 +1,91 @@
+---
+title: Troubleshooting
+description: What the app's messages mean, and what to do about them.
+---
+
+Most problems say what to do in the chat itself, and when the fix is in Settings, the message has a button that opens the right tab. This page collects the common ones.
+
+When nothing here fits, look in the log: **Settings → Data → Logs**. It never has what's said in chats or any key, so it's safe to share.
+
+## Bots can't think
+
+<Accordions type="single">
+<Accordion title="“No AI gateway is set up yet.”">
+
+Nothing is connected yet. Open **Settings → Models** and pick a plan or set up a gateway; see [Where bots think](/docs/models).
+
+</Accordion>
+<Accordion title="“Claude Code isn't signed in.” or “Claude Code's sign-in has run out.”">
+
+**Settings → Models → Sign in** opens Terminal on `claude auth login`. Sign in there and come back; the app checks again by itself. If your `claude` goes through a gateway or a key, a key that's turned away is fixed in `~/.claude/settings.json` or your shell, not by signing in. See [Claude](/docs/models/claude).
+
+</Accordion>
+<Accordion title="“ChatGPT signed Codex out.”">
+
+Sign in again from **Settings → Models → Sign in with ChatGPT**. Codex keeps its sign-in in the app's own Codex home, separate from any Codex you use yourself.
+
+</Accordion>
+<Accordion title="“This version of GitHub Copilot CLI doesn't work with Not Grok Bot.”">
+
+Update it with `brew upgrade copilot-cli`, then check again in Settings → Models.
+
+</Accordion>
+<Accordion title="“Couldn't reach the AI gateway.”">
+
+Check its base URL in Settings → Models, that it's running (for LiteLLM, Ollama or LM Studio on your Mac), and that your Mac is online. **Test connection** tells you as soon as it works.
+
+</Accordion>
+<Accordion title="“The AI gateway is rate limiting requests.”">
+
+Try again in a minute. To keep working through it, line up a plan to take over in **Settings → Models → When a plan runs out**.
+
+</Accordion>
+<Accordion title="“Your Claude plan's limit is reached.”">
+
+The plan resets when the message says. Meanwhile, **Use another plan** opens Settings → Models, where you can line up another plan to take over. Background work waits for its own plan either way; see [When a plan runs out](/docs/models/fallback).
+
+</Accordion>
+</Accordions>
+
+## Tools aren't found
+
+The app borrows your login shell's `PATH`, so tools from Homebrew or a version manager work even when it's opened from the Finder. If you just installed something or changed your shell setup, quit and reopen the app so it reads the new `PATH`.
+
+- **Claude Code, Codex or Copilot CLI "isn't installed".** Install it (Settings → Models says how), then check again.
+- **Pull requests don't open.** Projects need the [GitHub CLI](https://cli.github.com) signed in: `gh auth login`.
+- **A teammate "works through GitHub, and the repo has no remote."** Add one (`git remote add origin <url>`) and hire it again.
+
+## Routines don't run
+
+- **The app must be open.** Routines run in the menu bar with the window closed, but not after you quit. **Settings → General → Open at login** keeps them going after a restart.
+- **The team is paused.** The top of the sidebar says so; **Resume**.
+- **The bot hit its daily limit.** Its details say "Stopped for today after 50 turns". It starts again tomorrow, or raise **Daily limit**.
+- **Its plan is out.** Background work waits for the bot's own plan. Its details say until when.
+- **A watch "Couldn't check".** The routine's watch commands failed: `gh` signed out, offline, or a program that isn't installed. It doesn't wake the bot, and tries again next time. The routine's details say why.
+- **It ran, but quietly.** A run that found nothing new folds into one faint line and doesn't notify you. That's working as intended; see [Routines](/docs/routines#quiet-when-nothings-new).
+
+## Approvals
+
+- **A bot keeps asking about the same command.** Use **Always allow** to save a rule for that kind of command, or let a project run routine dev commands; see [Approvals](/docs/approvals).
+- **There's no Always allow button.** The command can't be generalized safely: interpreters (`python3 -c`, `node -e`), commands that run other programs, or anything chained, piped or redirected. Allow it once, or ask the bot to run it as separate plain commands.
+- **"Expired".** Nobody answered in 10 minutes, or the app quit while it waited. The bot finds another way, or asks again.
+
+## Projects and merging
+
+- **"Your checkout is on another branch" or "has uncommitted changes".** Local merges go into your main checkout, which must be on the base branch with nothing uncommitted. Switch to it, or commit or stash first, then merge again.
+- **A branch conflicts.** Nothing was merged. The app offers to send the task bot back to bring in the latest base and resolve it.
+- **A task says "Couldn't start".** Setting up its worktree failed (the reason is on it). It's tried again a couple of minutes later.
+- **A task bot stays after its pull request merged.** It has commits that weren't part of the merge. It waits, blocked, for the chief to decide what happens to them.
+
+## Mods
+
+- **A mod or `theme.css` broke the app.** Hold <kbd>⌥</kbd> Option while opening it, or start it with `NGB_SAFE_MODE=1`: safe mode loads no mods and no `theme.css`, so you can fix them. Settings → Mods says when it's on.
+- **A mod doesn't load.** `mods/<name>/status.json` says what failed and where, and Settings → Mods shows it. The last good version keeps running meanwhile. See [Mods](/docs/mods#when-a-mod-breaks).
+
+## After a quit or a crash
+
+Bots pick up where they left off ("Researcher is picking up where it left off"), checking what's done rather than starting over. A turn that's interrupted a second time waits for you instead: "Researcher was interrupted again. Send a message to pick it back up."
+
+## Starting over
+
+**Settings → Data → Delete all data…** wipes everything the app keeps and opens on onboarding; see [Your data](/docs/data#delete-all-data).

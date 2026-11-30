@@ -1,0 +1,44 @@
+---
+title: AI gateway
+description: Any endpoint that speaks the OpenAI Chat Completions API, hosted or on your Mac.
+---
+
+An AI gateway is a base URL, a key and a model. It's how you use an API key, a company gateway, or a model running on your own Mac.
+
+## Setting one up
+
+In **Settings → Models**, pick **AI gateway**, then a preset or **Custom**:
+
+| Gateway | Base URL |
+| --- | --- |
+| OpenAI | `https://api.openai.com/v1` |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+| Portkey | `https://api.portkey.ai/v1` |
+| Vercel AI Gateway | `https://ai-gateway.vercel.sh/v1` |
+| Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat` |
+| LiteLLM | `http://localhost:4000/v1` |
+| Ollama | `http://localhost:11434/v1` |
+| LM Studio | `http://localhost:1234/v1` |
+
+Anything else that speaks the Chat Completions API works with **Custom**.
+
+- **API key.** Stored with your macOS keychain (Electron's `safeStorage`). It never leaves your Mac except to call that gateway, and a saved key stays with the gateway it was saved for. Local gateways (LiteLLM, Ollama, LM Studio) don't need one.
+- **Model.** The model ID, exactly as your gateway names it. When the gateway can list its models, the field offers them.
+- **Light model** (optional). A cheaper model for [light routines](/docs/routines#light-routines), like a CI Watcher's checks. Empty uses the main model.
+- **Model can see images.** Lets bots look at screenshots of their browser screen. Leave it off for a model without vision.
+
+The model needs tool calling: bots do everything through tools.
+
+**Test connection** asks the model for a short reply and says how long it took ("Connected · replied “ready” in 412 ms"), or what went wrong. Then save.
+
+<Callout title="Portkey">
+  Portkey takes your Portkey API key (sent as `x-portkey-api-key`) and a Model Catalog model such as `@openai-prod/gpt-5.4-mini`.
+</Callout>
+
+## When it goes wrong
+
+- **"Couldn't reach the AI gateway."** Check its base URL, that it's running (for a local one), and that your Mac is online.
+- **"The AI gateway is rate limiting requests."** Wait a minute, or line up a plan to take over in [When a plan runs out](/docs/models/fallback).
+- **"No AI gateway is set up yet."** Open Settings → Models and connect one.
+
+Errors like these come with a **Fix it** button that opens Settings → Models.

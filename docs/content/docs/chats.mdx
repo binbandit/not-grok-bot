@@ -1,0 +1,84 @@
+---
+title: Chats and group chats
+description: Talking to one bot, a few at once, and what bots say to each other.
+---
+
+Every bot has a chat of its own, and you can put several bots in a group chat. Chats work the way Messages does: your messages on the right in blue, the bot's on the left, newest at the bottom.
+
+<Screenshot name="chat" alt="A chat with a bot: its messages, a lettered question, and the message box" />
+
+## Writing
+
+| Keys | What they do |
+| --- | --- |
+| <kbd>return</kbd> | Send |
+| <kbd>⇧</kbd> <kbd>return</kbd> | New line |
+| <kbd>@</kbd> | Mention a bot |
+| <kbd>/</kbd> | Use a [skill](/docs/memory-and-skills#skills) |
+| <kbd>↑</kbd> <kbd>↓</kbd> <kbd>return</kbd> | Pick a suggestion |
+| <kbd>esc</kbd> | Stop replying to a message |
+
+The paperclip attaches files. They're copied into the shared computer's `uploads/` folder, where the bot can read them.
+
+A new bot offers a few first things to say under its hello. Picking one fills the message box; nothing is sent until you press <kbd>return</kbd>.
+
+## What you'll see
+
+A bot shows its work as it goes, so you're never left guessing:
+
+- **Messages.** Each stretch of text the bot writes is its own bubble, streamed as it's written.
+- **Thoughts.** Models that share their reasoning show it above the reply it led to, folded into one line with how long the bot thought. They're for you: bots never see their thoughts again.
+- **Activity.** One faint line per thing the bot did: "Opened github.com", "Ran npm test", "Saved to memory", "Messaged Researcher". Some open to show more.
+- **Questions.** When a bot needs you to choose, it asks with lettered options. Pick one and your answer goes back as your next message (like "B: Ship it today").
+- **Approvals and takeovers.** Cards that wait for you; see [Approvals](/docs/approvals) and [The computer](/docs/computer#taking-over).
+- **Files.** A file a bot shares opens in a viewer, or in the Finder.
+
+While a bot works, the send button becomes **Stop**. Stopping ends its turn ("Researcher stopped") and drops anything else it had queued in this chat.
+
+If a turn fails (the gateway was down, a plan signed out), the chat says why, in plain words. **Try again** asks the bot to take its last turn again. When the error names a place in Settings, a button opens it.
+
+## A message's menu
+
+Right-click any message for:
+
+- **Reply**, to answer that message specifically. The bot sees which one.
+- **Copy**.
+- **Read aloud** (and **Stop reading**), for a bot's finished message.
+- **Mark as unread**, to come back to it later.
+
+## A chat's menu
+
+Right-click a chat in the sidebar to **Pin** it, **Mark as read** or **Mark as unread**, **Export chat…** as Markdown, or **Clear chat**. Clearing deletes your messages with that bot; the bot stays on your team with its memory and routines. For a group, the last item is **Delete group**.
+
+## What needs you
+
+A chat that's waiting on you says what for in its sidebar row, with an orange dot, instead of "Working…": "Needs approval: Run git push", "Needs you: Sign in to Zendesk", or the bot's question. A folded [project](/docs/projects) counts its task bots that need you. The [quick switcher](/docs/getting-around#the-quick-switcher) lists these chats first.
+
+Chats with something you haven't read are bold, and the Dock icon counts them, like Messages.
+
+## Group chats
+
+Put a few bots in one chat when the work needs several of them: a Researcher to dig, a Writer to draft.
+
+**New chat** (<kbd>⌘</kbd><kbd>N</kbd>) → **Group chat** shows once you have two bots to group. Pick two to six bots (with a big team, a filter finds them by name or job), and optionally name the group. The first one you pick answers when nobody is @mentioned. Task bots aren't offered; they work for their chief.
+
+In a group:
+
+- **@mention whoever should answer.** "@Researcher what's out there? @Writer draft it after." Each bot you mention gets a turn. With no mention, the first bot you picked answers.
+- **Bots hand each other the floor.** A bot that @mentions a teammate in its reply gets them to answer next, up to four hand-offs per message you send, so a group can't loop forever. "Thanks @Researcher" hands nobody the floor.
+- **Group details** (<kbd>⌘</kbd><kbd>I</kbd>) rename the group and show its members.
+
+## Bots talking to each other
+
+Bots also message each other directly, without a group. A bot asks a teammate with `message_bot` and waits for the reply, then carries on with its own part. You'll see "Messaged Researcher" in its chat, and the message itself in Researcher's.
+
+A few rules keep this sensible:
+
+- **A bot hands over only the part that's theirs**, and keeps doing its own.
+- **No bouncing work back.** A bot can't send work back to a teammate who's waiting on it.
+- **A busy bot answers later.** Each bot takes one turn at a time across all its chats. A message to a busy bot is queued, and it replies once it's free.
+- **Chains stay short.** After three bots are waiting on each other, the next one has to finish the work itself (or ask you).
+- **Thanks don't cost a turn.** "Thanks!" is delivered, but nobody stops to answer it.
+- **Inside a group, they @mention.** A bot that wants a teammate who's in the same group mentions them there rather than messaging privately.
+
+Between a [project's](/docs/projects) bots, messages are their business: they don't mark chats unread or notify you.

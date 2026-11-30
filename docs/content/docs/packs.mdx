@@ -1,0 +1,129 @@
+---
+title: Bot packs
+description: Share teammates as .ngbbot files, the way you share dotfiles. No secrets travel.
+---
+
+A bot pack is one file that holds one or more bots, ready for someone else to import. Share a bot you've tuned the way you share dotfiles: in a gist, a repo, a chat.
+
+## Sharing a bot
+
+**Share bot…** in a bot's details saves a `.ngbbot` file with:
+
+- **who it is:** its name, job, mark and instructions
+- **the model it thinks with**, if it has one of its own
+- **its routines**
+- **the connectors it uses**
+- **the skills and mods it relies on**: the skills it cites are ticked, and you can add or drop others
+
+What it remembers stays out unless you tick **Include what it remembers**.
+
+<Screenshot name="share-bot" alt="The Share bot sheet: what goes in the pack, with skills to tick and Include what it remembers" />
+
+### No secrets travel
+
+Connector keys, tokens, URL passwords and secret-looking environment values become placeholders like `{{secret:GITHUB_TOKEN}}`, and well-known token shapes are cut out of instructions, skills and mod code. The gateway key never goes. After saving, the app lists what it left out (or says nothing secret was in it).
+
+## Importing a bot
+
+**New chat → Import a bot…**, or drop a `.ngbbot` file on the window.
+
+<Steps>
+<Step>
+
+**A preview** shows who the bot is and what it brings: its routines, connectors, skills and mods.
+
+</Step>
+<Step>
+
+**It asks for the secrets** its connectors need. Leave one blank to fill it in later in **Settings → Connectors**.
+
+</Step>
+<Step>
+
+**The new teammate introduces itself** like any hire.
+
+</Step>
+</Steps>
+
+Along the way:
+
+- **A name already on your team gets a number** (Deal Scout 2).
+- **What you already have is shared, not copied:** a skill, connector or mod that's the same as one of yours. A connector to the same server uses your own secrets.
+- **Keeping its model** is on only when this Mac can think with it.
+- **A bot that wants the home folder** (like the Modder) only gets it if you say so.
+
+<Callout type="warn" title="Mods arrive switched off">
+  A pack's mods are someone else's code, and mods run with full access to your Mac. After the import, open each mod's folder, read it, and turn it on there or in **Settings → Mods**.
+</Callout>
+
+## A repo's team
+
+A chief's details offer **Share team…** instead: the chief and its [teammates](/docs/projects/teammates) (not task bots) in one pack, with the repo's name written as `{repo}`.
+
+Importing a team pack asks which git repo it joins, and fills that repo's name in. A new project's chief takes on the pack's chief and studies the repo; a repo you already lead keeps its chief, and the teammates join it.
+
+## The .ngbbot format
+
+The file is pretty-printed JSON, so it diffs and reviews well. Version 1:
+
+```jsonc title="deal-scout.ngbbot"
+{
+  "format": "not-grok-bot.pack",
+  "version": 1,
+  "exportedAt": "2026-11-26T09:41:00.000Z",
+  "app": "0.1.0",
+  "bots": [
+    {
+      "name": "Deal Scout",
+      "role": "Tracks prices",
+      "instructions": "…",
+      "mark": { "color": "amber", "shape": "hexagon" },
+      "model": { "provider": "claude", "model": "opus", "effort": "high" }, // optional
+      "routines": [
+        {
+          "name": "Check prices",
+          "cron": "0 9 * * 1",
+          "instructions": "…",
+          "enabled": true
+        }
+      ],
+      "connectors": ["GitHub"], // names of connectors in this pack
+      "memories": ["…"] // only with "Include what it remembers"
+    }
+  ],
+  "skills": [{ "name": "Compare sellers", "description": "…", "body": "…" }],
+  "connectors": [
+    {
+      "name": "GitHub",
+      "description": "",
+      "kind": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_TOKEN": "{{secret:GITHUB_TOKEN}}" },
+      "secrets": [{ "id": "GITHUB_TOKEN", "label": "GITHUB_TOKEN" }]
+    }
+  ],
+  "mods": [
+    {
+      "folder": "dice",
+      "name": "Dice",
+      "description": "…",
+      "files": [
+        { "path": "main.js", "text": "…" },
+        { "path": "assets/icon.png", "base64": "…" }
+      ]
+    }
+  ]
+}
+```
+
+The rules the app checks on import:
+
+- **A team pack** also has `"team": { "repo": "anvil", "lead": "{repo} Chief" }`: the repo it was shared from, and which bot is its chief.
+- **An http connector** has `url` and `headers` instead of `command`, `args` and `env`.
+- **Every `{{secret:<id>}}`** must be listed in its connector's `secrets`.
+- **Mod files** are plain relative paths (no hidden files, `node_modules` or `status.json`), at most 2 MB each and 500 per mod. Text files carry `text`, others `base64`.
+- **Routines** must have a schedule the app can run.
+- **A newer `version`** than the app knows is refused.
+
+When something's wrong, the import says what.

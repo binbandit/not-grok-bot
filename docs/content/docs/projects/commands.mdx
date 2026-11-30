@@ -1,0 +1,45 @@
+---
+title: Commands in a project
+description: Ask every time, run routine dev commands without asking, or run everything.
+---
+
+A project's bots run commands in the repo: tests, builds, git. **Commands** in the chief's details decides how often they ask:
+
+| Setting | What runs without asking |
+| --- | --- |
+| **Ask every time** (the default) | Only what [never asks](/docs/approvals#what-never-asks) anywhere, plus your saved rules for this project. |
+| **Routine dev commands** | The repo's own test, build, lint and typecheck scripts, the toolchains' checks, and everyday git and gh. |
+| **Allow all** | Every command. |
+
+You can also tell the chief, or pick **Allow all commands in &lt;repo&gt;** on any of its bots' approvals. Commands always run on your Mac, as you, even though task bots work in their own worktrees.
+
+## Routine dev commands
+
+The middle ground: the day-to-day of a coding agent checking its own work runs, and anything that could reach past the task asks.
+
+**What runs:**
+
+- **The repo's own scripts** for testing, building, linting, typechecking and formatting: `npm test`, `bun run lint`, `pnpm typecheck`, `yarn test:unit` and other scripts named `test`, `build`, `lint`, `typecheck`, `check`, `format` and the like (with variants like `test:unit`). `make` and `just` recipes too.
+- **The toolchains' own checks:** `cargo build`, `check`, `clippy`, `fmt` and `test`; `go build`, `fmt`, `test` and `vet`; `swift build` and `test`; `deno check`, `fmt`, `lint` and `test`; `ruff`, `biome`, `eslint`, `prettier`, `tsc`, `mypy` and `pytest`; `bun test`.
+- **Questions about the toolchain:** versions (`node --version`, `go version`) and what's installed (`mise ls`, `pyenv versions`, `brew list`).
+- **Everyday git** on a task's own branch: `add`, `commit` (not `--amend`), `merge`, `pull` from origin, `cherry-pick`, `revert`, `mv`, `stash`, and making a branch. In your own checkout, only reads and fetches.
+- **The one push that runs:** the task's own branch to origin, named outright, like `git push origin ngb/fix-login`. A bare `git push`, a forced push, deleting, tagging or pushing anywhere else asks.
+- **Everyday gh:** reading pull requests, runs, issues, releases and workflows, opening the task's own pull request, and commenting on or labeling one pull request or issue in this repo by number.
+
+**What still asks:** anything that rewrites history, deletes, merges or closes on GitHub, reaches the base branch or anywhere past origin, reads a local file to publish it (`--body-file`), or runs a program the arguments name. `gh auth` never runs this way, since it can print your token.
+
+### Your recipe, not the task's
+
+A task could change what `npm test` means: add a `pretest` hook, a new `.npmrc`, an extra Makefile. So scripts run without asking only while the folder's **build setup** reads as it is on the base branch:
+
+- every package script, with its `pre` and `post` hooks
+- Makefiles and justfiles
+- the package managers' settings (`.npmrc`, `.yarnrc.yml`, `bunfig.toml`, `pnpm-workspace.yaml` and the like)
+- toolchain pins (`rust-toolchain`, `.tool-versions`, `.nvmrc` and the like) and Cargo's config
+- git hooks
+
+A task that changed any of it makes its routine commands ask again, and its local merge checks wait for you. That keeps what the checks mean yours. The tests themselves are the task's code, and they run on your Mac: that's inherent in a coding agent checking its work, and the chief reviews that code before it merges.
+
+## Opening pull requests
+
+Opening a pull request asks you, until you've handed merging (any merge policy but **I merge each one**) or everyday commands (anything but **Ask every time**) to the team. Then it's part of the job.

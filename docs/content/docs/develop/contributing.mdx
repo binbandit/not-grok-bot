@@ -1,0 +1,60 @@
+---
+title: Contributing
+description: What we build and what we don't, how we write code and copy, and how to send a change.
+---
+
+`AGENTS.md` at the root of the repo is the short version of this page, for people and coding agents alike. Read it, and the [README](https://github.com/binbandit/not-grok-bot#readme), before your first change.
+
+## Who it's for
+
+Power developers who want to ship at a scale no one person can: thousands of pull requests a month. They lead a team of AI engineers by text, the way a tech lead runs a team: set direction, decide what matters, approve by policy, read summaries. The team does the rest. They get it on their own terms: any model, local data, an app they can hack.
+
+## What we build, and what we don't
+
+- **Teammates, not sessions.** Bots have an identity, memory and ongoing responsibilities that outlast any one conversation. Never make the human manage sessions, terminals, worktrees or queues.
+- **Chat is the interface.** New capability shows up as something a bot can do and talk about, not as a new dashboard. Controls stay light and live in a bot's details or in Settings.
+- **Not another agent harness or orchestrator.** There are plenty of those, with session lists, diff consoles, terminal grids and merge dashboards. We don't compete with them. A project's chief owns its repo, and branches, worktrees and sessions are its business, not the human's.
+- **Scale by delegation, not by more screens.** Nobody reviews a thousand diffs or clicks a thousand approvals. Chiefs plan, run many task bots at once, review their work and merge what the human's policy allows. Any design that needs the human once per pull request doesn't scale; find the policy, the batch, or the summary instead.
+- **Proactive.** Teammates own jobs (watch CI, review PRs, triage issues, keep dependencies fresh), speak up when something matters and stay quiet when nothing changed.
+- **Hackable and open.** Any model. Mods that can change anything, including the UI. Bots as files people can share. Bots reachable from the terminal, scripts, CI, and other agents over MCP. Data stays on the Mac.
+- **The Grok Bot feel.** Messages-like polish, marks with personality, and pixel-perfect light and dark mode. If something looks off, fix it.
+- **Safe by default.** Anything risky waits for approval. Bots stay inside their workspace. Secrets never reach logs, exports or other services.
+
+## How we work
+
+- **Reproduce first.** Start a bug fix by reproducing it end to end, as close to how a person would hit it as you can.
+- **Verify like a user.** Run the app, take screenshots and look at them, in light and dark. Launch test apps with `NGB_BACKGROUND=1` (the e2e helpers do) so their windows never take focus from whoever is using the Mac.
+- **Gate before any commit.** `just gate` must exit 0. Fix whatever fails, even if you didn't cause it, and treat a flaky test as a failing one.
+- **Tests are focused.** Unit tests for pure modules, end-to-end specs for behavior a person sees. See [Tests and the gate](/docs/develop/testing).
+- **Mind the budget.** If a change makes bots take more model calls or tokens, the [token budget](/docs/develop/benches#the-token-budget) says so; explain why, or find a way that doesn't.
+
+## Code style
+
+- **Strict TypeScript, no `any`.** Let inferred types carry changes through instead of annotating everything. Model data with types and unions, and let exhaustive `switch`es catch what's missing.
+- **`@/` imports**, never `../`. `@/shared/…` for the shared contract.
+- **Kebab-case file names.**
+- **Comments explain why**, not what the code already says. Keep them in step with the code. If code needs a lot of comments to explain how it works, change the code.
+- **Pure parts on their own.** Decisions (policies, parsing, formatting) live in modules without Electron, so they're easy to test.
+- **Keep it simple.** Reduce complexity where you can, and don't build for needs that haven't come up.
+- **Never the em dash.** Use a plain dash, or better, a colon, a comma or a new sentence.
+
+`just check` (Ultracite, on Biome) enforces the mechanical parts; `just fix` fixes what it can.
+
+## Copy
+
+What the app says is part of the product. Write it the way a thoughtful coworker would:
+
+- Short sentences, sentence case, plain words.
+- Warm, not cute. No jargon, no hype words.
+- Say what happened and what to do next: "Couldn't reach the AI gateway. Check its base URL, that it's running, and that this Mac is online."
+- When a fix lives in Settings, name the place ("Sign in from Settings → Models"); the app turns it into a button.
+
+## Commits and pull requests
+
+- **Conventional commits**: `feat(chat): …`, `fix(projects): …`, `perf(agent): …`, `test(e2e): …`, `docs: …`.
+- **No co-author or agent attribution** lines in commits or pull requests.
+- Keep pull requests focused, rebased on `main`, with a short description: the problem first, then how you solved it.
+
+## Stack
+
+Electron, React 19, Tailwind 4, Zustand, AI SDK 7, the Claude Agent SDK, `codex app-server`, the Copilot SDK, and SQLite (`node:sqlite`). Bun for scripts, just for commands. MIT licensed.

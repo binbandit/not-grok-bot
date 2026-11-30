@@ -1,0 +1,34 @@
+---
+title: When a plan runs out
+description: Line up your plans, and the team keeps working when one hits its limit.
+---
+
+Plans have limits. When the one your bots think with runs out, is busy or is signed out, the next plan you've lined up takes the same turn, and the team keeps working.
+
+## Lining plans up
+
+**Settings → Models → When a plan runs out** orders the plans that take over. Onboarding puts the other plans it finds signed in there for you.
+
+When a plan turns a turn away, the next one in the order takes it, on the model picked for that plan in Settings → Models. The chat gets one quiet line, like:
+
+> Claude's plan limit is reached until 4:30 PM, so ChatGPT took this turn
+
+The plan that refused sits out until it resets, so later turns go straight to the next one. When it didn't say when it resets, it sits out a few minutes (a minute when it was only busy). Either way it gets another try at least every half hour, so a plan you topped up or upgraded doesn't wait out a week-long limit.
+
+If a turn was partway through when its plan ran out, the next plan hears so, and checks where things stand instead of redoing finished steps.
+
+## Bots with a model of their own
+
+A bot whose **Thinks with** is set to its own model falls back only when its provider is in the order. A bot pinned to a provider the team doesn't fall back between stays on it.
+
+## Background work waits instead
+
+Work nobody is waiting on (routines, task bots, teammates' hand-offs) never moves to another plan. It waits for its own plan to be back, so a team's routines can't drain every plan you're signed in to. The chat says so once:
+
+> Claude's plan limit is reached until 4:30 PM, so this waits for it
+
+What you send yourself always goes through to the next plan. See [Usage and limits](/docs/usage) for what counts as background work.
+
+## With nothing to take over
+
+When no other plan can take the turn, the chat says why and when the plan resets, with a **Use another plan** button that opens Settings → Models.

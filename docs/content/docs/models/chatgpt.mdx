@@ -1,0 +1,26 @@
+---
+title: ChatGPT
+description: Think with your ChatGPT plan through Codex.
+---
+
+Bots use [Codex](https://developers.openai.com/codex) on your Mac with your ChatGPT plan.
+
+## Signing in
+
+In **Settings → Models**, pick **ChatGPT** and **Sign in with ChatGPT**. Your browser opens on ChatGPT's sign-in page, and the app picks it up when you're done. **Sign out** lets another account sign in.
+
+If Codex isn't installed, install it with `brew install codex` (or `npm i -g @openai/codex`), then come back to sign in.
+
+## A home of its own
+
+Codex gets its own home inside the app's data folder, so you sign in once there, separately from any Codex you use yourself. None of your own Codex setup reaches the bots: not your `~/.codex` config, MCP servers, `~/.agents/skills` or `AGENTS.md`. Codex's own shell, plugins, web search and skills are off too, along with the context and tools bots don't use.
+
+Like Claude Code, Codex gets only what it needs from the app's environment, so an `OPENAI_BASE_URL` or API key exported in a terminal is ignored.
+
+## Models
+
+Leave the model empty and Codex picks its default. Light routines run on the model Codex describes as its small one.
+
+## How it works
+
+The bot's tools are handed to Codex as dynamic tools over `codex app-server`. Codex keeps a thread per chat and gets only what's new in it each turn, starting over when the chat no longer lines up (a message removed, or another plan took the last turn).

@@ -1,0 +1,72 @@
+---
+title: Routines, watches and light routines
+description: Work a bot does on its own schedule, that speaks up only when there's news.
+---
+
+A routine is a job a bot does on a schedule: "Every weekday at 9, check my inbox and tell me what's urgent." It runs while the app is open, in the menu bar too with the window closed.
+
+## Making a routine
+
+The easiest way is to ask: "Check CI on main every 10 minutes", "Send me the week's menu every Sunday morning". The bot makes the routine itself and says so in a line in its chat: `New routine "Weekly meal prep"`. Asking again with the same name changes that routine rather than adding another.
+
+You can also make one in the bot's details: **Routines → Add routine**.
+
+- **Name**, like "Weekly meal prep".
+- **When**: **Every day**, **Weekdays**, **Every week** or **Every hour** at a time you pick, or **Custom (cron)** for a five-field cron expression in your local time, like `41 8 * * 0` for Sundays at 8:41. Under it, the app says when it'll next run.
+- **What to do**, written to the bot's future self: "Send the week's menu, cook order and grocery list."
+- **Watch for news** and **Model**, below.
+
+**Run now** runs it straight away. Each routine in the details says how often it ran today and what it used.
+
+## Quiet when nothing's new
+
+Most checks find nothing new. Those runs stay quiet:
+
+- the chat isn't marked unread, and nobody is notified
+- the run folds into one faint line, like "Checked CI on main at 3:40 PM, nothing new"
+- the next quiet run replaces that line, so a routine that checks every ten minutes doesn't fill its chat
+
+Click the line to see what the run did. A run with news speaks up like any message, and so does one that needed you (an approval, a question) or went wrong.
+
+## Notes for the next run
+
+Each routine keeps short notes for its next run, so it reports only what's new: the last CI run it saw, the pull requests it reviewed and at which commit, the issues it triaged. The bot writes them before each run ends. They're in the routine's details as **Notes for next run**, where you can edit them, or clear them to start fresh.
+
+## Watching for news
+
+A routine can **watch for news**: one to five commands that only look, one per line, like:
+
+```sh
+gh pr list --state open --json number,headRefOid
+gh run list --branch main --limit 10 --json databaseId,conclusion
+```
+
+Before each scheduled run, the app runs them itself in the bot's folder, without the model, and fingerprints what they print. The bot wakes only when that changed since its last run. An unchanged check costs nothing and posts nothing.
+
+- Watch commands must be ones that [never ask](/docs/approvals#what-never-asks), with no pipes or `&&`. The app runs them as plain words, with no shell in between.
+- A check that fails (offline, `gh` signed out) says so on the routine ("Couldn't check at 3:40 PM: …"), doesn't wake the bot, and tries again next time.
+- A run that was stopped or failed wakes the bot again at the next check, so nothing is missed.
+- The routine's details say when the app last checked and when it last woke the bot.
+
+**Run now** always wakes the bot, watch or not.
+
+## Light routines
+
+A **light** routine runs on the provider's light model at low effort, for quick checks that don't need a strong model. Pick **Model → Light model** in the routine, or ask the bot for a light routine.
+
+| Provider | Light model |
+| --- | --- |
+| Claude | Haiku |
+| ChatGPT | The model Codex describes as its small one |
+| GitHub Copilot | A model that costs no premium requests |
+| AI gateway | The **Light model** in Settings → Models, or the main model when that's empty |
+
+The CI Watcher and Issue Triager [teammates](/docs/projects/teammates) check on the light model and watch for news, so most of their checks cost nothing at all.
+
+## Paused, asleep, or out of plan
+
+- **Paused.** While the team is [paused](/docs/always-on#pause-all-bots), routines wait. A routine that came due several times runs once when you resume.
+- **The Mac.** While a routine is a few minutes from running, the app keeps the Mac awake (the display can still sleep). Turn that off in **Settings → General**.
+- **The plan.** A routine waits for its own bot's plan rather than using another one, and stops at the bot's daily limit. See [Usage and limits](/docs/usage).
+
+Routines run only while the app is open. **Settings → General → Open at login** opens it in the menu bar when you log in, so they keep going after a restart.

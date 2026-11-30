@@ -1,0 +1,50 @@
+---
+title: Usage, limits and background work
+description: What each plan did today, and how routines and task bots stay within your plans.
+---
+
+A busy team takes thousands of turns a day. The app counts every one on your Mac, keeps work nobody's waiting on from draining your plans, and lets you cap any bot.
+
+## Today's usage
+
+**Settings → Models** shows what each plan did today: turns, tokens, and premium requests on Copilot, with when its limits reset when the plan says. Under it, today's usage by project (and outside projects), and the busiest bots.
+
+Each bot's details show its own day under **Today**, and each routine says how often it ran today and what it used ("Ran 14 times today · 120K tokens").
+
+It's all counted on this Mac. Nothing leaves it.
+
+## Background work
+
+Some turns happen without you watching: they're **background work**.
+
+| Background work | Not background work |
+| --- | --- |
+| A routine run, from its schedule or **Run now** | Your own messages, from the app, `ngb`, a script or another agent working for you |
+| A task bot's assignment, and work sent back for changes | Your answer to a bot's question |
+| The chief hearing from its task bots, and its own follow-ups | Replies in a group chat, which follow you there |
+| A teammate's message queued while a background turn sent it | A new bot's first hello |
+| A teammate a background turn messaged and is waiting on | Any turn where you answered an approval or took over the screen: you're watching now |
+
+Digests and standups aren't turns at all: the app writes them from where the tasks stand.
+
+Background work is kept in check three ways:
+
+- **It stays on its own plan.** When the bot's plan runs out, background work waits for it to be back instead of [moving to the next plan](/docs/models/fallback), so routines and task bots can't drain every plan you're signed in to. What you send yourself always goes through.
+- **It thinks at low effort** on Claude and ChatGPT, unless you picked an effort for the bot or the team. Nobody reads along while it works, and the thinking a higher effort buys is billed on every model call of the turn.
+- **It can have a daily limit**, below.
+
+## A daily limit per bot
+
+In a bot's details, **Background work → Daily limit** caps how many turns of background work it takes in a day: 10, 25, 50, 100, 250, 500 or 1,000 turns, or **No limit** (the default). Once it's used up, the bot's routines and teammates' work stop for the rest of the day:
+
+> Stopped for today after 50 turns. It starts again tomorrow.
+
+The limit starts over at midnight. Turns you start never count, and are never stopped.
+
+When background work is waiting for its plan, the same place says why and until when: "Waits for your Claude plan to reset at 3:10 PM".
+
+## Spending less
+
+- Use **Sonnet** rather than Opus on Claude for most bots, and save the strongest model for a bot with hard problems.
+- Make quick checks [light routines](/docs/routines#light-routines), and have them [watch for news](/docs/routines#watching-for-news), so an unchanged check costs nothing.
+- On Copilot, the model picker shows each model's premium requests.

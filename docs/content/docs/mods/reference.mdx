@@ -1,0 +1,66 @@
+---
+title: API reference
+description: Every type and method mods get, from the ngb.d.ts this version of the app is built against.
+---
+
+The whole mod API is typed in `ngb.d.ts`. The app writes it to the [home folder](/docs/mods#the-home-folder) on every start, from the types the app itself is built against, so it always matches the version you're running. Start a mod file with the JSDoc line and your editor checks it:
+
+```js
+/** @param {import("../../ngb").Ngb} ngb */    // main.js
+/** @param {import("../../ngb").NgbUi} ngb */  // ui.js
+```
+
+This page is built from the same file in the repo, [`src/shared/ngb.d.ts`](https://github.com/binbandit/not-grok-bot/blob/main/src/shared/ngb.d.ts). The summaries come first; [the whole file](#the-whole-file) is at the end.
+
+## What mods see of the app
+
+| Type | What it is |
+| --- | --- |
+| `ModBot` | A bot: `id`, `name`, `role` (its job), `mark`, `project` (the repo it belongs to, by name, or `null`), and `task` for a task bot (`description`, `branch`, `status` of `working`, `review` or `blocked`, `prUrl`) |
+| `ModConversation` | A chat: `id`, `kind` (`direct` or `group`), `name`, `botIds`, `unread`, `pinned`, `preview`, `updatedAt` |
+| `ModMessage` | One item in a chat: `id`, `conversationId`, `kind`, `botId` (`null` for you and the app), `text`, `streaming`, `createdAt` |
+| `ModMark` | A mark: `color` (a `MarkColor`) and `shape` (a `MarkShape`) |
+
+A message's `kind` is `user` (you), `bot`, `thoughts`, or one of the cards and notes: `event`, `file`, `choice`, `approval`, `takeover`, `error`.
+
+## The main process: `Ngb`
+
+What `main.js`'s `setup(ngb)` gets. Everything a mod adds goes away when it reloads or is turned off. See [main.js](/docs/mods/main).
+
+| Member | What it does |
+| --- | --- |
+| `mod` | This mod's folder name |
+| `dataDir` | A folder for this mod's own files |
+| `tool(tool)` | Adds a tool every bot gets (`ModTool`) |
+| `command(command)` | Adds an item to the Mods menu (`ModCommand`) |
+| `panel(panel)` | Adds a Markdown panel to the Mods tab of each bot's computer (`ModPanel`) |
+| `handle(name, handler)` | Answers `ui.js`'s `ngb.call(name, input)` |
+| `on(event, handler)` | Calls `handler` on each `message`, `turn-end` or `task-ready` event (`ModEvents`) |
+| `bots()` | The team, as it is now |
+| `post({ bot, text, detail })` | Posts a note into a bot's own chat; the bot sees it too |
+| `ask({ bot, text })` | Sends a bot a message in its own chat, as if you wrote it |
+| `notify({ title, body })` | Shows a macOS notification |
+
+`setup` default-exported from `main.js` is a `Setup`: it may be async, and may return a `Cleanup`.
+
+## The window: `NgbUi`
+
+What `ui.js`'s `setup(ngb)` gets. See [ui.js](/docs/mods/ui).
+
+| Member | What it is |
+| --- | --- |
+| `mod` | This mod's folder name |
+| `React` | The app's own React (`UiReact`): `createElement`, `Fragment` and the hooks |
+| `h` | `React.createElement` |
+| `ui` | The app's UI kit (`UiKit`) |
+| `hooks` | Read-only app state (`UiHooks`) |
+| `actions` | Opening chats, Settings and computers, sending, running commands (`UiActions`) |
+| `call(name, input)` | Runs a handler this mod's `main.js` registered |
+| `slot(name, component, options)` | Adds a component to a slot (`UiSlots`); returns a function that takes it out |
+| `replace(name, component)` | Swaps a built-in piece (`UiReplaceable`); returns undo |
+
+`ui.Icon` draws these names (`UiIconName`), the app's own Lucide icons: `alarm-clock`, `bell`, `bookmark`, `bot`, `calendar`, `check`, `circle-alert`, `clock`, `coffee`, `copy`, `dices`, `eye`, `file-text`, `flag`, `folder`, `git-pull-request`, `globe`, `heart`, `info`, `link`, `message-circle`, `moon`, `pencil`, `plus`, `puzzle`, `search`, `send`, `settings`, `sparkles`, `square-terminal`, `star`, `sun`, `tag`, `trash`, `x`, `zap`.
+
+## The whole file
+
+<include cwd lang="ts" meta='title="ngb.d.ts"'>generated/ngb.d.ts</include>

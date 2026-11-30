@@ -1,0 +1,85 @@
+---
+title: Bots and their details
+description: Hiring a bot, making your own, and everything in a bot's details.
+---
+
+A bot is a teammate: a name, a job, instructions, a mark, and a computer of its own. It keeps its memory and routines across every conversation, so it gets better at its job the longer you work with it.
+
+## Hiring a ready-made bot
+
+**New chat** (<kbd>⌘</kbd><kbd>N</kbd>) lists the ready-made bots you haven't hired yet. Pick one and it joins the team and says hi.
+
+| Bot | Job | What it's for |
+| --- | --- | --- |
+| Chief of Staff | Runs your week | Keeps your week on track, sends a morning digest, and coordinates the other bots. |
+| Inbox Triage | Sorts email | Sorts email, drafts replies, surfaces what's urgent. |
+| Researcher | Digs into anything | Researches any topic on the web and comes back with sourced answers. |
+| Meal Planner | Meal prepping | Plans a week of meals and builds the grocery list. |
+| Builder | Writes code | Writes scripts and small tools, and runs them on your Mac with your OK. |
+| Writer | Drafts in your voice | Drafts posts, docs and emails, then tightens them with you. |
+| Deal Scout | Tracks prices | Watches prices and finds deals on what you want to buy. |
+| Modder | Customizes this app | Changes how Not Grok Bot looks and works: themes, tools for your bots, menu items and panels. See [Mods](/docs/mods). |
+
+Each one comes with instructions you can read and change. For a git repo, add a [project](/docs/projects) instead: it comes with a chief, and you can hire [developer teammates](/docs/projects/teammates) for it.
+
+## Making your own
+
+**New chat → Create a bot** asks for three things:
+
+- **Name**, like "Sous Chef".
+- **Job**, a short label shown under its name, like "Meal prepping".
+- **Instructions**: what it should do, and how. Write them the way you'd brief a new coworker. "Help me prepare a meal prep and the groceries I need to buy every week."
+
+It gets a mark nobody else on the team has, and says hi.
+
+You can also **Import a bot…** someone shared as a `.ngbbot` file, or drop one on the window; see [Bot packs](/docs/packs).
+
+## Marks
+
+Every bot has a mark: a colored shape with two eyes. It's how you tell bots apart at a glance, in the sidebar, in chats, and in the menu bar. There are eight shapes:
+
+<MarkRow show="shapes" />
+
+and eleven colors:
+
+<MarkRow show="colors" />
+
+**Change look** in a bot's details picks another color and shape.
+
+## A bot's details
+
+Open a bot's details with <kbd>⌘</kbd><kbd>I</kbd>, or the button at the top right of its chat.
+
+<Screenshot name="details" alt="A bot's details: its mark and job, instructions, model, routines, memory and connectors" />
+
+From the top:
+
+- **Name and job.** Click either to edit it. **Change look** picks its mark.
+- **Instructions.** What it does and how. Changes apply from its next turn.
+- **Thinks with.** The team's default, or a model of its own, with an effort; see [Where bots think](/docs/models).
+- **Open computer.** Its browser screen, terminal and folder; see [The computer](/docs/computer).
+- **Routines.** Work it does on a schedule, and how often each ran today. **Add routine** makes one; see [Routines](/docs/routines).
+- **Today.** Its turns and tokens today (and premium requests, on Copilot).
+- **Background work.** A **Daily limit** on the turns its routines and teammates' work may take today; see [Usage and limits](/docs/usage#a-daily-limit-per-bot).
+- **Memory.** Facts it has saved. **Forget** removes one; see [Memory and skills](/docs/memory-and-skills).
+- **Connectors.** Switch [connectors](/docs/connectors) on and off for this bot.
+- **Share bot…** saves it as a file to share; a chief has **Share team…** instead. See [Bot packs](/docs/packs).
+- **Export chat…** saves your chat with it as Markdown.
+- **Delete bot.** Its chat, routines and memory go too. Files on the computer stay.
+
+A [project's](/docs/projects) chief and its task bots also show their project or task here, with its settings. A chief goes when you remove its project, and a task bot when its work is merged or discarded, so neither has **Delete bot**.
+
+## Where a bot works
+
+Each bot works in one folder:
+
+- most bots on the **shared computer**, `~/Library/Application Support/Not Grok Bot/Computer`, so they can pass files to each other (**Settings → General → Workspace** shows it)
+- a project's **chief** and its **teammates** in the repo's main checkout
+- a **task bot** in its own git worktree
+- the **Modder** in the app's home folder, `~/.config/not-grok-bot`
+
+Bots write only in their own folder. They can also read the shared computer, for your uploads and their downloads.
+
+## One turn at a time
+
+A bot has one computer, so it takes one turn at a time across all its chats. When it's busy, your message waits its turn, and so do teammates' messages and its routines. It never runs twice at once, so two turns can't trip over the same files or screen.

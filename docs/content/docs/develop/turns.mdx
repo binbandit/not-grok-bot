@@ -1,0 +1,75 @@
+---
+title: How a turn runs
+description: From a message to a reply, through the runner, the prompt, the engine and the tools.
+---
+
+A **turn** is one bot answering once: reading its chat, thinking, using tools, and writing back. Everything here lives in `src/main/agent/`.
+
+## 1. Something starts it
+
+Turns start from many places, and each becomes a **job** in its bot's queue with a `kind`:
+
+| Kind | Started by |
+| --- | --- |
+| `user` | Your message (from the app, `ngb` or an agent), or your answer to a bot's question |
+| `mention` | A teammate @mentioning the bot in a group chat |
+| `message` | A teammate's `message_bot` that had to wait for later |
+| `routine` | A routine coming due, or **Run now** |
+| `wake` | The app or the chief: a task bot's assignment, a chief hearing from its task bots, work sent back |
+| `intro` | A new bot saying hi (or a new chief studying its repo first) |
+
+For your message, `api.send` posts it to the chat and calls `runner.onUserMessage`, which routes it: in a group, to every bot you @mentioned (`shared/mentions.ts`), otherwise to the first member.
+
+## 2. It waits its turn
+
+A bot has one computer, so it takes **one turn at a time across all its chats**. `runner.ts` keeps a queue per bot and drains it in order.
+
+- **Every job is written down** (`turns.ts`) before it runs and until what became of it is settled. A quit or a crash loses nothing: the next launch queues it again, telling the bot to check where things stand. A job cut off twice waits for you.
+- **Jobs fold together.** Every turn starts by reading its chat, so a second turn waiting in the same chat would only read the same thing again. A new job folds into one already waiting there (`foldInto`), its trigger added on. A chief hearing from four task bots while it reviews a fifth takes one more turn, not four. An outside caller's `ngb ask` always gets a turn of its own, so its answer is only to what it asked.
+- **Paused**, nothing new starts (`pause.ts`). A running turn stops at its next step, without running it, and goes back to the front of the queue for **Resume**.
+- **Held background work** (its plan is out, or the bot's daily limit is used) is parked until it may try again, while the bot takes your messages meanwhile (`background-work.ts`).
+
+## 3. A provider takes it
+
+`provider-turns.ts` runs the turn on the bot's model, and on the next plan in the team's order if that one turns it away: a plan limit, a busy service, a sign-in (`engines/failures.ts` says which failures another plan could take; `engines/fallback.ts` decides the order and how long a plan sits out). Background work never moves on; it throws `WaitingForPlan` and goes back in line. Every attempt's usage is counted (`engines/plans.ts`).
+
+`light-models.ts` swaps the model where it should: a light routine onto the provider's light model at low effort, other background work onto low effort when nobody picked one.
+
+## 4. The prompt is built
+
+`prepare` in `runner.ts` puts together the `TurnRequest` every engine takes:
+
+- **Instructions** (`instructions.ts`): who the bot is, its job and instructions, its teammates, its newest memories, skills, routines and connectors, its repo notes, and how to use its tools. It changes only when one of those does, so providers can cache it.
+- **History** (`history.ts`, `threads.ts`): the chat as a transcript, one line per item, from the bot's point of view. A bot reads up to 80 items. Past that, the oldest 40 drop at once rather than one per turn, so the prompt starts the same way for many turns in a row. Thoughts never go back in.
+- **The note** that ends the latest message: why the turn started, and what's true right now: the time, and for a chief, where its task bots stand. Things that change every turn go here, not in the instructions.
+- **Tools**: the bot's own (`tools.ts`), a project's (`chief-tools.ts`, `project-tools.ts`), a routine run's (`nothing_to_report`, `save_routine_state`), its connectors', and every mod's, trimmed to what its role uses (`tool-sets.ts`). Every definition rides along with every model call, so each role gets only its own.
+- **Limits**: at most 40 steps, and the tools after which the turn ends because someone else takes it from there: `ask_user`, `nothing_to_report` and `report_to_chief`.
+
+### Built to be cached
+
+Providers cache a prompt by its exact start, so each turn's prompt is an extension of the last one's. `threads.ts` remembers what a bot was last shown in each chat, and carries it on while the chat still lines up. The engines use that:
+
+- **Claude** gets the chat as one text block per line with a cache mark on the last, so the next turn reads the whole chat back from the cache.
+- **Codex** and **Copilot** keep a thread per chat and get only what's new, starting over when the chat no longer lines up: an item removed or changed, another plan or model took the last turn, or the thread grew past its use.
+
+## 5. The engine streams it back
+
+`engine.stream(request)` yields parts as the model works:
+
+- `text-delta` and `text-end`: each stretch of text becomes its own chat bubble, streamed as it's written
+- `reasoning-start`, `reasoning-delta`, `reasoning-end`: the bot's thoughts, shown above the reply they led to
+- `usage` and `window`: tokens, Copilot's premium requests, and the plan's usage window
+
+Tools run inside the engine's loop, through the same functions whichever engine it is (`engines/bridge.ts`). A command asks `approvals.ts`, which posts a card and waits on a **waiter** (`waiters.ts`) that your click settles.
+
+## 6. After the turn
+
+- **In a group**, a bot that @mentioned teammates hands them the floor (up to four hops per message of yours).
+- **A task bot** that ended without `report_to_chief` has its last words relayed to its chief, so the chief always hears back.
+- **A routine run** decides whether it was quiet (`quiet-runs.ts`), and if so folds into one faint line instead of notifying you.
+- **The thread** is remembered for the next turn's prompt.
+- **A failure** posts an error in plain words (`errors.ts`), with credentials masked. A Stop posts "Researcher stopped".
+
+## Bots asking bots
+
+`message_bot` doesn't queue: the teammate's turn runs right away, inside the asking one, so two bots waiting on each other can't deadlock. If the teammate is busy, or its background work is held, the message is queued for later and the asker carries on. After three bots are waiting on each other, the next one has to finish the work itself. Thanks are delivered without a turn (`acknowledgements.ts`).

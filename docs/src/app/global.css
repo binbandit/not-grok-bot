@@ -1,0 +1,128 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/lib/default-colors.css";
+@import "fumadocs-ui/css/preset.css";
+
+/*
+ * The app's own color tokens (src/renderer/src/styles.css), so the site looks
+ * like the app: white and black backgrounds, Messages grays, its blue for links.
+ * Fumadocs reads its --color-fd-* names; the app's names are kept alongside
+ * for the site's own pieces (the home page, screenshots, marks).
+ */
+@theme {
+  --color-fd-background: #ffffff;
+  --color-fd-foreground: #1c1c1e;
+  --color-fd-muted: #f2f2f4;
+  --color-fd-muted-foreground: #6e6e73;
+  --color-fd-popover: #ffffff;
+  --color-fd-popover-foreground: #1c1c1e;
+  --color-fd-card: #f7f7f8;
+  --color-fd-card-foreground: #1c1c1e;
+  --color-fd-border: rgb(60 60 67 / 0.12);
+  --color-fd-primary: #2f7cf6;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-secondary: #f2f2f4;
+  --color-fd-secondary-foreground: #1c1c1e;
+  --color-fd-accent: #e8e8eb;
+  --color-fd-accent-foreground: #1c1c1e;
+  --color-fd-ring: #2f7cf6;
+  --color-fd-overlay: rgb(0 0 0 / 0.18);
+
+  --color-surface: #f2f2f4;
+  --color-bubble: #f0f0f2;
+  --color-bubble-user: #2f7cf6;
+  --color-fg-2: #6e6e73;
+  --color-fg-3: #a1a1a6;
+  --color-attention: #f08a00;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
+    system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.dark {
+  --color-fd-background: #000000;
+  --color-fd-foreground: #f5f5f7;
+  --color-fd-muted: #1c1c1e;
+  --color-fd-muted-foreground: #98989f;
+  --color-fd-popover: #1c1c1e;
+  --color-fd-popover-foreground: #f5f5f7;
+  --color-fd-card: #0b0b0c;
+  --color-fd-card-foreground: #f5f5f7;
+  --color-fd-border: rgb(84 84 88 / 0.45);
+  --color-fd-primary: #5a9bff;
+  --color-fd-primary-foreground: #000000;
+  --color-fd-secondary: #1c1c1e;
+  --color-fd-secondary-foreground: #f5f5f7;
+  --color-fd-accent: #2c2c2e;
+  --color-fd-accent-foreground: #f5f5f7;
+  --color-fd-ring: #5a9bff;
+  --color-fd-overlay: rgb(0 0 0 / 0.5);
+
+  --color-surface: #1c1c1e;
+  --color-bubble: #232326;
+  --color-fg-2: #98989f;
+  --color-fg-3: #636366;
+  --color-attention: #ff9f0a;
+}
+
+/* The sidebar is the app's chat list: a shade off the page in dark mode, as in the app. */
+.dark #nd-sidebar {
+  --color-fd-card: #0b0b0c;
+  --color-fd-muted: #1c1c1e;
+  --color-fd-secondary: #1c1c1e;
+}
+
+/* Sheets and menus step their surfaces up one in dark mode, like the app's dialogs. */
+.dark [role="dialog"] {
+  --color-fd-muted: #2c2c2e;
+  --color-fd-accent: #3a3a3c;
+}
+
+html {
+  scrollbar-gutter: stable;
+  -webkit-font-smoothing: antialiased;
+}
+
+html > body[data-scroll-locked] {
+  margin-right: 0px !important;
+  --removed-body-scroll-bar-size: 0px !important;
+}
+
+/* The app's marks float on its welcome screen; the home page borrows that. */
+@keyframes float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(var(--tilt, 0deg));
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) rotate(calc(var(--tilt, 0deg) + 4deg));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .float {
+    animation: none !important;
+  }
+}
+
+.dark [data-black] {
+  filter: drop-shadow(0 0 0.75px rgb(255 255 255 / 0.6));
+}
+
+/* Keys, as the app's Keyboard shortcuts sheet draws them. */
+.prose kbd {
+  display: inline-flex;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.375rem;
+  padding: 0 0.375rem;
+  background: var(--color-fd-muted);
+  color: var(--color-fd-muted-foreground);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1;
+  box-shadow: none;
+  border: none;
+}

@@ -1,0 +1,73 @@
+---
+title: The typed Api
+description: One contract between the window and the main process, typed end to end.
+---
+
+The window can do exactly two things: call a method on the main process, and listen for its events. Both are typed from one file, `src/shared/api.ts`.
+
+## The contract
+
+```ts title="src/shared/api.ts"
+export type Api = {
+  bootstrap: () => Promise<Snapshot>;
+  listItems: (conversationId: string) => Promise<Item[]>;
+  send: (
+    conversationId: string,
+    message: { text: string; attachments: FileRef[]; replyTo?: string }
+  ) => Promise<void>;
+  resolveApproval: (itemId: string, decision: "once" | "always" | "deny") => Promise<void>;
+  // …everything else the window can ask of main
+};
+
+/** Push events from main to the renderer. */
+export type Events = {
+  snapshot: Partial<Omit<Snapshot, "workspaceDir">>;
+  items: { conversationId: string; upserts: Item[]; removed?: string[] };
+  // …frames of a bot's screen, menu commands, mods changing
+};
+```
+
+Arguments and results cross IPC, so they must be structured-cloneable: plain data, no functions or classes.
+
+## Three pieces
+
+**The preload** (`src/preload/index.ts`) exposes `window.ngb` with `invoke(method, ...args)` and `on(event, listener)`, nothing more. Each `Api` method becomes an `ipcMain.handle` channel named `api:<method>`, and each event an `ev:<event>` message.
+
+**The renderer** (`src/renderer/src/lib/bridge.ts`) types it:
+
+```ts
+import { api, on } from "@/lib/bridge";
+
+await api.saveSettings({ theme: "dark" });            // typed arguments and result
+const stop = on("items", ({ conversationId, upserts }) => {
+  // typed payload
+});
+```
+
+`api` is a `Proxy`: any method name becomes an `invoke`, and the `Api` type keeps it honest.
+
+**The main process** implements `Handlers`, the same methods where work that doesn't wait may return its value directly:
+
+```ts
+export type Handlers = {
+  [K in keyof Api]: (...args: Parameters<Api[K]>) => ReturnType<Api[K]> | Awaited<ReturnType<Api[K]>>;
+};
+```
+
+`createApi` in `src/main/api.ts` returns them (with the data, mods, packs, developer and always-on controls spread in from their own files), and `index.ts` registers each one. A method missing from main, or with the wrong shape, fails the typecheck.
+
+## The snapshot
+
+`bootstrap` returns a `Snapshot`: settings, bots, chats, routines, memories, skills (saved and built in), connectors, approval rules, projects, former bots, who's working where, whether the team is paused, what each chat waits on you for, the workspace folder and your photo. The window's Zustand store (`src/renderer/src/lib/store.ts`) starts from it, and every `snapshot` event replaces the parts that changed. Chat items load per chat with `listItems` and stay current through `items` events.
+
+## Adding a method
+
+1. Add it to `Api` in `src/shared/api.ts`, with a doc comment saying what it does.
+2. Implement it in `createApi` (or the file of controls it belongs with). The typecheck fails until you do.
+3. Call it from the renderer as `api.yourMethod(...)`.
+
+If main needs to tell the window something new, add it to `Events` and `emit` it.
+
+## Beyond the window
+
+The `ngb` command and MCP server don't use this contract. They talk to the app through a Unix socket in the data folder (`src/main/local-api/`), with a small set of their own methods (`bots`, `ask`, `tell`, `chat`, `status`) typed in `src/shared/local-api.ts`.

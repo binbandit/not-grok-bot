@@ -1,0 +1,80 @@
+---
+title: Benches and the token budget
+description: How the app feels with a big team, how many tokens everyday work burns, and the budget that keeps it from creeping back.
+---
+
+Efficiency isn't a hope here, it's measured. Two benches measure the app, and the gate holds token burn to a budget.
+
+## The UI bench
+
+```sh
+just bench
+```
+
+`e2e/ui.bench.ts` launches the built app on a big seeded team and times what a person feels: launch, switching chats, a 2,000-message chat, typing, several bots streaming at once, Settings and details. Results go to `bench-results/<label>.json`.
+
+| Variable | What it does |
+| --- | --- |
+| `BENCH_LABEL` | Names the results file (default `latest`), so you can compare before and after |
+| `BENCH_STREAMERS` | How many bots stream at once (default 6) |
+| `BENCH_LAUNCHES` | How many fresh launches to time (default 3) |
+| `BENCH_SHOTS=1` | Also saves the main screens in light and dark |
+| `BENCH_TRACE=1`, `BENCH_PROFILE=1` | Add where the main thread's time went |
+
+```sh
+BENCH_LABEL=before just bench
+# make your change
+BENCH_LABEL=after just bench
+```
+
+## The token bench
+
+```sh
+just bench-tokens
+```
+
+`e2e/token-burn.tokens.ts` runs six everyday scenarios through the real engines and counts every model call:
+
+| Scenario | What it does |
+| --- | --- |
+| `chat` | A 10-message chat |
+| `task` | A task bot's change |
+| `chief` | A chief's batch of four |
+| `routines` | A day of watched routines |
+| `group` | A group chat |
+| `browser` | A bot browsing |
+
+They run through the real `claude` and `codex` CLIs (against local mock APIs, with throwaway homes and fake keys), the AI SDK against a mock gateway, and the fake Copilot. Each scenario moves a clock on the way a person would space things out, so prompt caches go cold when they would.
+
+It writes `bench-results/token-burn.md` (and `.json`): calls, input tokens cached and not, output, premium requests, and where every token went. Each run's calls go in `runs/`.
+
+| Variable | What it does |
+| --- | --- |
+| `BURN_ENGINES` | Only these engines, like `claude,codex` (default: all four) |
+| `BURN_SCENARIOS` | Only these scenarios, like `chat,task` (default: all six) |
+| `BURN_CLAUDE=real` | Claude through this Mac's own Claude Code endpoint, with the real model and its real usage. **Costs real tokens.** |
+| `BURN_OUT` | Where the report goes |
+
+## The token budget
+
+`e2e/token-budget.spec.ts` is part of the gate. It runs the same scenarios on the mock gateway and the fake Claude, Codex and Copilot, and fails when one takes more than its budget of:
+
+- model calls
+- input tokens
+- input no cache could serve
+- Copilot's premium requests
+
+Budgets sit about 10% above what each scenario takes today. A change that needs more has to say why in review and raise the number in the spec; a change that needs less should lower it. `NGB_BUDGET_OUT=<file>` writes what each run took, to set budgets from.
+
+The real CLIs' own overhead is the token bench's job; the budget is about what the app sends.
+
+## What keeps burn down
+
+Most of what the benches guard is in how a turn's prompt is built; see [Built to be cached](/docs/develop/turns#built-to-be-cached). The rest, briefly:
+
+- Each role gets only the tools it uses, with schemas trimmed of what no model reads (`tool-sets.ts`).
+- Long lists in the system prompt (memories, skills, routines, teammates) show the newest, and a tool finds the rest.
+- Old browser snapshots are swapped for a stub; only the latest pages ride along.
+- Background work thinks at low effort, light routines on light models, and watched routines don't wake a model at all when nothing changed.
+- Folded turns: a bot that's already going to read a chat doesn't get a second turn to read it again.
+- Thanks between bots are delivered without a turn.

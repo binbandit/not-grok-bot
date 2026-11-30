@@ -1,0 +1,42 @@
+---
+title: Digests and standups
+description: You hear about a batch of work once, when it settles, and only exceptions interrupt you.
+---
+
+A chief running thirty tasks shouldn't buzz you thirty times. Task bots and their chief talk among themselves without marking chats unread or notifying you. You hear about the work in batches.
+
+## The digest
+
+When a batch settles (nothing working, queued or on its way in, and the chief done with its turn), the chief sends one digest:
+
+```md
+**Batch done in anvil:** 5 shipped, 2 ready for you, 1 blocked.
+
+**Shipped**
+- fix-login-redirect: Fix the login redirect · low risk · merged by policy · [#142](…)
+- …
+
+**Ready for you**
+- add-dark-mode-toggle: Add a dark mode toggle · medium risk: touches every screen · [#145](…)
+
+**Blocked**
+- raise-api-rate-limit: Raise the API rate limit. Needs the production limit from you.
+```
+
+It's built from where the tasks really stand, not written by the model, so its counts and links are always right. Each list shows up to eight, then "and 3 more". It goes out only when there's news since the last one: something merged under your policy, or something became ready or blocked. Merges you made yourself aren't news to you.
+
+## The daily standup
+
+Each morning from 9, the chief sends a standup: what shipped since yesterday, what's ready for you, what's blocked, what's in flight and what's queued. It waits while the chief is mid-turn, and it's skipped when nothing happened.
+
+Turn it off with **Daily standup** in the chief's details, or tell the chief.
+
+## Only exceptions interrupt
+
+Between digests, the chief interrupts you only for what needs your judgment:
+
+- a decision only you can make
+- a task blocked on you
+- a high-risk change, which always waits for you to merge
+
+Everything else waits for the digest.

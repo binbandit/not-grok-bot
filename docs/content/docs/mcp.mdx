@@ -1,0 +1,47 @@
+---
+title: The MCP server
+description: Let Claude Code, Codex and other agents hand work to your team.
+---
+
+`ngb mcp` serves your team to other agents over [MCP](https://modelcontextprotocol.io), so the coding agent you're working with can ask your Researcher something, hand a chief a batch of work, or catch up on a bot's chat.
+
+## Setting it up
+
+Install the [`ngb` command](/docs/cli#installing-it) first. **Settings → Developer** then shows the exact lines for your Mac, with the full path to `ngb` (an agent's MCP config may not see your shell's `PATH`).
+
+<Tabs items={["Claude Code", "Codex"]}>
+<Tab value="Claude Code">
+
+```sh
+claude mcp add --scope user ngb -- /Users/you/.local/bin/ngb mcp
+```
+
+</Tab>
+<Tab value="Codex">
+
+```toml title="~/.codex/config.toml"
+[mcp_servers.ngb]
+command = "/Users/you/.local/bin/ngb"
+args = ["mcp"]
+tool_timeout_sec = 600
+```
+
+</Tab>
+</Tabs>
+
+Any other MCP client works the same way: run `ngb mcp` over stdio. Not Grok Bot must be open.
+
+## The tools
+
+| Tool | What it does |
+| --- | --- |
+| `list_bots` | Lists the team: each bot's name, job and whether it's working, and the projects with their chiefs and task bots |
+| `ask_bot` | Sends a bot a message and waits for its reply. The bot does the work first (it may run commands, browse or delegate), so this can take minutes. Waits 600 seconds by default (`timeout_seconds`, up to a day); if the wait runs out, the bot keeps working and `read_chat` shows its answer later |
+| `tell_bot` | Sends a bot a message without waiting, for work that takes a while or a batch of tasks (a chief splits a list into task bots) |
+| `read_chat` | Shows a bot's recent messages, oldest first: what it said, what it was sent, and its activity (20 by default, up to 500) |
+
+`bot` is the bot's name in any case, or a project's name to reach its chief.
+
+## What the team sees
+
+Everything an agent sends shows in the bot's chat, marked as from that agent ("from Claude Code", "from Codex"), and you see it like any other message. Anything risky a bot does still waits for your approval in the app. For clients that show progress, `ask_bot` reports the approvals the bot is waiting on while it waits.

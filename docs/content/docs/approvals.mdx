@@ -1,0 +1,72 @@
+---
+title: Approvals and permission rules
+description: What waits for your OK, what never asks, and the rules you save along the way.
+---
+
+Bots work on your real Mac, so anything risky waits for you. When a bot wants to run a command, it asks in its chat:
+
+> **Allow Builder to run a command?**
+> `npm test`
+> **Allow once** · **Always allow `npm test`** · **Deny**
+
+<Screenshot name="approval" alt="An approval card in a chat: the command, and Allow once, Always allow and Deny" />
+
+- **Allow once** runs it this time.
+- **Always allow** saves a narrow rule (here `npm test`) so the same kind of command runs without asking from now on.
+- **Deny** stops it. The bot is told not to retry and to find another way or ask you.
+
+A chat waiting on an approval shows an orange dot and "Needs approval" in the sidebar, and the menu bar counts it. An approval you don't answer in 10 minutes expires, and so does one left open when the app quits.
+
+## What asks
+
+- **Commands** on your Mac (`run_command`), unless they only look (below), a rule covers them, or you've let them run.
+- **Opening a pull request**, **merging** a task bot's work and **discarding** it.
+- **Loosening a project's policy**, when the chief is asked to merge more on its own or ask less; tightening never asks. See [Projects](/docs/projects/merging#changing-it-by-telling-the-chief).
+- **Writing to GitHub** from a [teammate](/docs/projects/teammates), like posting a review comment or adding a label.
+- **A mod's tools**, when the mod asks for approval per call.
+- **The Modder's changes** to mods and `theme.css`, which you approve with their diff; see [Mods](/docs/mods#a-bots-changes-wait-for-your-ok).
+
+## What never asks
+
+Commands that only look run without asking:
+
+- **Read-only git:** `git status`, `log`, `diff`, `show`, `rev-parse`, `rev-list`, `merge-base`, `blame`, `grep`, `ls-files`, `branch` (listing), `remote -v`, `ls-remote origin` and the like, as long as they keep to the repo (no absolute paths, no `..`, no `--output` or `--no-index`).
+- **Reading GitHub:** `gh pr list`, `view`, `diff`, `checks` and `status`; `gh run list` and `view`; `gh issue list`, `view` and `status`; `gh label list`. Never with `--web`, which would open your browser.
+- **Looking things up:** `which`, `whence`, `where`, `type`, `command -v`, `pwd`.
+- **Reading the bot's own folder:** `cat`, `head`, `tail`, `wc` and `ls` on files inside it (links followed, so a link can't lead out). `ls` may also list where toolchains are installed (Homebrew, nvm, mise and the like), since that only names software.
+
+Reading anywhere else on your Mac asks.
+
+## Always allow, and what a rule covers
+
+A rule is saved for that command's kind, not that exact line:
+
+- For most programs, the program: allowing `rg TODO src` saves `rg`.
+- For programs whose first word picks what they do (`git`, `npm`, `bun`, `cargo`, `go`, `docker`, `make`, `just` and more), the program and its subcommand: allowing `git commit -m "Fix it"` saves `git commit`, which never covers `git push`.
+- For `gh`, one action: allowing `gh pr review 12` saves `gh pr review`, which never covers `gh pr merge`.
+
+A rule only ever covers plain commands: words of ordinary characters, and quoted text with nothing the shell would expand. Anything zsh could turn into code or another path always asks again, whatever rules you have: chaining or piping (`git status && rm -rf ~`, `;`, `|`), redirects, `$…`, backticks, globs, a leading `~` or `=`.
+
+Some commands can't be generalized at all, so **Always allow** isn't offered and they ask each time:
+
+- interpreters and shells that run code from their arguments: `python3 -c`, `node -e`, `sh`, `bash`, `zsh`, `perl`, `ruby`, `osascript`, `eval`
+- programs that run other programs or reach the network: `sudo`, `env`, `xargs`, `find`, `npx`, `bunx`, `curl`, `wget`, `ssh`, `rsync`, `open`
+- subcommands that run whatever their arguments say, like `npm exec`, `bun x`, `uv run`, `docker run`, `git config`, `git rebase`, `gh api` and `gh auth`
+- a path to a program (`./build.sh`), which a bot could rewrite after you allowed it
+
+### Rules are per project
+
+A rule covers the bots it was saved for: one project's bots, or bots outside projects. Allowing `npm test` for one repo's team doesn't allow it in another repo, or for your assistants.
+
+**Settings → Permissions → Always allowed** lists your rules with who each covers. Remove one with its **×**.
+
+## Letting everything run
+
+**Settings → Permissions → Running commands** has two choices:
+
+- **Ask every time** (the default): the rules above apply.
+- **Always allow**: every bot runs every command without asking.
+
+A project has its own command setting too, with a middle ground that runs the repo's own tests, builds and lints without asking; see [Commands in a project](/docs/projects/commands). An approval from a project's bot also offers **Allow all commands in &lt;repo&gt;**.
+
+Commands always run on your Mac, as you. Credentials in a command are masked in the chat once the approval is answered, and in bots' history, exports and `ngb chat` even while it waits.

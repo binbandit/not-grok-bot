@@ -1,0 +1,90 @@
+---
+title: How it's put together
+description: The processes, the layout of src/, and where each part of the app lives.
+---
+
+The main process is the source of truth. Everything a bot does (thinking, tools, approvals, routines, projects) happens there, and everything is saved there. The window is a view of it: it asks main for what it needs through one typed contract, and main pushes changes back as events.
+
+```text
+┌──────────────────── main process (src/main) ────────────────────┐
+│  store (SQLite) ◀── runner ──▶ engines (gateway, Claude, Codex,  │
+│        ▲              │          Copilot)                        │
+│        │          tools, approvals, routines, projects, mods     │
+│        │              │                                          │
+│   typed Api ◀─────────┴──────────▶ local socket ◀── ngb, MCP     │
+└────────┼─────────────────────────────────────────────────────────┘
+         │ ipc (invoke, on)
+┌────────┴───── preload ─────┐     ┌──── offscreen Chromium ─────┐
+│  two functions, typed on   │     │  one screen per bot, one     │
+│  the renderer side         │     │  shared browser profile      │
+└────────┬───────────────────┘     └──────────────────────────────┘
+┌────────┴───── renderer (src/renderer) ─────┐
+│  React, Tailwind, Zustand; mods' ui.js      │
+└─────────────────────────────────────────────┘
+```
+
+## The layout of src/
+
+<Files>
+  <Folder name="src" defaultOpen>
+    <Folder name="main" defaultOpen>
+      <Folder name="agent" />
+      <Folder name="always-on" />
+      <Folder name="computer" />
+      <Folder name="local-api" />
+      <Folder name="mods" />
+      <Folder name="packs" />
+    </Folder>
+    <Folder name="preload" />
+    <Folder name="renderer" />
+    <Folder name="shared" />
+    <Folder name="cli" />
+  </Folder>
+</Files>
+
+### src/main: the main process
+
+- **`index.ts`** starts everything: the store, the workspace, the scheduler, screens, mods, engines, projects, the runner, always-on, the IPC handlers and the local socket. It also builds the native menu, whose shortcuts are the app's shortcuts.
+- **`agent/`**: the run loop and everything around a turn.
+  - `runner.ts` queues and runs turns, one per bot at a time; `turns.ts` keeps them written down so a quit loses nothing; `pause.ts` stops them at a step.
+  - `history.ts` turns chat items into the transcript a bot reads; `threads.ts` keeps each turn's prompt an extension of the last; `instructions.ts` builds the system prompt and each turn's note.
+  - `tools.ts` is every bot's tools; `chief-tools.ts` and `project-tools.ts` are a chief's and a task bot's; `routine-runs.ts` adds a routine run's own; `tool-sets.ts` gives each role only what it uses.
+  - `approvals.ts` decides what asks; `waiters.ts` holds a turn until you answer.
+  - `provider-turns.ts` hands a turn to the next plan when one turns it away; `background-work.ts` holds background work to its own plan and a bot's daily limit; `light-models.ts` picks light and low-effort models.
+  - `quiet-runs.ts`, `thoughts.ts`, `teach.ts`, `builtin-skills.ts` and `acknowledgements.ts` are smaller pieces, named for what they do.
+- **`agent/engines/`**: where a turn runs. See [Engines](/docs/develop/engines).
+- **`computer/`**: the offscreen Chromium screens (`screens.ts`), the script that reads a page into a snapshot with refs (`page-script.ts`), the terminal, and workspaces (folders a bot may read and write).
+- **`projects.ts`** and **`git.ts`**: repos, worktrees, the task queue, merge detection, retiring and digests. `auto-merge.ts` merges approved work under a project's policy. `backlog.ts`, `digest.ts`, `repo-knowledge.ts`, `task-queue.ts` and `build-setup.ts` are the pure parts: parsing a backlog, writing a digest, finding a repo's commands, planning slots, and reading whether a build setup is trusted.
+- **`routine-watch.ts`** and **`scheduler.ts`**: when routines run, and whether a watched one needs waking.
+- **`always-on/`**: keeping the Mac awake, opening at login and the menu bar item. `awake.ts`, `needs-you.ts` and `tray-menu.ts` are the pure parts. The menu bar glyphs are `resources/tray/*.svg`, rendered to template PNGs by `bun scripts/tray-icons.ts`.
+- **`mods/`**: the mod runtime, drafts, the guide written to the home folder, and the `mod:` protocol that serves `ui.js` to the window.
+- **`packs/`**: building, reading and installing `.ngbbot` files, and keeping secrets out of them.
+- **`local-api/`**: the socket `ngb` talks to, and installing the command.
+- **`store.ts`**: everything persists here. See [The store](/docs/develop/store).
+- **`api.ts`**: the handlers behind the typed `Api`. See [The typed Api](/docs/develop/api).
+- **`chat.ts`** posts items to chats and decides what marks a chat unread or notifies.
+- **`logs.ts`** and **`redact.ts`** keep secrets out of logs, exports and history.
+
+### src/shared: the contract
+
+Types and pure logic both processes use: the domain model (`types.ts`), the typed `Api` and its events (`api.ts`), the mod API's types (`ngb.d.ts`), and policies that the UI explains and main enforces, like `approval-rules.ts`, `dev-commands.ts`, `policy.ts` and `models.ts`.
+
+### src/preload
+
+A two-function bridge: `invoke` an `Api` method, and listen `on` an event. The renderer stays sandboxed, with context isolation and no Node.
+
+### src/renderer
+
+React, Tailwind and Zustand. `lib/bridge.ts` types the bridge from the shared contract, `lib/store.ts` holds the snapshot main sends plus what's on screen, and `components/` is the UI. Mods' `ui.js` load here through `lib/mod-ui.ts`.
+
+### src/cli
+
+The `ngb` command and its MCP server. `bun run build:cli` bundles it into `out/cli` (one file, next to a launcher), which ships in the app's `Resources/cli` and runs on the app's own Electron as Node.
+
+## Where a bot works
+
+`workspaceFor` in `index.ts` decides each bot's folder: the home folder for the Modder, a task bot's worktree, a project bot's repo, or the shared computer. A `Workspace` (`computer/workspace.ts`) resolves paths, follows links, and refuses anything outside it, so a bot can only write in its own folder. Mod code and `theme.css` are drafts inside the Modder's folder (`mods/drafts.ts`).
+
+## Path aliases
+
+Every target imports its own code as `@/…` and the shared contract as `@/shared/…` (see `electron.vite.config.ts` and the `tsconfig.*.json` files). `@/` means `src/main` in the main process, `src/renderer/src` in the window, and `src/cli` in the command.

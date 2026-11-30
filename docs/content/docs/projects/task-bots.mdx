@@ -1,0 +1,78 @@
+---
+title: Task bots
+description: A temporary bot per task, each on its own branch, a few at a time and the rest queued.
+---
+
+A task bot does one change and goes away. The chief starts one for each task it takes on, so thirty issues become thirty task bots, a few working at once.
+
+## What a task bot does
+
+<Steps>
+<Step>
+
+**Gets its own name, branch and worktree.** It's named after the task (`fix-login-redirect`), on a branch of the same name (`ngb/fix-login-redirect`) and a git worktree of its own, in the app's `Worktrees/` folder. Your checkout is never touched while it works.
+
+</Step>
+<Step>
+
+**Makes the change and checks it**, using the repo notes and the repo's own test, lint and typecheck commands.
+
+</Step>
+<Step>
+
+**Commits**, and with a GitHub remote, pushes its branch and opens a pull request with `gh`. Opening one asks you first, until you've handed merging or everyday commands to the team.
+
+</Step>
+<Step>
+
+**Reports to the chief, not to you**: done (ready to merge) or blocked (it needs a decision). If its turn ends without a report, its last words go to the chief anyway, so the chief always hears back.
+
+</Step>
+</Steps>
+
+Task bots are temporary and answer to their chief, so they don't make routines, save memories or skills, ask you questions, or hand you their screen. What they learn goes in their report, and what they're stuck on makes them report blocked.
+
+## A few at a time, the rest queued
+
+A project runs **4** task bots at once by default; change it with **Task bots at once** in the chief's details (1 to 12), or tell the chief "run 8 at once". More than that on one repo mostly buys merge conflicts.
+
+The rest wait in a queue and start as others finish. Work sent back for fixes while every slot is taken waits too, ahead of new tasks, so the limit holds.
+
+A queued task stays queued until its bot is really there, through a crash or a git failure. One that can't be set up says **Couldn't start** with the reason, and is tried again a couple of minutes later. The chief can drop a task from the queue before it starts.
+
+## In the sidebar
+
+A project's task bots and teammates sit under its chief. With many of them, the project folds into one line of counts that opens on a click:
+
+> 12 working · 3 ready · 2 queued
+
+A folded project counts its task bots that need you, with an orange dot.
+
+## Where a task stands
+
+| Stage | Means |
+| --- | --- |
+| **Working** | It's on it. |
+| **Queued** | Sent back while every slot was taken; it starts again when one frees up. |
+| **In review** | Done, and the chief is reviewing it (when the chief merges). |
+| **Checks running** | Approved, and the app is waiting on its checks before it merges. |
+| **Merging** | Approved, and the app is merging it. |
+| **PR open** / **Ready to merge** | Done and waiting for you to merge. |
+| **Blocked** | It needs a decision, from the chief or from you. |
+
+## The task card
+
+A task bot's details open with a card that keeps to what a lead needs: where the task stands, its risk once the chief has reviewed it, what it's blocked on or why the chief rated it so, how far behind the base branch it is, and one action:
+
+- **Merge into main** (or your base branch), for work merged locally. It merges into your checkout, then retires the bot. If the branch conflicts, nothing is merged, and the app offers to hand it back to the bot to bring in the latest base and resolve the conflicts.
+- **Open pull request**, for work on GitHub.
+
+For anything else (a closer look, changes, dropping it), ask the chief. To read the work yourself, open the task bot's computer and pick **Changes** for its commits and full diff.
+
+## When the work is merged
+
+The task bot retires. For GitHub repos the app watches the pull request; locally it watches the base branch. Either way the worktree, branch and chat go away, and a note stays in the chief's chat.
+
+- **Commits that weren't part of the merge** (made after its pull request, say) keep the bot around instead, blocked, and the chief decides what happens to them.
+- **A pull request closed without merging** sends the task back to work, and both chats hear about it.
+- **Discarding** a task bot (the chief asks you first) stops it and deletes its branch and worktree, unmerged work and all.

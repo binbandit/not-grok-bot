@@ -1,0 +1,136 @@
+---
+title: main.js
+description: Tools every bot gets, Mods menu commands, panels in each bot's computer, and events, from the main process.
+---
+
+`mods/<name>/main.js` runs in the app's main process, on the Node.js that ships with the app's Electron. It's an ES module whose default export is `setup(ngb)`, where `ngb` is the [`Ngb` API](/docs/mods/reference#the-main-process-ngb).
+
+```js title="mods/standup/main.js"
+/** @param {import("../../ngb").Ngb} ngb */
+export default function setup(ngb) {
+  // Register tools, commands, panels, handlers and events here, while setup runs.
+  const timer = setInterval(() => {}, 60_000);
+  // Runs when the mod reloads or is turned off.
+  return () => clearInterval(timer);
+}
+```
+
+- **Register everything while `setup` runs.** Calls to `ngb.tool`, `command`, `panel`, `handle` and `on` after it has finished throw. `setup` may be async, and has 10 seconds to finish.
+- **Return a cleanup** to stop timers and close servers. It runs before the mod reloads or when it's turned off, with 2 seconds to finish; everything the mod added goes away with it.
+- **Full access.** `node:` built-ins and `fetch` work. `main.js` can only import files inside `mods/`, so packages need a `node_modules` in the mod's folder.
+- **Keep state in `ngb.dataDir`** (`data/<name>/` in the home folder). Writing files inside `mods/` would reload the mod.
+
+## Tools
+
+`ngb.tool` gives every bot a new tool. Bots see it as `mod_<folder>__<name>`, so it can't clash with the app's own tools.
+
+```js
+ngb.tool({
+  name: "forecast",
+  description: "Today's weather for a city. Use it when someone asks about the weather.",
+  input: {
+    type: "object",
+    properties: { city: { type: "string" } },
+    required: ["city"],
+  },
+  run: async ({ city }, { bot, signal }) => {
+    const response = await fetch(`https://wttr.in/${encodeURIComponent(city)}?format=3`, { signal });
+    return response.text();
+  },
+});
+```
+
+<TypeTable
+  type={{
+    name: { type: "string", required: true, description: "Letters, digits and _. Bots see it as mod_<folder>__<name>." },
+    description: { type: "string", required: true, description: "What it does and when to use it, written for the bot." },
+    input: { type: "JsonSchema", description: "JSON Schema of the input. The top level must be an object. Leave it out for a tool without input." },
+    approval: { type: '"ask"', description: "Puts each call through your approval in the chat first: an Allow / Deny card." },
+    run: { type: "(input, ctx) => unknown", required: true, description: "Returns the result for the bot: text, or anything JSON can carry. Throwing tells the bot the tool failed." },
+  }}
+/>
+
+`ctx` has the `bot` calling the tool, the `conversation` it's working in, and an abort `signal` that fires when you press Stop or the app quits. The input is what the model sent, following your schema as it understood it, so check what matters.
+
+## Commands
+
+`ngb.command` adds an item to the **Mods** menu.
+
+```js
+ngb.command({
+  id: "lucky",
+  title: "Post a Lucky Number",
+  run: ({ bot }) => {
+    if (bot) {
+      ngb.post({ bot: bot.id, text: `Lucky number: ${Math.ceil(Math.random() * 100)}` });
+    }
+  },
+});
+```
+
+`id` is letters, digits and `-`. `ctx` has the chat on screen (`conversation`) and its `bot` (a group's first member), or the bot whose computer ran it. A command may take up to 30 seconds, and one that throws shows a notification.
+
+## Panels
+
+`ngb.panel` adds a Markdown panel to the **Mods** tab of every bot's computer.
+
+```js
+ngb.panel({
+  id: "waiting",
+  title: "Waiting to merge",
+  render: () => {
+    const waiting = ngb.bots().filter((bot) => bot.task?.status === "review");
+    const list = waiting.map((bot) => `- **${bot.name}** on \`${bot.task.branch}\``).join("\n");
+    return `${list || "Nothing is waiting."}\n\n[Post a lucky number](mod:lucky)`;
+  },
+});
+```
+
+`render(ctx)` returns Markdown (or a promise of it, within 30 seconds), for the bot in `ctx.bot`. It runs each time the panel shows, on its refresh button, and after a link in it runs. A link to `mod:<command-id>` runs one of this mod's commands; other links open in the browser.
+
+## Events
+
+`ngb.on(event, handler)` calls `handler` on each event:
+
+| Event | When | Payload |
+| --- | --- | --- |
+| `message` | A new message in any chat, once it's finished | `conversation`, `from` (the bot, or `null` for you), `text` |
+| `turn-end` | A bot finished a turn | `bot`, `conversation`, `reply` (everything it said, `""` if nothing) |
+| `task-ready` | A task bot's work is committed and waiting to be merged | `bot`, `project`, `branch`, `prUrl` |
+
+```js
+ngb.on("task-ready", ({ bot, project }) =>
+  ngb.notify({ title: `${bot.name} is ready to merge`, body: project })
+);
+```
+
+<Callout type="warn">
+  Don't answer `message` events with `ngb.ask` without a guard: the question you send is a message too, and you'd loop.
+</Callout>
+
+## Talking to the team
+
+- **`ngb.bots()`**: the team as it is now. See [`ModBot`](/docs/mods/reference#what-mods-see-of-the-app).
+- **`ngb.post({ bot, text, detail })`**: a one-line note in a bot's own chat, with an optional detail it expands to when clicked. The bot reads it too. `bot` is a name (any case) or an id.
+- **`ngb.ask({ bot, text })`**: messages a bot in its own chat as if you wrote it. It answers like any message; listen for `turn-end` to read the answer.
+- **`ngb.notify({ title, body })`**: a macOS notification.
+- **`ngb.mod`** is the folder's name, and **`ngb.dataDir`** the mod's own folder.
+
+## Talking to ui.js
+
+`ngb.handle(name, handler)` answers `ngb.call(name, input)` from the same mod's [ui.js](/docs/mods/ui#calling-mainjs). Return anything structured clone can carry; throwing rejects the call with the error's message.
+
+```js title="mods/notes/main.js"
+import { appendFile } from "node:fs/promises";
+import { join } from "node:path";
+
+/** @param {import("../../ngb").Ngb} ngb */
+export default function setup(ngb) {
+  ngb.handle("save", async (text) => {
+    await appendFile(join(ngb.dataDir, "notes.md"), `${text}\n\n`);
+    return { saved: true };
+  });
+}
+```
+
+The handler's second argument has the chat on screen and its bot, like a command's.

@@ -1,0 +1,66 @@
+---
+title: Your data
+description: Where everything lives, taking a chat out as Markdown, the logs, and deleting it all.
+---
+
+Everything stays on your Mac. Bots talk to the plan or gateway you chose, and to the sites and services they use for you, and that's it.
+
+## Where it lives
+
+The **data folder** is `~/Library/Application Support/Not Grok Bot`. **Settings → Data** shows it, and opens it in the Finder.
+
+<Files>
+  <Folder name="Not Grok Bot" defaultOpen>
+    <File name="not-grok-bot.db" />
+    <Folder name="Computer">
+      <Folder name="uploads" />
+      <Folder name="downloads" />
+    </Folder>
+    <Folder name="Worktrees" />
+    <Folder name="Codex" />
+    <Folder name="Copilot" />
+    <Folder name="Mod drafts" />
+    <Folder name="Profile" />
+    <Folder name="logs" />
+  </Folder>
+</Files>
+
+- **`not-grok-bot.db`** holds your bots, chats, routines, memories, skills, connectors, settings and usage, in one SQLite file.
+- **`Computer/`** is the bots' shared computer: their files, your attachments in `uploads/`, their downloads in `downloads/`.
+- **`Worktrees/`** has each task bot's git worktree while it works.
+- **`Codex/`** and **`Copilot/`** are the homes Codex and Copilot run in, with their sign-ins.
+- **`Mod drafts/`** holds the Modder's changes waiting for your OK.
+- **`Profile/`** has your photo, and **`logs/`** the app's log.
+
+The bots' browser profile (their logins and cookies) is in there too.
+
+Separately, the **home folder**, `~/.config/not-grok-bot`, is where you [change the app with files](/docs/mods): `theme.css`, mods, and the guide the app writes for you and your agents.
+
+<Callout title="A separate profile">
+  Set `NGB_DATA_DIR` to use another data folder, and `NGB_HOME` for another home folder. That's how the tests keep their own throwaway team.
+</Callout>
+
+## Your keys and secrets
+
+- **The gateway key** is encrypted with your macOS keychain (Electron's `safeStorage`). It only ever goes to the gateway it was saved for.
+- **Plans' sign-ins** stay with Claude Code, and in the Codex and Copilot homes above. Their keys never go on a command line, in the log or to another plan.
+- **Credentials in commands** a bot asked to run are masked in the chat once the approval is answered, and in bots' history, exports and `ngb chat` even while it waits.
+- **Shared bots** carry no secrets; see [Bot packs](/docs/packs#no-secrets-travel).
+
+## Export a chat
+
+Right-click a chat in the sidebar and pick **Export chat…**, or use **Export chat…** in its details. It saves as a Markdown file where you choose: a title, the dates it spans, then each message under its day, with who said it and when. Activity (what a bot ran, approvals, errors) reads as short italic lines, the way the chat shows it. Credentials are masked.
+
+## The logs
+
+**Settings → Data → Logs** shows the log in the Finder: `logs/main.log`. It has errors, failed turns and Codex's error output, and never what's said in chats or any key. A provider's error is logged as its status and code, not its words, since a response can quote the request. It rotates to `main.log.1` at about 5 MB.
+
+When something goes wrong, the log is the first place to look, and safe to share.
+
+## Delete all data
+
+**Settings → Data → Delete all data…** starts over from nothing. It stops every bot, then deletes every bot, chat, routine, memory, skill, connector and setting, your gateway key and ChatGPT sign-in, and the logins on the bots' browser. Task bots' worktrees and branches go too; your repos are otherwise untouched. The app then opens on onboarding.
+
+The Computer folder's files stay, unless you tick **Also delete the files in the Computer folder**. The home folder (`theme.css` and your mods) stays either way.
+
+This can't be undone. If the app quits partway, it finishes the next time it opens.

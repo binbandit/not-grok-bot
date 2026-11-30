@@ -1,0 +1,44 @@
+---
+title: Where bots think
+description: Your Claude, ChatGPT or GitHub Copilot plan, or any AI gateway, for the whole team or one bot at a time.
+---
+
+Bots don't come with a model of their own. They think with what you already have:
+
+| Provider | Runs through | Signs in with |
+| --- | --- | --- |
+| [Claude](/docs/models/claude) | Claude Code on your Mac | Your Claude plan, or however your own `claude` is set up |
+| [ChatGPT](/docs/models/chatgpt) | Codex on your Mac | Your ChatGPT account |
+| [GitHub Copilot](/docs/models/copilot) | GitHub Copilot CLI on your Mac | Your GitHub account |
+| [AI gateway](/docs/models/gateway) | Any OpenAI-compatible endpoint | A base URL, a key and a model |
+
+<Screenshot name="settings-models" alt="Settings → Models: the team's provider, model and effort, the order plans take over in, and today's usage" />
+
+## The team's default, and each bot's own
+
+**Settings → Models** picks what the whole team thinks with: a provider and a model on it. Any bot can think with something else: open its details (<kbd>⌘</kbd><kbd>I</kbd>) and change **Thinks with**. For example, Opus for a chief that plans hard work, and a faster model for everyone else.
+
+A project's task bots think with whatever their chief does.
+
+## Effort
+
+Claude, ChatGPT and Copilot models also take an **effort**, from **Low** to **Max**: how long the model thinks before it answers. The picker shows only the levels the model offers, and you can set it for the team and for each bot. Higher effort thinks longer and uses more of your plan.
+
+On Claude and ChatGPT, work nobody is reading along with (routines and task bots, say) runs at **Low** effort when the model has it, unless you picked an effort for the bot or the team yourself. See [Usage and limits](/docs/usage).
+
+## The light model
+
+Some checks don't need a strong model: "did CI go red?", "any new issues?". A [light routine](/docs/routines#light-routines) runs on the provider's light model at low effort:
+
+- **Claude:** Haiku.
+- **ChatGPT:** the model Codex describes as its small one.
+- **GitHub Copilot:** a model that costs no premium requests.
+- **AI gateway:** the **Light model** you set in Settings → Models (empty means the main model).
+
+## When a plan runs out
+
+You can line up more than one plan. If one hits its limit, is busy or is signed out, the next takes the same turn and the team keeps working. See [When a plan runs out](/docs/models/fallback).
+
+## What bots can and can't reach
+
+Whatever the provider, bots act only through the app's own tools: their browser screen, their terminal (with your approvals), their folder, memory, routines, skills, connectors and teammates. The plan's own built-in tools, plugins, MCP servers, hooks and instruction files (like `CLAUDE.md` or `AGENTS.md` in your home folder) are all left out, so approvals and workspace limits always hold.

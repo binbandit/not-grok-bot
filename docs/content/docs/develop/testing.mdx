@@ -1,0 +1,86 @@
+---
+title: Tests and the gate
+description: Unit tests for pure modules, end-to-end tests that drive the real app, and the one command that must pass before a commit.
+---
+
+## The gate
+
+```sh
+just gate
+```
+
+Lint and formatting, every typecheck, the unit tests, then the end-to-end tests. It's what must pass before any commit. It exits non-zero if anything fails, so check its exit status rather than reading its output for "passed". If something fails, fix it, even if you didn't cause it.
+
+## Unit tests
+
+```sh
+just test                       # everything in src/
+just test src/shared/policy.test.ts
+```
+
+Unit tests are for pure modules: `src/**/*.test.ts`, run with `bun test`, with no Electron imports. That's why the code splits its pure parts out: `policy.ts`, `approval-rules.ts`, `dev-commands.ts`, `digest.ts`, `backlog.ts`, `quiet-runs.ts`, `fallback.ts`, `tray-menu.ts` and many more are decisions you can test without an app.
+
+Keep them focused: one behavior per test, named for what it shows.
+
+## End-to-end tests
+
+```sh
+just e2e                        # builds, then runs every spec
+just e2e e2e/routines.spec.ts   # one spec
+just e2e --grep "quiet"         # Playwright flags work too
+```
+
+End-to-end specs (`e2e/*.spec.ts`) drive the real, built app with Playwright's Electron support. Each one launches a fresh app with `launchApp()` from `e2e/helpers.ts`:
+
+```ts title="e2e/clear-chat.spec.ts"
+import { expect, test } from "@playwright/test";
+import { launchApp, onboard } from "./helpers";
+
+test("clearing the open chat empties it", async () => {
+  const { page, gateway, close } = await launchApp();
+  try {
+    await onboard(page, gateway.url);
+    const composer = page.getByTestId("composer");
+    await composer.fill("Coffee please");
+    await composer.press("Enter");
+    await expect(page.getByTestId("timeline").getByText("Coffee it is.")).toBeVisible();
+  } finally {
+    await close();
+  }
+});
+```
+
+`launchApp` gives every test its own world, so nothing reaches a real plan, key or account:
+
+- **A scripted gateway** (`e2e/mock-gateway.ts`): a tiny OpenAI-compatible server with scripted replies, streamed like tokens, so runs are deterministic and free.
+- **Fakes for the plans' CLIs** first on the app's `PATH`: `e2e/fake-claude/`, `e2e/fake-codex/` and `e2e/fake-copilot/`, signed out until a test signs them in, so the real ones on your Mac never start.
+- **A signed-out `gh`** after any fake a test brings (`e2e/fake-gh/` plays GitHub), so your GitHub account never answers a test.
+- **A throwaway data folder and home folder** (`NGB_DATA_DIR`, `NGB_HOME`), and a throwaway Claude Code config, never yours.
+- **`restart()`**, to quit and reopen on the same profile, or crash it the way a power loss would, with a hook to change the profile on disk in between.
+
+`e2e/project-helpers.ts` makes scratch git repos (and fake GitHub ones) for project specs.
+
+### Reproduce it first
+
+When you fix a bug, start by reproducing it end to end, as close to how a person would hit it as you can. A failing spec that shows the bug is how you know you found the real problem, and it keeps it fixed.
+
+## Invisible test windows
+
+Tests run while you keep working. Every app they launch has `NGB_BACKGROUND=1`, which:
+
+- shows the window inactive and fully see-through from its first frame, with no shadow, and lets clicks pass through it to whatever's underneath
+- keeps the app out of the Dock and the menu bar
+- sends no notifications
+- hands nothing to another app: opening links, the Finder, Terminal and file dialogs all do nothing, and no login item is made
+- counts the open chat as seen, as if someone were looking at it
+
+Chromium still draws the window, so screenshots work. Never launch a test app any other way; `launchApp` does it for you.
+
+## Look at it
+
+Tests pass is not the same as it looks right. Run the app (`just dev`, or a spec that takes screenshots), and look at what you changed in light and dark. If something looks off, even if it isn't what you were working on, fix it.
+
+## Lint and types
+
+- `just check` runs Ultracite (on Biome). `just fix` fixes what it can.
+- `just typecheck` checks each part with its own config: `tsconfig.node.json` (main, preload, shared and the e2e tests), `tsconfig.web.json` (the renderer), `tsconfig.cli.json` (the `ngb` command and scripts) and `tsconfig.bench.json` (the UI bench).

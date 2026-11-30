@@ -1,0 +1,89 @@
+---
+title: The ngb command
+description: Message your bots from terminals, scripts and CI.
+---
+
+`ngb` reaches your team from anywhere you can run a command: ask a bot a question and print its reply, pipe test output in under a question, or hand a chief a batch of issues from a script.
+
+```sh
+ngb bots                                           # the team, with each chief's task bots
+ngb ask QA "is main green?"                        # waits, then prints the reply
+npm test 2>&1 | ngb ask QA "why does this fail?"   # piped output goes under the question
+gh issue list --label ready | ngb tell "web Chief" # hands over a batch without waiting
+ngb chat QA                                        # recent messages
+ngb status                                         # who's working, and what's waiting on you
+```
+
+## Installing it
+
+**Settings → Developer → Install** links `ngb` into the first folder on your `PATH` you can write to: `~/.local/bin`, `~/bin`, `~/.bin`, then Homebrew's. With none of them on your `PATH`, it goes in `~/.local/bin`, and Settings shows the one line to run to put that folder on your `PATH`.
+
+The same place says when the link points at a copy of the app that moved (install again to fix it), or when another program already uses the name. **Remove** takes it out.
+
+`ngb` runs on the app's own Electron, so there's nothing else to install. It talks to the running app through a socket in the data folder that only your user can open, so Not Grok Bot must be open (in the menu bar is enough).
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `ngb bots` | Lists your bots and projects, with each chief's task bots and who's working |
+| `ngb ask <bot> [message]` | Sends a message and prints the bot's reply when its turn ends |
+| `ngb tell <bot> [message]` | Sends a message without waiting |
+| `ngb chat <bot>` | Shows a bot's recent messages |
+| `ngb status` | Who's working, and what's waiting on you |
+| `ngb mcp` | Serves the bots to Claude Code, Codex and other agents over [MCP](/docs/mcp) |
+| `ngb help` | Shows the help |
+
+Bots match by name, ignoring case, and a project's name reaches its chief: `ngb tell anvil "…"` goes to anvil's chief.
+
+### Options
+
+| Option | Applies to | What it does |
+| --- | --- | --- |
+| `--json` | all | Prints JSON, for scripts |
+| `--timeout <time>` | `ask` | Stops waiting after `90s`, `10m`, `1h`… The bot keeps working, and `ngb` exits with 124, like `timeout` |
+| `--from <name>` | `ask`, `tell` | Where the message says it's from (default: the terminal) |
+| `-n`, `--limit <n>` | `chat` | How many messages to show (default 20) |
+| `-h`, `--help` | all | Shows the help |
+| `-v`, `--version` | | Shows the version |
+
+`--` ends the options, for a message that starts with a dash.
+
+## Piping
+
+What you pipe in becomes the message, or goes under the question when you give one:
+
+```sh
+git diff | ngb ask Reviewer "anything risky in this?"
+cat notes.md | ngb tell Writer
+```
+
+Very long input keeps its end, which is usually the part that matters.
+
+## What the bot sees
+
+Everything sent this way shows in the bot's chat like your own message, with a note on where it came from: "from the terminal", or what `--from` or `NGB_FROM` says. In GitHub Actions it says "GitHub Actions" by itself, and on other CI "CI".
+
+- **Approvals still wait for you in the app.** While `ngb ask` waits, it prints what the bot is waiting on ("wants to run a command: npm test").
+- **A question** a bot asks you comes back as its lettered options. Answer in the app, or with `ngb tell`.
+- **Each `ask` gets a turn of its own**, so callers asking at once each get the answer to their own question.
+- **It doesn't nag you.** While someone waits on an answer, that reply doesn't mark the chat unread or notify you; the bot's other replies there still do.
+
+## Exit codes
+
+| Code | Means |
+| --- | --- |
+| `0` | It worked: the bot replied, or asked you something |
+| `1` | The bot's turn failed or was stopped, or the app couldn't be reached |
+| `2` | The command line was wrong; see `ngb help` |
+| `124` | `ask --timeout` ran out; the bot keeps working, and the reply will be in its chat |
+
+## In CI
+
+A job on a self-hosted runner on your Mac can ask the team directly:
+
+```yaml title=".github/workflows/explain.yml"
+- name: Explain the failure
+  if: failure()
+  run: npm test 2>&1 | ngb ask "CI Watcher" "why did this fail?" --timeout 10m
+```

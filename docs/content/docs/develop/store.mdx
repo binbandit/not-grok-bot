@@ -1,0 +1,48 @@
+---
+title: The store
+description: One SQLite file of JSON documents and chat items, and how changes reach the window.
+---
+
+Everything the app keeps is in one SQLite file, `not-grok-bot.db` in the data folder, opened with Node's built-in `node:sqlite` in write-ahead-log mode. `src/main/store.ts` is the only code that touches it.
+
+## Tables
+
+| Table | Holds |
+| --- | --- |
+| `docs` | Every entity, as a JSON document keyed by collection and id |
+| `items` | Chat items, by conversation and time: the bulk of the data |
+| `kv` | Settings, secrets (the gateway key, encrypted), and small bits of the app's own state |
+| `usage` | Turns, tokens and premium requests per day, provider and bot |
+
+The collections in `docs` are `bots`, `conversations`, `routines`, `memories`, `skills`, `connectors`, `approvalRules`, `projects` and `formerBots` (what's kept of a removed bot, like a retired task bot, so its old messages stay attributed). Their types are in `src/shared/types.ts`.
+
+Usage adds up per day, provider and bot, so a busy team's thousands of turns a day stay a few hundred rows, and old days are pruned.
+
+## Using it
+
+```ts
+const bot = store.bots.get(id);
+store.bots.put({ ...bot, role: "Tracks prices" });
+store.routines.all().filter((routine) => routine.botId === id);
+
+store.items.recent(conversationId, 600); // what the window shows
+store.items.history(conversationId, 81); // what a bot reads: all but thoughts
+store.settings();                        // defaults filled in
+store.readState<boolean>("paused");      // the app's own small state
+```
+
+Each collection has `all`, `get`, `put` and `delete`. Items have `list`, `recent`, `history`, `get`, `put`, `remove`, `search` (messages only, newest 40 matches) and `unfinished` (approvals, takeovers and streaming text a session left open, which the next start settles).
+
+## Changes reach the window as events
+
+The store takes an `emit` function. Every `put` or `delete` on a collection emits a `snapshot` event with that whole collection, and every item change emits an `items` event with what changed (or was removed) in that chat. `index.ts` sends both to the window and to mods.
+
+Streaming text is the exception: while a bot writes, `chat.update(item, { quiet: true })` broadcasts the growing bubble to the window at most every 50 ms without writing it to disk, and it's saved when the bubble finishes.
+
+## Kept out of the store
+
+`forKeeping` (in `redact.ts`) masks credentials in an item before it's written, so a token a bot was asked to run a command with never lands on disk in the clear once its approval is answered.
+
+## Migrations
+
+There's no schema migration step: documents are JSON, and code reading them fills in what older versions didn't write (`settings()` merges saved settings over `DEFAULT_SETTINGS`). One-time moves, like bots' models changing shape or the team's Claude default moving to the balanced model, run at start in `index.ts` and note in `kv` that they've run.

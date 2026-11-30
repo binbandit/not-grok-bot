@@ -1,0 +1,65 @@
+---
+title: Teammates for a repo
+description: A CI Watcher, PR Reviewer, Issue Triager and Dependency Gardener that own a job on your repo.
+---
+
+Task bots come and go with their task. Teammates stay: each one owns an ongoing job on a repo, runs it on a schedule, speaks up only when something is new, and hands real changes to the chief, who turns them into tasks.
+
+**New chat → Teammates for &lt;repo&gt;** adds one to a project, with its routines already set up. It joins under the repo in the sidebar, works in the repo's main checkout, and says hi with what it'll keep an eye on and how often.
+
+## The four teammates
+
+<Accordions type="multiple">
+<Accordion title="CI Watcher · watches CI">
+
+Watches CI on the base branch and on open pull requests, explains failures, and offers the chief a fix.
+
+- **Routine:** "Watch CI", every 10 minutes, on the [light model](/docs/routines#light-routines).
+- **Watches for news:** each workflow's latest finished run on the base branch, and open pull requests with failing checks. Runs starting or passing again don't wake it; a red build, a new failure and a recovery do.
+- **When something fails** that it hasn't reported, it tells you what failed (workflow, job and step, with a link), the error quoted from the log, and the likely cause (a real regression and what brought it, a flaky test, or infrastructure). Then it asks whether to have the chief fix it.
+- When a red branch goes green again, it says so in one line.
+
+</Accordion>
+<Accordion title="PR Reviewer · reviews pull requests">
+
+Reviews new pull requests in chat and drafts review comments. Posts to GitHub only with your OK.
+
+- **Routine:** "Review new pull requests", every 15 minutes.
+- **Watches for news:** the open pull requests that aren't drafts, and their head commits. It reviews a pull request when it's new or has new commits.
+- **Each review:** what it changes in a sentence, what should change before it merges (each with its file and line), and a verdict: ready, needs changes, or needs a closer look. Under it, the comments it would leave on GitHub, ready to post.
+- It posts (`gh pr review`, `gh pr comment`) only when you ask, and you approve each one. Changes for the chief's own task bots go to the chief instead.
+- The first time, it lists what's open and asks which you want reviewed, rather than reviewing everything.
+
+</Accordion>
+<Accordion title="Issue Triager · triages issues">
+
+Summarizes and labels new issues, and hands well-scoped ones to the chief as tasks.
+
+- **Routine:** "Triage new issues", hourly at 20 past, on the light model.
+- **Watches for news:** which issues are open. Comments and its own labels aren't news to it.
+- **For each new issue:** a one-line summary, the kind (bug, feature, question or chore), labels from the repo's own, and whether it's well-scoped enough for one task. One digest per run, not a message per issue.
+- Adding labels asks you first. It hands issues to the chief on its own only once you've said it can; until then it asks which to hand over. It never closes or comments on issues unless you ask.
+- The first time, it says how many issues are open and which look most urgent, rather than triaging the whole backlog.
+
+</Accordion>
+<Accordion title="Dependency Gardener · keeps dependencies fresh">
+
+Checks weekly for outdated dependencies and has the chief upgrade them in small batches.
+
+- **Routine:** "Check dependencies", Mondays at 9.
+- **Finds outdated dependencies** with the repo's own tools (`bun outdated`, `npm outdated`, `cargo outdated`, `go list -m -u all` and so on), and plans task-sized batches: patch and minor bumps together, each major upgrade on its own with a line from its changelog, and packages that move together in one batch.
+- Tells you the plan and asks whether to hand it to the chief, one batch per task. It never edits manifests or lockfiles itself.
+- It's the one that doesn't need GitHub.
+
+</Accordion>
+</Accordions>
+
+## What they need
+
+The CI Watcher, PR Reviewer and Issue Triager work through `gh`, so the repo needs a GitHub remote and the GitHub CLI signed in. Reading pull requests, checks, runs and issues runs without asking. Writing to GitHub (a review comment, a label) asks first.
+
+Because three of them watch for news, they think only when a run, a pull request or an issue changed. An unchanged check costs nothing.
+
+## Changing them
+
+They're bots like any other: edit their instructions or routines in their details, or just tell them ("only report failures on main"). Removing the project removes them too.

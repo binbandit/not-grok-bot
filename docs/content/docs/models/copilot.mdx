@@ -1,0 +1,26 @@
+---
+title: GitHub Copilot
+description: Think with your Copilot plan through GitHub Copilot CLI.
+---
+
+Bots use GitHub Copilot CLI on your Mac with your Copilot plan, driven through GitHub's Copilot SDK.
+
+## Signing in
+
+Install it first: `brew install copilot-cli` (or `npm i -g @github/copilot`).
+
+When the [GitHub CLI](https://cli.github.com) is signed in, Copilot uses that account, and there's nothing else to do. Otherwise **Sign in** in **Settings → Models** opens Terminal on `copilot login`, for the app's own Copilot. Come back when you're done and the app checks again.
+
+Tokens in the environment (`GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_GITHUB_TOKEN`) are ignored.
+
+If the app says your version doesn't work with it, update with `brew upgrade copilot-cli` and check again.
+
+## A home of its own
+
+Copilot gets its own home inside the app's data folder and runs in the SDK's "empty" mode: its built-in tools, sub-agents, skills, memory and GitHub MCP server are off. None of your `~/.copilot` settings, MCP servers, instructions or `AGENTS.md` reach a bot, so bots act only through the app's tools.
+
+## Premium requests
+
+Models show their premium request multiplier in the picker, so you can tell what each costs: "Uses no premium requests", "Each prompt uses one premium request", or more for the strongest ones. Light routines run on a model that costs no premium requests. When premium requests run out, the chat says when they reset.
+
+Leave the model empty and Copilot picks (**Auto**, on plans that have it).

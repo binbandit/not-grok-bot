@@ -1,0 +1,71 @@
+---
+title: Projects
+description: A chief per git repo, with temporary task bots, merges by your policy, and digests instead of pings.
+---
+
+A project is a git repo with a **chief**: a bot that owns the repo the way a tech lead does. You set direction and policy. The chief plans the work, hands each change to a temporary **task bot** on its own branch, reviews what comes back, and merges what your policy allows. You hear about it in batches.
+
+It's built for leading repo work at scale by chat. Branches, worktrees and sessions are the chief's business, not yours.
+
+<Screenshot name="project" alt="A chief's chat with its task bots under the repo in the sidebar, folded into one line of counts" />
+
+## Adding a project
+
+**New chat → Add a project** (or <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>, or **Or start with a git repo** during onboarding), then pick a git repo. The project is named after the repo's folder, and its chief after the project ("anvil Chief", who "Leads anvil"). The chief works in the repo's main checkout. Adding a repo you already lead opens its chief.
+
+Work branches from, and merges back into, the repo's **base branch**: the branch `origin` points its `HEAD` at, or else `main`, or else `master`. The chief's details show it under **Project**.
+
+Pull requests need a GitHub remote and the [GitHub CLI](https://cli.github.com) signed in. Without a remote, the team merges locally instead; see [Merging](/docs/projects/merging).
+
+## The chief studies the repo first
+
+Before it says hello, a new chief reads the repo: `AGENTS.md`, `CLAUDE.md`, `README.md`, `CONTRIBUTING.md` and `.github/copilot-instructions.md` when they're there, and the build files. Then it says hi with a line on what it learned, and asks what to start on.
+
+The app also finds the repo's own commands for the everyday checks (test, lint, typecheck and build) from package scripts (run the way its lockfile says: bun, pnpm, yarn or npm), a Makefile, Cargo, Go, Swift or Python. The chief starts from those, task bots get them in their instructions, and they're the checks a repo without CI runs before a merge.
+
+### Repo notes
+
+What the chief learns goes in its **repo notes**: how to build, test, lint and typecheck, the layout, the conventions, what never to do. Every task bot reads them on every step, and the chief keeps them current as it learns. They're in the chief's details under **Repo notes**, where you can edit them too.
+
+## Giving it work
+
+Talk to the chief like a lead:
+
+- "Fix the login redirect bug."
+- "Add a dark mode toggle to settings, with a test."
+- A pasted list, one task per line, with indented lines for detail.
+- `gh issue list` output, or links to issues: "Work through these 30 issues."
+
+From the terminal, pipe it in: `gh issue list --label ready | ngb tell "web Chief"`; see [The ngb command](/docs/cli).
+
+The chief takes it all on: a task bot per task, a few at a time, the rest queued. See [Task bots](/docs/projects/task-bots).
+
+## How it runs
+
+The chief's details have a **How it runs** section, with what each choice means under it:
+
+| Setting | Choices | Default |
+| --- | --- | --- |
+| **Merging** | I merge each one · When the chief approves and checks pass · When the chief approves | I merge each one |
+| **Only low-risk work** | On or off, when the chief merges | Off |
+| **Task bots at once** | 1 to 12 | 4 |
+| **Commands** | Ask every time · Routine dev commands · Allow all | Ask every time |
+| **Daily standup** | On or off | On |
+
+You don't have to open it: "Merge low-risk stuff yourself once CI is green" or "run 8 at once" works too. Anything that lets the team do more without you asks for your OK first; tightening never does.
+
+- [Merging](/docs/projects/merging): reviews, risk, and who merges what.
+- [Commands in a project](/docs/projects/commands): what runs without asking.
+- [Digests and standups](/docs/projects/digests): how you hear about it.
+
+## Thinking with a stronger model
+
+Each bot can think with its own model (**Details → Thinks with**): Opus for a chief, say, and the team's faster default for everyone else. Task bots think with their chief's.
+
+## Teammates for the repo
+
+**New chat → Teammates for &lt;repo&gt;** adds developer teammates that own a job on the repo: a CI Watcher, a PR Reviewer, an Issue Triager or a Dependency Gardener. See [Teammates](/docs/projects/teammates).
+
+## Removing a project
+
+**Remove project** in the chief's details (or right-click the project in the sidebar). Its chief and teammates go, and its task bots are discarded along with their worktrees and branches. The repo itself is untouched.

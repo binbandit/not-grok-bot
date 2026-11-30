@@ -1,0 +1,72 @@
+---
+title: Engines
+description: The AI gateway, Claude, Codex and Copilot, behind one interface the runner talks to.
+---
+
+An engine is where a turn runs. The runner doesn't know or care which one: it builds a `TurnRequest` and reads `TurnPart`s back. They're in `src/main/agent/engines/`, made together by `createEngines` in `index.ts`.
+
+## The interface
+
+```ts title="src/main/agent/engines/types.ts"
+type Engine = {
+  stream: (request: TurnRequest) => AsyncIterable<TurnPart>;
+  /** A single answer with no tools, for small jobs like drafting a skill. */
+  complete: (request: { model: string; instructions: string; prompt: string }) => Promise<string>;
+};
+
+/** An engine that runs on a subscription through an app on this Mac. */
+type SubscriptionEngine = Engine & { status: () => Promise<ProviderStatus> };
+```
+
+A `TurnRequest` carries the model and effort, whether it's background work, the instructions, the history and the turn's note, the chat's thread key with what's new since the engine's last turn there, the tools, which tools end the turn, the step limit, the bot's folder and an abort signal. A turn streams back text and reasoning as it's written, plus `usage` (tokens, Copilot's premium requests) and `window` (the plan's usage window) parts.
+
+`ProviderStatus` is what Settings → Models shows: `missing` (not installed, with how to install it), `signed-out`, `ready` (with the account, the models and their efforts, and where it reaches them), or `error`.
+
+## The four engines
+
+| Engine | File | Runs the loop | Tools reach it as |
+| --- | --- | --- | --- |
+| AI gateway | `gateway.ts` | The AI SDK's `streamText`, on an OpenAI-compatible provider | AI SDK tools |
+| Claude | `claude.ts` | Claude Code, through the Agent SDK | An in-process MCP server |
+| ChatGPT | `codex.ts`, `codex-server.ts` | `codex app-server`, over JSON-RPC on stdio | Dynamic tools |
+| GitHub Copilot | `copilot.ts` | Copilot CLI, through the Copilot SDK in "empty" mode | The session's only tools |
+
+### The gateway
+
+The simplest: the AI SDK runs the loop against any Chat Completions endpoint (`src/main/gateway.ts` makes the model, with the key from the keychain). It stops at the step limit or a tool that ends the turn, and swaps old browser snapshots for a stub before each step so long browsing stays affordable.
+
+### Claude
+
+Claude Code runs the loop with **no setting sources**: none of the human's hooks, MCP servers, plugins, permissions, `CLAUDE.md` or session picks reach a bot. `claude-setup.ts` puts back exactly the part bots need: how the human's own `claude` reaches a model (its `env` block, credential helpers and login shell's exports), read again every turn. Each turn is a new session, so the chat goes in as one user message of text blocks, a line each, with a cache mark on the last.
+
+### Codex
+
+Codex runs in a home of its own inside the app's data (`Codex/`), with its shell, plugins, web search and skills off. What it can't switch off (its sub-agents, a read-only `apply_patch`) runs in a read-only sandbox, and the bot is told not to use it. Each chat keeps one ephemeral thread in memory, and later turns send only what's new.
+
+### Copilot
+
+Copilot runs in the SDK's "empty" mode in its own home (`Copilot/`): its memory, skills, hooks and GitHub MCP server are off, and the bot's tools are its only tools. Each chat keeps one session, and later turns send only what's new. Its sign-in comes from the GitHub CLI when that's signed in, or from `copilot login` into its home.
+
+## Shared pieces
+
+- **`bridge.ts`** hands the Claude, Codex and Copilot loops the same tools the gateway gets (same approvals, same workspace limits), renders their results as text and images, and writes the chat as a transcript for engines that take text.
+- **`runtime-env.ts`** builds the environment the three CLIs run with from what a program needs to run as this user, not from the app's own environment. Started from a terminal, the app would inherit whatever that shell exports, and plenty of it picks another account or endpoint (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GH_TOKEN`) or loads code into the runtime (`NODE_OPTIONS`).
+- **`failures.ts`** puts the CLIs' failures in the app's words ("Your Claude plan's limit is reached. It resets at 4:30 PM.") and says which another plan could take over: a plan limit, a busy service, a sign-in.
+- **`fallback.ts`** decides which models a turn may run on and in what order, and how long a plan that refused sits out.
+- **`plans.ts`** records usage per day, provider and bot, what each plan last said about its window, and which are sitting out.
+- **`checks.ts`** finds Claude Code, Codex and Copilot CLI on this Mac and asks each whether it's signed in, for onboarding and Settings.
+
+## Testing an engine
+
+The e2e tests never touch a real plan. The gateway runs against a scripted mock (`e2e/mock-gateway.ts`), and Claude, Codex, Copilot and `gh` are fakes on the test app's `PATH` (`e2e/fake-claude/`, `e2e/fake-codex/`, `e2e/fake-copilot/`, `e2e/fake-gh/`). See [Tests and the gate](/docs/develop/testing).
+
+## Adding a provider
+
+A new provider touches a few places, and the types point at each:
+
+1. Its id in `PROVIDERS` (`src/shared/types.ts`), its name in `PROVIDER_NAMES` and how it describes models (`src/shared/models.ts`), and its settings.
+2. An engine implementing `Engine` (or `SubscriptionEngine`), added to `createEngines`. `satisfies Record<ProviderId, Engine>` fails until it's there.
+3. Its failures mapped in `failures.ts`, so a limit hands the turn on rather than erroring.
+4. Its light model and efforts, if it has them, marked on the models it lists.
+5. Its place in Settings → Models and onboarding.
+6. A fake for the e2e tests, and its scenarios in the [token bench](/docs/develop/benches).

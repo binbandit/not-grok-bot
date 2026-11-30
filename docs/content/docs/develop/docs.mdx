@@ -1,0 +1,82 @@
+---
+title: Working on the docs
+description: This site's source, how to run it, how its pictures and reference pages stay current, and how it's published.
+---
+
+These docs are a [Fumadocs](https://fumadocs.dev) site on Next.js, in the repo's `docs/` folder. It's a package of its own with its own dependencies, so it never touches the app's.
+
+## Running it
+
+```sh
+just docs         # a local server at http://localhost:3000/not-grok-bot, reloading as you edit
+just docs-build   # the static site, into docs/out
+```
+
+Both install the docs' dependencies first. To look at a build the way GitHub Pages will serve it:
+
+```sh
+just docs-build
+cd docs && bun run preview   # http://localhost:4321/not-grok-bot/
+```
+
+## Where things are
+
+<Files>
+  <Folder name="docs" defaultOpen>
+    <Folder name="content/docs" defaultOpen>
+      <File name="meta.json" />
+      <File name="index.mdx" />
+      <Folder name="start" />
+      <Folder name="models" />
+      <Folder name="projects" />
+      <Folder name="mods" />
+      <Folder name="develop" />
+    </Folder>
+    <Folder name="src">
+      <Folder name="app" />
+      <Folder name="components" />
+      <Folder name="lib" />
+    </Folder>
+    <Folder name="scripts" />
+  </Folder>
+</Files>
+
+- **Pages** are MDX in `content/docs/`. Each folder's `meta.json` sets its title and the order of its pages; the top-level one also splits the sidebar into **Use it**, **Make it yours** and **Work on the app**.
+- **The look** is in `src/app/global.css`: the app's own color tokens for light and dark, mapped onto Fumadocs' theme.
+- **Components** pages can use are in `src/components/mdx.tsx`: Fumadocs' callouts, cards, steps, tabs, file trees and type tables, plus the site's own.
+
+## Pictures and reference pages stay current
+
+The site shows the repo's own files instead of keeping copies. Before every dev server and build, `scripts/copy-assets.ts` copies in:
+
+- **the app icon**, `resources/icon.svg` and `icon.png`, for the logo and the favicon
+- **the screenshots** `e2e/screenshots.spec.ts` captures into `.github/assets/`, light and dark
+- **`src/shared/ngb.d.ts`**, which the [API reference](/docs/mods/reference) includes whole
+
+The [theme page's](/docs/mods/theme) color table reads `src/renderer/src/styles.css` and `src/main/mods/guide.ts` at build time. Change the app, and the docs follow.
+
+### Screenshots
+
+A screenshot is a scene in `e2e/screenshots.spec.ts` that sets the app up and saves `<name>-light.png` and `<name>-dark.png` to `.github/assets/`. A page shows one with:
+
+```mdx
+<Screenshot name="computer" alt="A bot's computer: its browser screen beside the chat" />
+```
+
+It picks the light or dark picture to match the reader's theme, and leaves itself out until the scene exists, so a page can name a scene before it's captured. Run the spec to capture them:
+
+```sh
+just e2e e2e/screenshots.spec.ts
+```
+
+## Writing
+
+The docs speak in the app's voice: short sentences, plain words, warm, no hype. Say what people can do and how, with an example. When you're unsure how something works, read the source; never guess. The [contributing guide's](/docs/develop/contributing#copy) notes on copy apply here too.
+
+Link between pages with their URL (`/docs/projects/merging`), and to a heading with its slug (`/docs/routines#light-routines`).
+
+## Publishing
+
+`.github/workflows/docs.yml` builds the site and deploys it to GitHub Pages at [binbandit.github.io/not-grok-bot](https://binbandit.github.io/not-grok-bot/) on every push to `main` that touches the docs or what they show: `docs/`, the screenshots, the icon, `ngb.d.ts` or the app's styles. The site lives under `/not-grok-bot`, so it's built with that base path, locally too.
+
+The docs package is left out of the app's lint, typecheck and tests. `bun run typecheck` in `docs/` checks its code, and the build checks every page.

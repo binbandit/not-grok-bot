@@ -1,0 +1,149 @@
+---
+title: ui.js
+description: Components in named places of the window, and replacements for built-in pieces, with the app's own React and UI kit.
+---
+
+`mods/<name>/ui.js` runs in the window. Its default export is `setup(ngb)`, where `ngb` is the [`NgbUi` API](/docs/mods/reference#the-window-ngbui): the app's own React, its UI kit, read-only app state, and the places you can add to.
+
+There's no JSX and no build step. `ngb.h` is React's `createElement`:
+
+```js title="mods/team/ui.js"
+/** @param {import("../../ngb").NgbUi} ngb */
+export default function setup(ngb) {
+  const { h, ui, hooks } = ngb;
+
+  // A widget under the chat list: who's working right now.
+  ngb.slot("sidebar.bottom", function Working() {
+    const bots = hooks.useBots();
+    const working = new Set(Object.values(hooks.useWorking()).flat());
+    const busy = bots.filter((bot) => working.has(bot.id));
+    return h(
+      "div",
+      { className: "flex items-center gap-2 rounded-xl bg-surface px-3 py-2 text-[12.5px] text-fg-2" },
+      h(ui.Icon, { name: "bot", size: 14 }),
+      busy.length ? `${busy.map((bot) => bot.name).join(", ")} working` : "Everyone's free"
+    );
+  });
+}
+```
+
+`ui.js` can import only files in its own folder, not npm packages. Like `main.js`, saving it reloads the mod, and `setup` may be async and may return a cleanup.
+
+## Slots: places to add to
+
+`ngb.slot(name, Component, options)` adds a component to a slot and returns a function that takes it out again.
+
+| Slot | Where | Props |
+| --- | --- | --- |
+| `sidebar.top` | Above the chat list | |
+| `sidebar.bottom` | Under the chat list, above the settings button | |
+| `chat.header` | The chat header's right side, before the computer and details buttons | `conversation` |
+| `chat.empty` | Under the bot in a chat with no messages yet | `conversation` |
+| `composer.actions` | Beside the composer, after the attach button | `conversation` |
+| `message.footer` | Under a message's bubble | `message`, `conversation` |
+| `message.menu` | Items in a message's right-click menu | `message`, `conversation` |
+| `details.sections` | A section in a bot's details panel | `bot` |
+| `inspector.tabs` | A whole tab in a bot's computer (needs `{ title }`) | `bot` |
+| `settings.tabs` | A whole Settings tab (needs `{ title }`) | |
+| `app.overlay` | Over everything, for floating things; position it yourself | |
+
+`options.order` sorts entries in a slot. Built-in Settings tabs are ordered 10 to 70, and mods default to 100. The two tab slots need a `title`:
+
+```js
+ngb.slot("settings.tabs", function Weather() {
+  return h(ui.Group, { title: "Forecast" }, h(ui.Row, null, "Sunny all week"));
+}, { title: "Weather", order: 15 });
+```
+
+### Message menu items
+
+`message.menu` takes a function rather than a component: return `{ label, onClick, danger? }`, a list of them, or `null` to add none.
+
+```js
+ngb.slot("message.menu", ({ message }) =>
+  message.kind === "bot"
+    ? { label: "Save to Notes", onClick: () => void ngb.call("save", message.text) }
+    : null
+);
+```
+
+## Replacing built-in pieces
+
+`ngb.replace(name, Component)` swaps a built-in piece for your own. The component gets the piece's props and `Original`: render `h(Original)` to wrap the built-in as it was. The last mod to replace a piece wins. It returns a function that undoes it.
+
+| Piece | What it is | Props |
+| --- | --- | --- |
+| `sidebar.row` | A chat in the sidebar | `conversation`, `selected` |
+| `sidebar.pin` | A pinned chat at the top of the sidebar | `conversation`, `selected` |
+| `chat.header` | The bar above a chat | `conversation` |
+| `chat.empty` | A chat with no messages yet | `conversation` |
+| `message.bot` | A bot's message bubble | `message` |
+| `composer` | The message box and its buttons | `conversation` |
+
+```js
+// Every bot bubble, with a word count under it.
+ngb.replace("message.bot", ({ message, Original }) =>
+  h(
+    "div",
+    { className: "flex w-full flex-col items-start" },
+    h(Original),
+    h("span", { className: "text-fg-3 mt-1 ml-3 text-[11.5px]" }, `${message.text.split(" ").length} words`)
+  )
+);
+```
+
+A wrapper around `Original` should take the full width (`w-full`) and keep its children to the left (`items-start`), or the bubble narrows: it sizes itself against its parent.
+
+## The UI kit
+
+`ngb.ui` is the app's own building blocks, so mods look native in light and dark:
+
+| Component | What it is |
+| --- | --- |
+| `Button` | `variant` (`primary`, `secondary`, `ghost`, `danger`), `size` (`sm`, `md`, `lg`), `onClick`, `disabled` |
+| `IconButton` | A round icon button; `label` is its tooltip and accessible name |
+| `Group`, `Row` | An iOS-style grouped list card (`title`, `caption`), and one line of it (clickable with `onClick`) |
+| `Field` | A labelled form field (`label`, `hint`); its children is a function that gets the input's id |
+| `Chip` | A small pill |
+| `Toggle` | A switch: `checked`, `onChange`, `label` |
+| `Segmented` | A segmented control: `value`, `options`, `onChange` |
+| `MarkGlyph`, `BotAvatar` | A bot's mark, alone or in a round tile as in the sidebar |
+| `Markdown` | Markdown, styled like chat messages; links open in the browser |
+| `Icon` | One of the app's icons by `name` (see `UiIconName` in the [reference](/docs/mods/reference#the-window-ngbui)) |
+| `inputClass`, `textareaClass` | Class names for a text input and a textarea, as the app styles them |
+| `cx` | Joins class names, skipping false and empty ones |
+
+`ngb.React` is the app's own React, so hooks work: `useState`, `useEffect`, `useMemo`, `useCallback`, `useRef`, and `Fragment`.
+
+## App state and actions
+
+`ngb.hooks` are read-only React hooks; call them while a component renders:
+
+- `useBots()`: the team
+- `useConversations()`: every chat, newest first
+- `useOpenChat()`: the chat on screen
+- `useMessages(id)`: a chat's messages, oldest first, once it has been opened
+- `useSettings()`: your name, theme and text size
+- `useWorking()`: which bots are working in each chat
+
+`ngb.actions` do things:
+
+- `openChat(id)`, `openSettings(tab)` (a tab's id, like `"models"`, or a mod tab's title), `openComputer(botId)`
+- `send(conversationId, text)`: sends a message as you, like the composer
+- `runCommand(id)`: runs one of this mod's `main.js` commands
+
+## Calling main.js
+
+`ngb.call(name, input)` runs the handler this mod's `main.js` registered with [`ngb.handle`](/docs/mods/main#talking-to-uijs), and resolves with what it returns. It rejects with the handler's error.
+
+## Styling
+
+Tailwind classes work only where the app already uses them, since it builds just those. For anything else use `style` with the [color tokens](/docs/mods/theme), so light and dark mode both hold:
+
+```js
+h("div", { style: { background: "var(--surface)", color: "var(--text-2)" } }, "Hi");
+```
+
+## When it throws
+
+Every component a mod adds renders inside its own error boundary. One that throws shows a small error in its place (and a replaced piece falls back to the original), its error goes to `status.json` as `runtimeError`, and the rest of the app carries on. Uncaught errors from a mod's event handlers and timers in the window are reported the same way.

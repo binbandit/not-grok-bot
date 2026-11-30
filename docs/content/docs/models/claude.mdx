@@ -1,0 +1,39 @@
+---
+title: Claude
+description: Think with your Claude plan through Claude Code, or however your own claude is set up.
+---
+
+Bots use [Claude Code](https://docs.anthropic.com/en/docs/claude-code) on your Mac, connected the way your own `claude` is: the Claude plan it's signed in with (no API key needed), or the gateway, Amazon Bedrock, Google Vertex or key you set it up with.
+
+## Signing in
+
+In **Settings → Models**, pick **Claude**. If Claude Code isn't signed in, **Sign in** opens Terminal on `claude auth login`. Sign in there, come back, and the app checks again by itself.
+
+If Claude Code isn't installed, the app says so. Install it, then come back to sign in.
+
+Settings → Models says where Claude Code reaches Claude, for example `Signed in · llm.corp.example` when it goes through a gateway.
+
+## Your own setup, and what's left out
+
+The connection comes from what Claude Code itself reads:
+
+- the `env` block and credential helpers (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, `proxyAuthHelper`) in `~/.claude/settings.json`
+- what your login shell exports: base URLs, keys and tokens, custom headers, model aliases, Bedrock, Vertex and Foundry with their AWS and Google settings, gateway model discovery, proxies and certificates
+
+It's read again for every turn, so an edit applies without a restart, and managed settings apply the way Claude Code applies them. With model discovery on, the model list shows what your gateway offers. A key the gateway turns away is fixed in those settings, not by signing in.
+
+What a terminal you opened the app from exports (like `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CONFIG_DIR`) is ignored: only your login shell counts, so the app behaves the same however it's opened.
+
+The rest of your Claude Code setup stays out of the bots' way: hooks, MCP servers, plugins, permissions, `CLAUDE.md`, the status line, and the model and effort you picked for your own sessions.
+
+## Models
+
+The team starts on **Sonnet**, Claude's balanced model: it does most work well, and your plan goes much further than on Opus. **Opus** is the strongest and uses your plan fastest, so it's worth it for a bot with hard problems, like a chief. **Default** is Claude Code's own pick for your plan, which on Max is Opus.
+
+Light routines run on **Haiku**.
+
+## How it works
+
+Claude Code runs each turn through the Agent SDK with its built-in tools off. The bot's own tools reach it through an in-process MCP server, so bots act only through the app's tools, with the app's approvals and workspace limits.
+
+The connection's keys never go on a command line, in the log or to another plan, and a key a gateway quotes back in an error is masked.

@@ -1,0 +1,60 @@
+---
+title: Memory and skills
+description: What bots remember about you, and the recipes any of them can follow, including the built-in Kite and Acre skills.
+---
+
+## Memory
+
+Bots save facts they learn and keep them: who you are, how you like things done, what they found out. "Remember that I'm vegetarian" works, and so does a bot noticing on its own. You'll see a line in the chat when it saves something ("Saved to memory"), and the fact itself when you click it.
+
+A bot sees its newest memories in every chat, and looks up older ones when it needs them, so a long memory doesn't slow it down.
+
+Each bot's memories are in its details, under **Memory**. **Forget** removes one. Memories are the bot's own: other bots don't see them, and they stay out of a shared [bot pack](/docs/packs) unless you tick **Include what it remembers**.
+
+A project's task bots don't keep memories: they're temporary, so what they learn goes in their report to the chief, and the chief keeps the [repo notes](/docs/projects#repo-notes).
+
+## Skills
+
+A skill is a recipe for a task, like how you file expenses or export the weekly signups. Any bot can follow any skill.
+
+- **Use one** by typing <kbd>/</kbd> in the message box and picking one of your saved skills. It goes in your message as `/Name`, and the bot loads it and follows it.
+- **Bots pick them up on their own** too: each bot sees a one-line description of every skill, and loads the full steps when a task calls for one.
+- **Bots save them.** Ask a bot to "save that as a skill" after it worked something out, and it writes one any teammate can load later.
+- **Teach one** by doing the task once while the bot watches; see [Teach a task](/docs/computer#teach-a-task).
+- **Write one yourself** in **Settings → Skills → New skill**: a name, what it's for, and the steps.
+
+Skills are shared by the whole team, and live in **Settings → Skills**, where you can edit or delete them.
+
+## Built-in skills: Kite and Acre
+
+Two skills come with the app, for tools many developers use. They show in Settings → Skills (marked **Built in**) only when the tool is installed on your Mac, so bots only hear about tools they can actually run. Bots load them when a task calls for the tool; just ask for it ("land this with Kite").
+
+### Kite
+
+Kite (`kt`) turns quick saves into polished commits. With it, a bot:
+
+- saves work as `[kite] save` commits with `kt` instead of WIP commits
+- lands its run of saves as a few clear commits with `kt land --yes` before it reports done
+- can undo the last save or land with `kt undo`
+- never runs `kt publish`, `kt pr` or `kt ship`, which push and open pull requests: the app or you do that
+- stays on its own branch, and doesn't run `kt go` (task bots already have a branch)
+
+Bots use it in repos whose history has `[kite] save` commits, or when you ask for Kite.
+
+### Acre
+
+Acre opens a branch, a remote branch or a pull request in its own Git workspace, with dependencies and build caches already in place, and gives the workspace back afterwards. A bot uses it to look at or test another branch or pull request without touching its own folder:
+
+```sh
+acre -C /path/to/repo pr:1842 -- npm test
+```
+
+For several commands in a row it acquires a workspace, works in it, and releases it once. With Acre, a bot:
+
+- never uses it for its own task's branch, or to edit files (its file tools only reach its own folder)
+- treats pull requests from forks as untrusted, and asks you before running anything from one
+- never creates a branch unless you want one, and never runs `acre setup` or `acre clean --yes`
+
+### Your own version wins
+
+A skill you save with the same name as a built-in one (say, your own "Kite") takes its place for every bot.

@@ -1,0 +1,65 @@
+---
+title: Themes
+description: Restyle the app with theme.css, using its color tokens, in light and dark.
+---
+
+`theme.css` in the [home folder](/docs/mods#the-home-folder) is plain CSS, applied after the app's own styles, so the same selector wins. Save it and the window restyles at once.
+
+The app ships an empty one with a commented example to start from.
+
+## Change the tokens, not the classes
+
+The app is built from a small set of color tokens. Change those rather than chasing class names, which can change between versions:
+
+<ColorTokens />
+
+Light values are on `:root`. Dark mode (the system's, or **Settings → General → Appearance → Dark**) uses the dark values, so a change that should hold in both needs both blocks:
+
+```css title="theme.css"
+:root {
+  --bg: #fbf7f0;
+  --bubble-user: #d9622b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17130f;
+    --bubble-user: #e07a45;
+  }
+}
+```
+
+In dark mode, sheets and menus also raise `--surface` and `--surface-strong` one step (on `[role="dialog"]` and `[role="menu"]`), so fields and hovers don't vanish into them. Override those there too:
+
+```css title="theme.css"
+@media (prefers-color-scheme: dark) {
+  [role="dialog"],
+  [role="menu"] {
+    --surface: #2a241e;
+    --surface-strong: #3a322a;
+  }
+}
+```
+
+Leave `--chat-scale` alone: **Settings → General → Text size** sets it.
+
+## Fonts
+
+```css title="theme.css"
+/* The whole app. */
+body {
+  font-family: "Avenir Next", sans-serif;
+}
+
+/* Code and other monospace text. */
+code,
+pre {
+  font-family: "JetBrains Mono", monospace;
+}
+```
+
+## When something looks wrong
+
+- A rule the browser can't read is skipped, like on any web page; the rest still applies.
+- To start without your theme, hold <kbd>⌥</kbd> Option while opening the app, or set `NGB_SAFE_MODE=1`.
+- The Modder's changes to `theme.css` are drafts until you approve them, with their diff; see [A bot's changes wait for your OK](/docs/mods#a-bots-changes-wait-for-your-ok).
