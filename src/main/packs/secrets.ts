@@ -1,4 +1,4 @@
-import { TOKEN_SHAPES } from "@/redact";
+import { placeholder, TOKEN_SHAPES } from "@/redact";
 import type { Connector } from "@/shared/types";
 
 // A pack leaves this Mac, so nothing secret may ride along. Connector fields
@@ -11,8 +11,6 @@ import type { Connector } from "@/shared/types";
 export const SECRET_ID = /^[A-Za-z0-9_.-]{1,64}$/u;
 const PLACEHOLDERS = /\{\{secret:(?<id>[A-Za-z0-9_.-]{1,64})\}\}/gu;
 const NOT_ID = /[^A-Za-z0-9_.-]+/gu;
-
-export const placeholder = (id: string) => `{{secret:${id}}}`;
 
 /** The ids of the placeholders in a value, in order. */
 export const placeholdersIn = (value: string) =>

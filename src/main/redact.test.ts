@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { forKeeping, redact } from "@/redact";
+import {
+  forKeeping,
+  maskSecrets,
+  redact,
+  rememberSecrets,
+  secretMasker,
+} from "@/redact";
 import type { ApprovalItem } from "@/shared/types";
 
 // Built from parts, so the fixtures never look like real credentials to a scanner.
@@ -69,4 +75,57 @@ test("an approval is kept exact only while the human decides", () => {
       detail: "GITHUB_TOKEN=[redacted] gh api user",
     });
   }
+});
+
+// Values a shell exports, built from parts like the fixtures above.
+const SHELL_TOKEN = ["shell", "token", "Zq81xw"].join("-");
+const DB_PASSWORD = ["pw", "Tq5r", "9k2"].join("-");
+const SECRETS = [
+  { name: "API_TOKEN", value: SHELL_TOKEN },
+  { name: "PGPASSWORD", value: DB_PASSWORD },
+];
+
+test("known secrets are masked by value, whatever is around them", () => {
+  expect(
+    maskSecrets(
+      `token ${SHELL_TOKEN}, then ${DB_PASSWORD}${SHELL_TOKEN}`,
+      SECRETS
+    )
+  ).toBe(
+    "token {{secret:API_TOKEN}}, then {{secret:PGPASSWORD}}{{secret:API_TOKEN}}"
+  );
+  // A longer value that holds a shorter one is masked whole.
+  expect(
+    maskSecrets(`${SHELL_TOKEN}-extra`, [
+      ...SECRETS,
+      { name: "LONG", value: `${SHELL_TOKEN}-extra` },
+    ])
+  ).toBe("{{secret:LONG}}");
+});
+
+test("redact masks the remembered secrets too, and their placeholders still read", () => {
+  rememberSecrets(SECRETS);
+  try {
+    expect(redact(`psql "password=${DB_PASSWORD}" -c '${SHELL_TOKEN}'`)).toBe(
+      `psql "password=[redacted]" -c '{{secret:API_TOKEN}}'`
+    );
+  } finally {
+    rememberSecrets([]);
+  }
+  expect(redact(SHELL_TOKEN)).toBe(SHELL_TOKEN);
+});
+
+test("a secret split between two pieces of output is still masked, and nothing of it shows early", () => {
+  const masker = secretMasker(SECRETS);
+  const half = SHELL_TOKEN.length / 2;
+  const shown = [
+    masker.push(`ok ${SHELL_TOKEN.slice(0, half)}`),
+    masker.push(`${SHELL_TOKEN.slice(half)} done\n`),
+  ];
+  expect(shown).toEqual(["ok ", "{{secret:API_TOKEN}} done\n"]);
+  expect(masker.held()).toBe("");
+  // Text that only looks like a secret's start is held back, then shown once it isn't one.
+  expect(masker.push("shell")).toBe("");
+  expect(masker.held()).toBe("shell");
+  expect(masker.push("y")).toBe("shelly");
 });

@@ -57,8 +57,8 @@ const IN_CONTEXT: [RegExp, string][] = [
   ],
 ];
 
-/** Masks anything that looks like a credential. */
-export function redact(text: string): string {
+/** Masks anything that looks like a credential, by its shape or by what it sits next to. */
+export function redactShapes(text: string): string {
   const shaped = TOKEN_SHAPES.reduce(
     (masked, shape) => masked.replace(shape, MASK),
     text
@@ -67,6 +67,76 @@ export function redact(text: string): string {
     (masked, [pattern, replacement]) => masked.replace(pattern, replacement),
     shaped
   );
+}
+
+/** A value known to be secret by where it came from (the human's shell exports it as GITHUB_TOKEN, say). */
+export type KnownSecret = { name: string; value: string };
+
+/** What a secret's value is shown as, the way a pack shows a connector's. */
+export const placeholder = (name: string) => `{{secret:${name}}}`;
+
+/** `text` with each secret's value swapped for its placeholder. Longer values go first, so one holding another goes whole. */
+export const maskSecrets = (text: string, secrets: readonly KnownSecret[]) =>
+  [...secrets]
+    .sort((a, b) => b.value.length - a.value.length)
+    .reduce(
+      (masked, { name, value }) => masked.replaceAll(value, placeholder(name)),
+      text
+    );
+
+/** The secrets in the environment commands run with, as last read (see shell-env.ts). */
+let known: readonly KnownSecret[] = [];
+
+/** Makes redact() mask these by value too, from now on. */
+export function rememberSecrets(secrets: readonly KnownSecret[]) {
+  known = secrets;
+}
+
+/**
+ * Masks anything that looks like a credential, and the human's known secrets
+ * by value. Those go last: a shape the rules mask first is gone already, and
+ * the rules would read a placeholder ("secret:NAME") as a name and its value.
+ */
+export const redact = (text: string) => maskSecrets(redactShapes(text), known);
+
+/** How much of the end of `text` could be the start of a secret, cut off before the rest of it came. */
+function partialSecretAtEnd(text: string, secrets: readonly KnownSecret[]) {
+  let held = 0;
+  for (const { value } of secrets) {
+    const first = value.charAt(0);
+    // From the earliest start a part of this value fits in, so the first hit is the longest.
+    for (
+      let at = text.indexOf(first, Math.max(0, text.length - value.length + 1));
+      at !== -1 && text.length - at > held;
+      at = text.indexOf(first, at + 1)
+    ) {
+      if (value.startsWith(text.slice(at))) {
+        held = text.length - at;
+        break;
+      }
+    }
+  }
+  return held;
+}
+
+/**
+ * Masks secrets in text that comes in pieces, like a command's output, so a
+ * value split between two pieces is still masked: whatever could be the start
+ * of one is held back until the next piece says whether it is.
+ */
+export function secretMasker(secrets: readonly KnownSecret[]) {
+  let held = "";
+  return {
+    /** The masked text that's settled, now that `piece` came. */
+    push(piece: string) {
+      const masked = maskSecrets(held + piece, secrets);
+      const cut = masked.length - partialSecretAtEnd(masked, secrets);
+      held = masked.slice(cut);
+      return masked.slice(0, cut);
+    },
+    /** What's held back for now: never a whole secret, so it can be shown once no more is coming. */
+    held: () => held,
+  };
 }
 
 /**
