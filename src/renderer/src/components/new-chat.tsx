@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { confirmDialog } from "@/components/dialog";
 import { importBotFromFile } from "@/components/import-bot";
+import { LookPicker } from "@/components/look-picker";
 import { BotAvatar, MarkGlyph } from "@/components/mark";
 import { TeammatePicker } from "@/components/teammate-picker";
 import {
@@ -18,17 +19,21 @@ import {
 import { api } from "@/lib/bridge";
 import { actions, useStore } from "@/lib/store";
 import { rank } from "@/lib/switcher";
+import { sameLook, suggestMark } from "@/shared/marks";
 import type { BotTemplate } from "@/shared/templates";
 import { BOT_TEMPLATES } from "@/shared/templates";
-import type { Mark, MarkColor } from "@/shared/types";
-import { MARK_COLORS, MARK_SHAPES } from "@/shared/types";
+import type { Mark } from "@/shared/types";
 
 export async function hireTemplate(template: BotTemplate) {
+  const team = useStore.getState().bots.map((bot) => bot.mark);
   const { conversation } = await api.createBot({
     name: template.name,
     role: template.role,
     instructions: template.instructions,
-    mark: template.mark,
+    // A second of the same template keeps its shape but gets a look of its own.
+    mark: team.some((mark) => sameLook(mark, template.mark))
+      ? suggestMark(team, { shape: template.mark.shape })
+      : template.mark,
     workspace: template.workspace,
   });
   actions.openModal(null);
@@ -250,55 +255,6 @@ export function NewChatModal() {
   );
 }
 
-export function CharacterPicker({
-  mark,
-  onChange,
-}: {
-  mark: Mark;
-  onChange: (mark: Mark) => void;
-}) {
-  return (
-    <div className="bg-surface rounded-2xl">
-      <div className="flex flex-wrap justify-center gap-2.5 p-3.5">
-        {(Object.keys(MARK_COLORS) as MarkColor[]).map((color) => (
-          <button
-            aria-label={color}
-            className={cx(
-              "size-6 rounded-full transition hover:scale-110",
-              // Black would vanish on a dark sheet without the marks' outline.
-              color === "black" && "mark-black",
-              mark.color === color && "ring-2 ring-offset-2 ring-offset-surface"
-            )}
-            key={color}
-            onClick={() => onChange({ ...mark, color })}
-            style={{
-              background: MARK_COLORS[color],
-              ["--tw-ring-color" as string]: MARK_COLORS[color],
-            }}
-            type="button"
-          />
-        ))}
-      </div>
-      <div className="border-line flex justify-center gap-1 border-t px-3 py-2.5">
-        {MARK_SHAPES.map((shape) => (
-          <button
-            aria-label={shape}
-            className={cx(
-              "rounded-full p-1 transition hover:bg-surface-strong",
-              mark.shape === shape && "bg-raised ring-1 ring-line"
-            )}
-            key={shape}
-            onClick={() => onChange({ ...mark, shape })}
-            type="button"
-          >
-            <MarkGlyph mark={{ ...mark, shape }} size={24} />
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export function CreateBotModal() {
   const [mark, setMark] = useState<Mark>({ color: "green", shape: "triangle" });
   const [name, setName] = useState("");
@@ -341,7 +297,7 @@ export function CreateBotModal() {
       <div className="flex justify-center pb-4">
         <MarkGlyph mark={mark} size={84} />
       </div>
-      <CharacterPicker mark={mark} onChange={setMark} />
+      <LookPicker mark={mark} onChange={setMark} />
       <Field label="Name">
         {(id) => (
           <input

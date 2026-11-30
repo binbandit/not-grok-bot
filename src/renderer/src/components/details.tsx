@@ -19,6 +19,7 @@ import {
   useBotUsage,
 } from "@/components/bot-usage";
 import { confirmDialog } from "@/components/dialog";
+import { LookPicker } from "@/components/look-picker";
 import { BotAvatar, GroupAvatar, MarkGlyph } from "@/components/mark";
 import { Slot } from "@/components/mod-ui";
 import { BotModelRows, useRoutineModels } from "@/components/models";
@@ -28,7 +29,6 @@ import { conversationTitle, exportChat } from "@/components/sidebar";
 import { TaskCard } from "@/components/task-card";
 import {
   Button,
-  cx,
   Field,
   Group,
   IconButton,
@@ -41,8 +41,7 @@ import { api } from "@/lib/bridge";
 import { atTime, describeCron } from "@/lib/format";
 import { actions, useStore } from "@/lib/store";
 import { modBot } from "@/shared/mod-views";
-import type { Bot, Conversation, MarkColor, Routine } from "@/shared/types";
-import { MARK_COLORS, MARK_SHAPES } from "@/shared/types";
+import type { Bot, Conversation, Routine } from "@/shared/types";
 
 type Page =
   | { kind: "main" }
@@ -79,8 +78,8 @@ function PanelHeader({
 }
 
 /**
- * Name, role, and the character picker: 11 colors × 8 shapes. The picker
- * opens from its row, so what a lead comes here for (instructions, model,
+ * Name, role, and the look picker (color, shape and eyes). The picker opens
+ * from its row, so what a lead comes here for (instructions, model,
  * routines) isn't under a palette.
  */
 function Identity({ bot }: { bot: Bot }) {
@@ -131,49 +130,15 @@ function Identity({ bot }: { bot: Bot }) {
         </Group>
       )}
       {picking ? (
-        <Group caption="How this bot's mark looks everywhere" title="Character">
-          <div className="grid grid-cols-6 justify-items-center gap-y-3 p-4">
-            {(Object.keys(MARK_COLORS) as MarkColor[]).map((color) => (
-              <button
-                aria-label={color}
-                className={cx(
-                  "size-7 rounded-full transition hover:scale-110",
-                  // Black would vanish on a dark sheet without the marks' outline.
-                  color === "black" && "mark-black",
-                  bot.mark.color === color &&
-                    "ring-2 ring-offset-2 ring-offset-surface"
-                )}
-                key={color}
-                onClick={() =>
-                  void api.updateBot(bot.id, { mark: { ...bot.mark, color } })
-                }
-                style={{
-                  background: MARK_COLORS[color],
-                  ["--tw-ring-color" as string]: MARK_COLORS[color],
-                }}
-                type="button"
-              />
-            ))}
-          </div>
-          <div className="border-line flex justify-between border-t px-3 py-3">
-            {MARK_SHAPES.map((shape) => (
-              <button
-                aria-label={shape}
-                className={cx(
-                  "rounded-full p-1 transition hover:bg-surface-strong",
-                  bot.mark.shape === shape && "bg-raised ring-1 ring-line"
-                )}
-                key={shape}
-                onClick={() =>
-                  void api.updateBot(bot.id, { mark: { ...bot.mark, shape } })
-                }
-                type="button"
-              >
-                <MarkGlyph mark={{ ...bot.mark, shape }} size={26} />
-              </button>
-            ))}
-          </div>
-        </Group>
+        <section className="mt-5">
+          <LookPicker
+            mark={bot.mark}
+            onChange={(mark) => void api.updateBot(bot.id, { mark })}
+          />
+          <p className="text-fg-3 mt-1.5 px-3 text-[12px]">
+            How this bot's mark looks everywhere.
+          </p>
+        </section>
       ) : null}
     </>
   );
