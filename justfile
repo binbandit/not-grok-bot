@@ -62,6 +62,10 @@ bench-tokens:
 icon:
     ./node_modules/.bin/electron scripts/render-icon.mjs resources/icon.svg resources/icon.png 1024
 
+# Draws every mark shape, color and eyes, light and dark, into PNGs in `dir`.
+marks dir:
+    bun --tsconfig-override tsconfig.marks.json scripts/mark-sheet.tsx {{ dir }}
+
 # Builds the macOS app into release/.
 package:
     bun run dist:dir

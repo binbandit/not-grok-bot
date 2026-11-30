@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": {
+    "types": ["node", "bun"]
+  },
+  // The mark sheet draws the renderer's marks from a script, so it needs the
+  // renderer's paths and the runtime's types together.
+  "include": ["scripts/mark-sheet.tsx"]
+}

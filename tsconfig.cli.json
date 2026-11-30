@@ -8,5 +8,6 @@
       "@/*": ["./src/cli/*"]
     }
   },
-  "include": ["src/cli", "src/shared", "scripts"]
+  "include": ["src/cli", "src/shared", "scripts"],
+  "exclude": ["scripts/mark-sheet.tsx"]
 }
