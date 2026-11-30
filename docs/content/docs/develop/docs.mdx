@@ -79,4 +79,4 @@ Link between pages with their URL (`/docs/projects/merging`), and to a heading w
 
 `.github/workflows/docs.yml` builds the site and deploys it to GitHub Pages at [binbandit.github.io/not-grok-bot](https://binbandit.github.io/not-grok-bot/) on every push to `main` that touches the docs or what they show: `docs/`, the screenshots, the icon, `ngb.d.ts` or the app's styles. The site lives under `/not-grok-bot`, so it's built with that base path, locally too.
 
-The docs package is left out of the app's lint, typecheck and tests. `bun run typecheck` in `docs/` checks its code, and the build checks every page.
+The docs package is left out of the app's lint, typecheck and tests, and has its own, with the same rules: in `docs/`, `bun run check` (and `bun run fix`) lints and formats with the app's Biome config, `bun run typecheck` checks its code, and the build checks every page. The workflow runs all three.

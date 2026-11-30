@@ -6,8 +6,13 @@ export function baseOptions(): BaseLayoutProps {
     nav: {
       title: (
         <>
-          {/* biome-ignore lint/performance/noImgElement: a static export has no image optimizer. */}
-          <img alt="" className="size-6" height={24} src={asset("logo.svg")} width={24} />
+          <img
+            alt=""
+            className="size-6"
+            height={24}
+            src={asset("logo.svg")}
+            width={24}
+          />
           <span className="font-semibold">{appName}</span>
         </>
       ),

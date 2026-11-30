@@ -1,0 +1,40 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  // The app's rules (../biome.jsonc), for the docs package on its own.
+  "root": true,
+  "extends": ["ultracite/biome/core", "ultracite/biome/react"],
+  "files": {
+    "includes": ["!.next", "!out", "!public", "!generated", "!.source"]
+  },
+  "linter": {
+    "rules": {
+      "style": {
+        "useConsistentTypeDefinitions": {
+          "level": "error",
+          "options": { "style": "type" }
+        },
+        "noNestedTernary": "off",
+        // Index loops are the clearest way to walk strings and arrays by position.
+        "noIncrementDecrement": "off",
+        // Exhaustive switches over unions are checked by TypeScript; a default hides misses.
+        "useDefaultSwitchClause": "off",
+        "useFilenamingConvention": {
+          "level": "error",
+          "options": { "filenameCases": ["kebab-case"] }
+        }
+      },
+      "complexity": {
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": { "maxAllowedComplexity": 30 }
+        },
+        "noVoid": "off"
+      },
+      "performance": {
+        "noNamespaceImport": "off",
+        // Inline handlers are idiomatic React; memoize where profiling says so.
+        "noJsxPropsBind": "off"
+      }
+    }
+  }
+}

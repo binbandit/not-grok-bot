@@ -9,7 +9,8 @@ const repo = join(process.cwd(), "..");
 const read = (path: string) => readFileSync(join(repo, path), "utf8");
 
 const ROOT_BLOCK = /:root\s*\{(?<body>[^}]*)\}/u;
-const DARK_ROOT_BLOCK = /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{(?<body>[^}]*)\}/u;
+const DARK_ROOT_BLOCK =
+  /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{(?<body>[^}]*)\}/u;
 const DECLARATION = /(?<name>--[\w-]+)\s*:\s*(?<value>[^;]+);/gu;
 const ROLES_BLOCK = /CSS_VARIABLE_ROLES[^{]*\{(?<body>[\s\S]*?)\n\};/u;
 const ROLE = /"(?<name>--[\w-]+)":\s*"(?<role>[^"]*)"/gu;
@@ -28,15 +29,21 @@ function tokens() {
   const light = declarations(ROOT_BLOCK.exec(css)?.groups?.body);
   const dark = declarations(DARK_ROOT_BLOCK.exec(css)?.groups?.body);
   const roles = new Map(
-    [...(ROLES_BLOCK.exec(guide)?.groups?.body ?? "").matchAll(ROLE)].map((match) => [
-      match.groups?.name ?? "",
-      match.groups?.role ?? "",
-    ])
+    [...(ROLES_BLOCK.exec(guide)?.groups?.body ?? "").matchAll(ROLE)].map(
+      (match) => [match.groups?.name ?? "", match.groups?.role ?? ""]
+    )
   );
   if (light.size === 0 || roles.size === 0) {
-    throw new Error("Couldn't read the app's color tokens from styles.css and guide.ts. Did their shape change?");
+    throw new Error(
+      "Couldn't read the app's color tokens from styles.css and guide.ts. Did their shape change?"
+    );
   }
-  return [...light].map(([name, value]) => ({ name, light: value, dark: dark.get(name), role: roles.get(name) }));
+  return [...light].map(([name, value]) => ({
+    name,
+    light: value,
+    dark: dark.get(name),
+    role: roles.get(name),
+  }));
 }
 
 /** A color value with a small square of it; anything else (a shadow, a number) as plain code. */

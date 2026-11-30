@@ -1,4 +1,12 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 // The site shows the repo's own files rather than copies kept in docs/: the
@@ -21,16 +29,24 @@ mkdirSync(screens, { recursive: true });
 mkdirSync(generated, { recursive: true });
 
 // The mods API reference page includes it whole (content/docs/mods/reference.mdx).
-copyFileSync(join(repo, "src", "shared", "ngb.d.ts"), join(generated, "ngb.d.ts"));
+copyFileSync(
+  join(repo, "src", "shared", "ngb.d.ts"),
+  join(generated, "ngb.d.ts")
+);
 
 copyFileSync(join(repo, "resources", "icon.png"), join(publicDir, "icon.png"));
 
 // The icon's artwork sits inside a 1024 canvas with room for its shadow.
 // Cropped to the rounded square, it reads at logo size next to the site name.
 const icon = readFileSync(join(repo, "resources", "icon.svg"), "utf8");
-writeFileSync(join(publicDir, "logo.svg"), icon.replace(/viewBox="[^"]*"/u, 'viewBox="88 88 848 860"'));
+writeFileSync(
+  join(publicDir, "logo.svg"),
+  icon.replace(/viewBox="[^"]*"/u, 'viewBox="88 88 848 860"')
+);
 
-const shots = existsSync(assets) ? readdirSync(assets).filter((name) => name.endsWith(".png")) : [];
+const shots = existsSync(assets)
+  ? readdirSync(assets).filter((name) => name.endsWith(".png"))
+  : [];
 for (const name of shots) {
   copyFileSync(join(assets, name), join(screens, name));
 }

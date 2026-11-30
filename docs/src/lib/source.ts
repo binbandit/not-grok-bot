@@ -18,9 +18,13 @@ export const source = loader({
   source: docs.toFumadocsSource(),
 });
 
+/** A page's Markdown or a text file, which live under /llms.mdx. */
+const MARKDOWN_URL = /^\/.*\.(?:md|txt)$/u;
+
 export const docsLlms = llms(source, {
   renderPage: async (page) =>
     `# ${page.data.title} (${page.url})\n\n${await page.data.getText("processed")}`,
   // Pages link to their Markdown under /llms.mdx.
-  renderUrl: (item) => (/^\/.*\.(md|txt)$/u.test(item.url) ? `/llms.mdx${item.url}` : item.url),
+  renderUrl: (item) =>
+    MARKDOWN_URL.test(item.url) ? `/llms.mdx${item.url}` : item.url,
 });

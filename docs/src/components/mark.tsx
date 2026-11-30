@@ -39,11 +39,22 @@ type ShapeDef = {
 };
 
 const rounded = (points: string, fill: string, radius: number) => (
-  <polygon fill={fill} points={points} stroke={fill} strokeLinejoin="round" strokeWidth={radius} />
+  <polygon
+    fill={fill}
+    points={points}
+    stroke={fill}
+    strokeLinejoin="round"
+    strokeWidth={radius}
+  />
 );
 
 /** A star's corners: `tips` points at `outer`, dips at `inner`, the first tip straight up. */
-const starPoints = (tips: number, outer: number, inner: number, center: { x: number; y: number }) =>
+const starPoints = (
+  tips: number,
+  outer: number,
+  inner: number,
+  center: { x: number; y: number }
+) =>
   Array.from({ length: tips * 2 }, (_, i) => {
     const radius = i % 2 === 0 ? outer : inner;
     const angle = (Math.PI * i) / tips - Math.PI / 2;
@@ -57,25 +68,57 @@ const BURST = starPoints(10, 43, 34, { x: 50, y: 50 });
 const petals = (count: number, distance: number, radius: number) =>
   Array.from({ length: count }, (_, i) => {
     const angle = (2 * Math.PI * i) / count - Math.PI / 2;
-    return { x: 50 + distance * Math.cos(angle), y: 50 + distance * Math.sin(angle) };
+    return {
+      x: 50 + distance * Math.cos(angle),
+      y: 50 + distance * Math.sin(angle),
+    };
   }).map(({ x, y }) => <circle cx={x} cy={y} key={`${x},${y}`} r={radius} />);
 
 /** In the look picker's order. */
 const SHAPES = {
-  circle: { body: (fill) => <circle cx="50" cy="50" fill={fill} r="45" />, eyes: { y: 46 } },
-  blob: {
-    body: (fill) => <path d="M53 6c25 1 42 19 41 45-1 27-21 44-47 43C22 93 5 75 6 49 7 24 27 5 53 6Z" fill={fill} />,
+  circle: {
+    body: (fill) => <circle cx="50" cy="50" fill={fill} r="45" />,
     eyes: { y: 46 },
   },
-  square: { body: (fill) => <rect fill={fill} height="86" rx="27" width="86" x="7" y="7" />, eyes: { y: 47 } },
-  pill: { body: (fill) => <rect fill={fill} height="54" rx="27" width="94" x="3" y="23" />, eyes: { y: 50, gap: 20 } },
+  blob: {
+    body: (fill) => (
+      <path
+        d="M53 6c25 1 42 19 41 45-1 27-21 44-47 43C22 93 5 75 6 49 7 24 27 5 53 6Z"
+        fill={fill}
+      />
+    ),
+    eyes: { y: 46 },
+  },
+  square: {
+    body: (fill) => (
+      <rect fill={fill} height="86" rx="27" width="86" x="7" y="7" />
+    ),
+    eyes: { y: 47 },
+  },
+  pill: {
+    body: (fill) => (
+      <rect fill={fill} height="54" rx="27" width="94" x="3" y="23" />
+    ),
+    eyes: { y: 50, gap: 20 },
+  },
   capsule: {
-    body: (fill) => <rect fill={fill} height="90" rx="27" width="58" x="21" y="5" />,
+    body: (fill) => (
+      <rect fill={fill} height="90" rx="27" width="58" x="21" y="5" />
+    ),
     eyes: { y: 40, gap: 16 },
   },
-  triangle: { body: (fill) => rounded("50,16 88,82 12,82", fill, 16), eyes: { y: 60 } },
-  diamond: { body: (fill) => rounded("50,12 88,50 50,88 12,50", fill, 14), eyes: { y: 50, gap: 16 } },
-  hexagon: { body: (fill) => rounded("50,10 86,31 86,69 50,90 14,69 14,31", fill, 10), eyes: { y: 49 } },
+  triangle: {
+    body: (fill) => rounded("50,16 88,82 12,82", fill, 16),
+    eyes: { y: 60 },
+  },
+  diamond: {
+    body: (fill) => rounded("50,12 88,50 50,88 12,50", fill, 14),
+    eyes: { y: 50, gap: 16 },
+  },
+  hexagon: {
+    body: (fill) => rounded("50,10 86,31 86,69 50,90 14,69 14,31", fill, 10),
+    eyes: { y: 49 },
+  },
   cloud: {
     body: (fill) => (
       <g fill={fill}>
@@ -88,7 +131,12 @@ const SHAPES = {
     eyes: { y: 54 },
   },
   drop: {
-    body: (fill) => <path d="M50 5C57 20 86 40 86 63c0 19-16 32-36 32S14 82 14 63C14 40 43 20 50 5Z" fill={fill} />,
+    body: (fill) => (
+      <path
+        d="M50 5C57 20 86 40 86 63c0 19-16 32-36 32S14 82 14 63C14 40 43 20 50 5Z"
+        fill={fill}
+      />
+    ),
     eyes: { y: 64 },
   },
   heart: {
@@ -115,7 +163,12 @@ const SHAPES = {
   },
   burst: { body: (fill) => rounded(BURST, fill, 10), eyes: { y: 49 } },
   mochi: {
-    body: (fill) => <path d="M6 72C6 42 25 18 50 18s44 24 44 54c0 10-7 16-16 16H22C13 88 6 82 6 72Z" fill={fill} />,
+    body: (fill) => (
+      <path
+        d="M6 72C6 42 25 18 50 18s44 24 44 54c0 10-7 16-16 16H22C13 88 6 82 6 72Z"
+        fill={fill}
+      />
+    ),
     eyes: { y: 58 },
   },
   bear: {
@@ -148,13 +201,24 @@ const pair =
   );
 
 const slant = (x: number, y: number) => (
-  <rect height="17" rx="4" transform={`rotate(14 ${x} ${y})`} width="8" x={x - 4} y={y - 8.5} />
+  <rect
+    height="17"
+    rx="4"
+    transform={`rotate(14 ${x} ${y})`}
+    width="8"
+    x={x - 4}
+    y={y - 8.5}
+  />
 );
 
 /** A closed eye: bowed up it smiles, bowed down it dozes. */
 const arc = (x: number, y: number, bow: "up" | "down") => (
   <path
-    d={bow === "up" ? `M${x - 6} ${y + 2}a6.5 6.5 0 0 1 12 0` : `M${x - 6} ${y - 2}a6.5 6.5 0 0 0 12 0`}
+    d={
+      bow === "up"
+        ? `M${x - 6} ${y + 2}a6.5 6.5 0 0 1 12 0`
+        : `M${x - 6} ${y - 2}a6.5 6.5 0 0 0 12 0`
+    }
     fill="none"
     stroke={EYE}
     strokeLinecap="round"
@@ -176,7 +240,10 @@ const sparkle = (x: number, y: number) => {
 /** In the look picker's order, with the names it shows. */
 const EYES = {
   slanted: { name: "Slanted eyes", draw: pair(slant) },
-  dots: { name: "Round eyes", draw: pair((x, y) => <circle cx={x} cy={y} r="6.2" />, 1) },
+  dots: {
+    name: "Round eyes",
+    draw: pair((x, y) => <circle cx={x} cy={y} r="6.2" />, 1),
+  },
   wide: {
     name: "Wide eyes",
     draw: pair(
@@ -189,7 +256,10 @@ const EYES = {
       2
     ),
   },
-  glance: { name: "Side glance", draw: pair((x, y) => <ellipse cx={x - 6} cy={y - 1} rx="5" ry="7" />) },
+  glance: {
+    name: "Side glance",
+    draw: pair((x, y) => <ellipse cx={x - 6} cy={y - 1} rx="5" ry="7" />),
+  },
   happy: { name: "Happy eyes", draw: pair((x, y) => arc(x, y, "up"), 1) },
   sleepy: { name: "Sleepy eyes", draw: pair((x, y) => arc(x, y, "down"), 1) },
   wink: {
@@ -202,14 +272,25 @@ const EYES = {
     ),
   },
   sparkle: { name: "Sparkly eyes", draw: pair(sparkle, 3) },
-} satisfies Record<string, { name: string; draw: (spot: EyeSpot) => ReactNode }>;
+} satisfies Record<
+  string,
+  { name: string; draw: (spot: EyeSpot) => ReactNode }
+>;
 
 export type MarkEyes = keyof typeof EYES;
 
 /** Unset eyes are the slanted ones every mark started with. */
 export type Mark = { color: MarkColor; shape: MarkShape; eyes?: MarkEyes };
 
-export function MarkGlyph({ mark, size = 40, className }: { mark: Mark; size?: number; className?: string }) {
+export function MarkGlyph({
+  mark,
+  size = 40,
+  className,
+}: {
+  mark: Mark;
+  size?: number;
+  className?: string;
+}) {
   const shape: ShapeDef = SHAPES[mark.shape];
   const fill = MARK_COLORS[mark.color];
   return (
@@ -223,32 +304,49 @@ export function MarkGlyph({ mark, size = 40, className }: { mark: Mark; size?: n
       width={size}
     >
       {shape.body(fill)}
-      <g fill={EYE}>{EYES[mark.eyes ?? "slanted"].draw({ y: shape.eyes.y, gap: shape.eyes.gap ?? 17, fill })}</g>
+      <g fill={EYE}>
+        {EYES[mark.eyes ?? "slanted"].draw({
+          y: shape.eyes.y,
+          gap: shape.eyes.gap ?? 17,
+          fill,
+        })}
+      </g>
     </svg>
   );
 }
 
-const named = (name: string) => `${name[0]?.toUpperCase() ?? ""}${name.slice(1)}`;
+const named = (name: string) =>
+  `${name[0]?.toUpperCase() ?? ""}${name.slice(1)}`;
 
 /** Every shape, color or eye style, labeled, on one bot's look: for the page about marks. */
 export function MarkRow({ show }: { show: "shapes" | "colors" | "eyes" }) {
   const base: Mark = { color: "blue", shape: "blob" };
   const looks: { key: string; label: string; mark: Mark }[] =
     show === "shapes"
-      ? (Object.keys(SHAPES) as MarkShape[]).map((shape) => ({ key: shape, label: named(shape), mark: { ...base, shape } }))
+      ? (Object.keys(SHAPES) as MarkShape[]).map((shape) => ({
+          key: shape,
+          label: named(shape),
+          mark: { ...base, shape },
+        }))
       : show === "colors"
         ? (Object.keys(MARK_COLORS) as MarkColor[]).map((color) => ({
             key: color,
             label: named(color),
             mark: { ...base, color },
           }))
-        : (Object.keys(EYES) as MarkEyes[]).map((eyes) => ({ key: eyes, label: EYES[eyes].name, mark: { ...base, eyes } }));
+        : (Object.keys(EYES) as MarkEyes[]).map((eyes) => ({
+            key: eyes,
+            label: EYES[eyes].name,
+            mark: { ...base, eyes },
+          }));
   return (
     <div className="not-prose my-6 grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-x-2 gap-y-4">
       {looks.map(({ key, label, mark }) => (
         <figure className="flex flex-col items-center gap-1.5" key={key}>
           <MarkGlyph mark={mark} size={show === "colors" ? 36 : 44} />
-          <figcaption className="text-fd-muted-foreground text-center text-xs">{label}</figcaption>
+          <figcaption className="text-fd-muted-foreground text-center text-xs">
+            {label}
+          </figcaption>
         </figure>
       ))}
     </div>

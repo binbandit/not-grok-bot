@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { asset } from "@/lib/shared";
 
@@ -12,7 +12,22 @@ const SCREENS = join(process.cwd(), "public", "screens");
 
 const exists = (file: string) => existsSync(join(SCREENS, file));
 
-export function Screenshot({ name, alt, caption }: { name: string; alt: string; caption?: string }) {
+/** A PNG's size in pixels, from its header, so the page saves the picture's room before it loads. */
+function pngSize(file: string) {
+  const header = Buffer.alloc(24);
+  readSync(openSync(join(SCREENS, file), "r"), header, 0, 24, 0);
+  return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
+}
+
+export function Screenshot({
+  name,
+  alt,
+  caption,
+}: {
+  name: string;
+  alt: string;
+  caption?: string;
+}) {
   const light = `${name}-light.png`;
   const dark = `${name}-dark.png`;
   const hasLight = exists(light);
@@ -20,16 +35,20 @@ export function Screenshot({ name, alt, caption }: { name: string; alt: string; 
   if (!(hasLight || hasDark)) {
     return null;
   }
-  const image = (file: string, className: string) => (
-    // biome-ignore lint/performance/noImgElement: a static export has no image optimizer.
-    <img
-      alt={alt}
-      className={`w-full ${className}`}
-      decoding="async"
-      loading="lazy"
-      src={asset(`screens/${file}`)}
-    />
-  );
+  const image = (file: string, className: string) => {
+    const { width, height } = pngSize(file);
+    return (
+      <img
+        alt={alt}
+        className={`h-auto w-full ${className}`}
+        decoding="async"
+        height={height}
+        loading="lazy"
+        src={asset(`screens/${file}`)}
+        width={width}
+      />
+    );
+  };
   return (
     <figure className="not-prose my-6">
       {hasLight && hasDark ? (
@@ -40,7 +59,11 @@ export function Screenshot({ name, alt, caption }: { name: string; alt: string; 
       ) : (
         image(hasLight ? light : dark, "")
       )}
-      {caption ? <figcaption className="text-fd-muted-foreground mt-2 text-center text-sm">{caption}</figcaption> : null}
+      {caption ? (
+        <figcaption className="text-fd-muted-foreground mt-2 text-center text-sm">
+          {caption}
+        </figcaption>
+      ) : null}
     </figure>
   );
 }

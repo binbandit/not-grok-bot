@@ -6,13 +6,62 @@ import { Screenshot } from "@/components/screenshot";
 import { repoUrl } from "@/lib/shared";
 
 // The marks drifting around the title, as on the app's welcome screen.
-const FLOATING: { mark: Mark; size: number; left: number; top: number; tilt: number; delay: number }[] = [
-  { mark: { color: "orange", shape: "drop" }, size: 64, left: 8, top: 18, tilt: -8, delay: 0 },
-  { mark: { color: "purple", shape: "blob" }, size: 52, left: 84, top: 12, tilt: 6, delay: 1.2 },
-  { mark: { color: "teal", shape: "circle" }, size: 44, left: 14, top: 70, tilt: 10, delay: 0.6 },
-  { mark: { color: "pink", shape: "square" }, size: 40, left: 80, top: 64, tilt: -6, delay: 1.8 },
-  { mark: { color: "amber", shape: "hexagon" }, size: 34, left: 92, top: 38, tilt: 4, delay: 0.9 },
-  { mark: { color: "blue", shape: "pill" }, size: 46, left: 2, top: 44, tilt: -4, delay: 1.5 },
+const FLOATING: {
+  mark: Mark;
+  size: number;
+  left: number;
+  top: number;
+  tilt: number;
+  delay: number;
+}[] = [
+  {
+    mark: { color: "orange", shape: "drop" },
+    size: 64,
+    left: 8,
+    top: 18,
+    tilt: -8,
+    delay: 0,
+  },
+  {
+    mark: { color: "purple", shape: "blob" },
+    size: 52,
+    left: 84,
+    top: 12,
+    tilt: 6,
+    delay: 1.2,
+  },
+  {
+    mark: { color: "teal", shape: "circle" },
+    size: 44,
+    left: 14,
+    top: 70,
+    tilt: 10,
+    delay: 0.6,
+  },
+  {
+    mark: { color: "pink", shape: "square" },
+    size: 40,
+    left: 80,
+    top: 64,
+    tilt: -6,
+    delay: 1.8,
+  },
+  {
+    mark: { color: "amber", shape: "hexagon" },
+    size: 34,
+    left: 92,
+    top: 38,
+    tilt: 4,
+    delay: 0.9,
+  },
+  {
+    mark: { color: "blue", shape: "pill" },
+    size: 46,
+    left: 2,
+    top: 44,
+    tilt: -4,
+    delay: 1.5,
+  },
 ];
 
 const SECTIONS = [
@@ -59,13 +108,17 @@ export default function HomePage() {
             <MarkGlyph mark={mark} size={size} />
           </span>
         ))}
-        <h1 className="text-5xl font-semibold tracking-[-0.03em] sm:text-6xl">Not Grok Bot</h1>
+        <h1 className="text-5xl font-semibold tracking-[-0.03em] sm:text-6xl">
+          Not Grok Bot
+        </h1>
         <p className="text-fd-muted-foreground mt-4 max-w-xl text-lg text-balance">
-          AI teammates you message like coworkers. Each one has a job, a computer of its own, memory and routines,
-          and anything risky waits for your OK.
+          AI teammates you message like coworkers. Each one has a job, a
+          computer of its own, memory and routines, and anything risky waits for
+          your OK.
         </p>
         <p className="text-fg-3 mt-2 max-w-xl text-sm text-balance">
-          On your Claude, ChatGPT or GitHub Copilot plan, or any AI gateway. A Mac app, and your data stays on it.
+          On your Claude, ChatGPT or GitHub Copilot plan, or any AI gateway. A
+          Mac app, and your data stays on it.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Link
@@ -84,7 +137,10 @@ export default function HomePage() {
       </section>
 
       <section className="mx-auto w-full max-w-5xl px-6">
-        <Screenshot alt="Not Grok Bot: a chat with a bot, the sidebar of chats on the left" name="hero" />
+        <Screenshot
+          alt="A project chief's morning standup, with the team and its repos in the sidebar"
+          name="hero"
+        />
       </section>
 
       <section className="mx-auto grid w-full max-w-5xl gap-3 px-6 pt-6 pb-24 sm:grid-cols-2">
@@ -95,7 +151,9 @@ export default function HomePage() {
             key={section.title}
           >
             <h2 className="font-semibold">{section.title}</h2>
-            <p className="text-fd-muted-foreground mt-1 text-sm">{section.body}</p>
+            <p className="text-fd-muted-foreground mt-1 text-sm">
+              {section.body}
+            </p>
           </Link>
         ))}
       </section>

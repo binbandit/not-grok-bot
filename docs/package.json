@@ -6,8 +6,10 @@
   "type": "module",
   "scripts": {
     "assets": "bun scripts/copy-assets.ts",
-    "dev": "bun run assets && next dev",
     "build": "bun run assets && next build",
+    "check": "ultracite check",
+    "dev": "bun run assets && next dev",
+    "fix": "ultracite fix",
     "preview": "bun scripts/preview.ts",
     "typecheck": "next typegen && tsc --noEmit"
   },
@@ -21,6 +23,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@tailwindcss/postcss": "4.3.5",
     "@types/bun": "1.4.5",
     "@types/mdx": "2.0.14",
@@ -29,6 +32,7 @@
     "@types/react-dom": "19.3.0",
     "postcss": "8.5.34",
     "tailwindcss": "4.3.5",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "ultracite": "8.3.1"
   }
 }

@@ -1,1 +1,4 @@
-{ "title": "Projects", "pages": ["task-bots", "merging", "digests", "commands", "teammates"] }
+{
+  "title": "Projects",
+  "pages": ["task-bots", "merging", "digests", "commands", "teammates"]
+}

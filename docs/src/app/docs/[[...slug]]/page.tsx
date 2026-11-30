@@ -28,7 +28,9 @@ export default async function Page({ params }: Props) {
   return (
     <DocsPage full={page.data.full} toc={page.data.toc}>
       <DocsTitle>{page.data.title}</DocsTitle>
-      <DocsDescription className="mb-0">{page.data.description}</DocsDescription>
+      <DocsDescription className="mb-0">
+        {page.data.description}
+      </DocsDescription>
       <div className="flex flex-row items-center gap-2 border-b pb-6">
         <MarkdownCopyButton markdownUrl={markdownUrl} />
         <ViewOptionsPopover
@@ -37,7 +39,9 @@ export default async function Page({ params }: Props) {
         />
       </div>
       <DocsBody>
-        <MDX components={getMDXComponents({ a: createRelativeLink(source, page) })} />
+        <MDX
+          components={getMDXComponents({ a: createRelativeLink(source, page) })}
+        />
       </DocsBody>
     </DocsPage>
   );

@@ -3,5 +3,7 @@ import { docsLlms } from "@/lib/source";
 export const revalidate = false;
 
 export async function GET() {
-  return (await docsLlms.serve("/llms.txt")) ?? new Response(null, { status: 404 });
+  return (
+    (await docsLlms.serve("/llms.txt")) ?? new Response(null, { status: 404 })
+  );
 }
