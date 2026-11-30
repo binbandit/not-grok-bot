@@ -16,7 +16,7 @@ Not Grok Bot is a macOS app you build from its source. It takes a few minutes th
   - [GitHub Copilot CLI](https://github.com/features/copilot/cli) (`brew install copilot-cli`), for a Copilot plan
   - or the address and key of an AI gateway, such as OpenAI, OpenRouter or a local Ollama
 
-For [projects](/docs/projects) you also want `git`, and the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`) for pull requests. The app borrows your login shell's `PATH`, so tools you installed with Homebrew or a version manager work even when it's opened from the Finder.
+For [projects](/docs/projects) you also want `git`, and the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`) for pull requests. The app uses your login shell's environment, so tools you installed with Homebrew or a version manager work even when it's opened from the Finder, and `git` and `gh` see your settings and tokens.
 
 ## Install
 

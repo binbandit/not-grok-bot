@@ -45,6 +45,7 @@ Separately, the **home folder**, `~/.config/not-grok-bot`, is where you [change 
 - **The gateway key** is encrypted with your macOS keychain (Electron's `safeStorage`). It only ever goes to the gateway it was saved for.
 - **Plans' sign-ins** stay with Claude Code, and in the Codex and Copilot homes above. Their keys never go on a command line, in the log or to another plan.
 - **Credentials in commands** a bot asked to run are masked in the chat once the approval is answered, and in bots' history, exports and `ngb chat` even while it waits.
+- **Your shell's secrets** reach bots' commands, which run with your login shell's environment, but not what bots see: in what a command prints they show as `{{secret:NAME}}`; see [Approvals](/docs/approvals#your-shells-environment).
 - **Shared bots** carry no secrets; see [Bot packs](/docs/packs#no-secrets-travel).
 
 ## Export a chat

@@ -49,7 +49,7 @@ The plan resets when the message says. Meanwhile, **Use another plan** opens Set
 
 ## Tools aren't found
 
-The app borrows your login shell's `PATH`, so tools from Homebrew or a version manager work even when it's opened from the Finder. If you just installed something or changed your shell setup, quit and reopen the app so it reads the new `PATH`.
+The app uses your login shell's environment, `PATH` included, so tools from Homebrew or a version manager work even when it's opened from the Finder. It reads your shell again once it's a few minutes old, so a change to your shell setup reaches bots' commands soon. If a tool in a new folder still isn't found, quit and reopen the app.
 
 - **Claude Code, Codex or Copilot CLI "isn't installed".** Install it (Settings → Models says how), then check again.
 - **Pull requests don't open.** Projects need the [GitHub CLI](https://cli.github.com) signed in: `gh auth login`.

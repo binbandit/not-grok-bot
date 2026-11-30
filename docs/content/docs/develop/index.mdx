@@ -52,7 +52,8 @@ See [Tests and the gate](/docs/develop/testing) and [Benches and the token budge
 | `NGB_HOME` | Uses another home folder instead of `~/.config/not-grok-bot` (theme, mods, `AGENTS.md`). |
 | `NGB_SAFE_MODE=1` | Starts without any mods or `theme.css`, like holding Option. `0` keeps them even with Option held. |
 | `NGB_BACKGROUND=1` | Runs without taking over the Mac: a see-through, click-through window, no Dock icon, no notifications, and no Finder, browser, Terminal or file dialogs. The tests use it; see [Invisible test windows](/docs/develop/testing#invisible-test-windows). |
-| `NGB_KEEP_PATH=1` | Keeps the `PATH` the app was launched with instead of the login shell's, so the tests' fakes stay first. |
+| `NGB_KEEP_PATH=1` | Keeps the `PATH` the app was launched with instead of the login shell's, so the tests' fakes stay first, and never reads the login shell at all. |
+| `NGB_LOGIN_SHELL` | A stand-in login shell, read in place of yours even with `NGB_KEEP_PATH`. The e2e test of the shell environment sets it. |
 
 A throwaway team for trying something out:
 

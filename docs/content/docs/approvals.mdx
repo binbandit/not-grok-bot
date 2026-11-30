@@ -49,6 +49,7 @@ Some commands can't be generalized at all, so **Always allow** isn't offered and
 - programs that run other programs or reach the network: `sudo`, `env`, `xargs`, `find`, `npx`, `bunx`, `curl`, `wget`, `ssh`, `rsync`, `open`
 - subcommands that run whatever their arguments say, like `npm exec`, `bun x`, `uv run`, `docker run`, `git config`, `git rebase`, `gh api` and `gh auth`
 - a path to a program (`./build.sh`), which a bot could rewrite after you allowed it
+- commands that print the environment: `env`, `printenv`, `set`, `export`, `declare -x`, `ps eww`. No rule covers these, not even one you saved before for `ps`.
 
 ### Rules are per project
 
@@ -66,3 +67,11 @@ A rule covers the bots it was saved for: one project's bots, or bots outside pro
 A project has its own command setting too, with a middle ground that runs the repo's own tests, builds and lints without asking; see [Commands in a project](/docs/projects/commands). An approval from a project's bot also offers **Allow all commands in &lt;repo&gt;**.
 
 Commands always run on your Mac, as you. Credentials in a command are masked in the chat once the approval is answered, and in bots' history, exports and `ngb chat` even while it waits.
+
+## Your shell's environment
+
+Commands get the environment your login shell sets up (zsh, bash or fish, the way a new terminal tab has it): your `PATH`, your tokens, your settings. So `gh`, `npm` and the rest work for a bot the way they work for you. The app reads it in the background when it opens, and again once it's a few minutes old.
+
+Commands still run in zsh, whatever your own shell is. The rules above read a command the way zsh does, and another shell can read the same text differently. Only the environment comes from your shell.
+
+Secrets in that environment stay out of what bots see. A value whose name says it's one (`GITHUB_TOKEN`, `OPENAI_API_KEY`, `PGPASSWORD`) or that looks like one (a URL with a password) shows as `{{secret:GITHUB_TOKEN}}` in what a command prints. The command itself gets the real value, but the model, the chat, the computer's terminal, logs and exports only ever see the placeholder.
