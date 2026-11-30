@@ -58,6 +58,11 @@ bench:
 bench-tokens:
     bun run bench:tokens
 
+# Builds, then retakes the README's screenshots into .github/assets/ (pass -g hero for one). Not part of the gate.
+screenshots *args:
+    bun run build
+    bunx playwright test -c playwright.screenshots.config.ts {{ args }}
+
 # Renders resources/icon.svg into the app icon, resources/icon.png.
 icon:
     ./node_modules/.bin/electron scripts/render-icon.mjs resources/icon.svg resources/icon.png 1024
