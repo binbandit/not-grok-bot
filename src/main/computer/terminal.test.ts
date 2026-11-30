@@ -49,3 +49,13 @@ test("a command asked for after Stop never starts", async () => {
   expect(existsSync(join(folder, "started"))).toBe(false);
   expect(seen).toEqual([]);
 });
+
+test("color codes are left out of what a command prints", async () => {
+  // What `bun test` prints when the environment asks for color (FORCE_COLOR).
+  const result = await terminal.run(
+    "bot",
+    String.raw`printf '\033[0m\033[1mbun test \033[0m\033[2m(v1.4.5)\033[0m\n\033[32m2 pass\033[0m\n\033]0;title\007done'`,
+    options
+  );
+  expect(result.output).toBe("bun test (v1.4.5)\n2 pass\ndone");
+});

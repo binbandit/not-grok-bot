@@ -8,6 +8,15 @@ import type { TerminalEntry } from "@/shared/types";
 const LOG_SIZE = 200;
 const OUTPUT_LIMIT = 40_000;
 
+/**
+ * Terminal escape codes: colors, cursor moves, window titles. Tools print them
+ * when they think someone's watching or the environment asks (FORCE_COLOR).
+ * The computer view shows plain text, and a model would only pay for them.
+ */
+const ESCAPE_CODES =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: every escape code starts with the ESC control character.
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/gu;
+
 const shell = (): [string, string[]] =>
   process.platform === "win32"
     ? ["cmd.exe", ["/d", "/s", "/c"]]
@@ -81,9 +90,10 @@ export function createTerminal(onEntry: (entry: TerminalEntry) => void) {
 
       // Output keeps streaming into the log after the command returns (a dev server started with &).
       const append = (chunk: Buffer) => {
-        entry.output = (entry.output + chunk.toString("utf8")).slice(
-          -OUTPUT_LIMIT
-        );
+        // Cleaned as a whole, so a code split across two chunks still goes.
+        entry.output = (entry.output + chunk.toString("utf8"))
+          .replace(ESCAPE_CODES, "")
+          .slice(-OUTPUT_LIMIT);
         // Stream output to the view, but no faster than ~10 updates a second.
         if (Date.now() - lastFlush > 100) {
           lastFlush = Date.now();
