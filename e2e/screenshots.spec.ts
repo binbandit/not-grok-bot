@@ -61,6 +61,20 @@ function call<K extends keyof Api>(
 const say = (page: Page, conversationId: string, text: string) =>
   call(page, "send", conversationId, { text, attachments: [] });
 
+/**
+ * Waits for a bot's finished reply in a chat that includes `text`, so it
+ * lands before the clock moves on.
+ */
+const replied = (page: Page, conversationId: string, text: string) =>
+  expect
+    .poll(async () =>
+      (await call(page, "listItems", conversationId)).some(
+        (item) =>
+          item.kind === "bot" && !item.streaming && item.text.includes(text)
+      )
+    )
+    .toBe(true);
+
 /** Waits until the app's state passes `check`. */
 const until = (page: Page, check: (snapshot: Snapshot) => boolean) =>
   expect
@@ -380,6 +394,7 @@ async function hireTeam(stage: Stage) {
     chiefOfStaff,
     "Help me plan launch week. I want my mornings free for reviews."
   );
+  await replied(page, chiefOfStaff, "Here's a shape for it");
 
   await setClock(app, at(1, 14, 5));
   const researcher = await call(page, "createBot", {
@@ -398,6 +413,7 @@ async function hireTeam(stage: Stage) {
     researcher.conversation.id,
     "Which payment errors are safe to retry?"
   );
+  await replied(page, researcher.conversation.id, "Retry the ones");
   const writer = await call(page, "createBot", {
     name: "Writer",
     role: "Drafts in your voice",
@@ -528,13 +544,7 @@ async function runStorefront(stage: Stage) {
       projects[0]?.queue?.length === 1
     );
   });
-  await expect
-    .poll(async () =>
-      (await call(page, "listItems", chief)).some(
-        (item) => item.kind === "bot" && item.text.includes("The rest keeps")
-      )
-    )
-    .toBe(true);
+  await replied(page, chief, "The rest keeps going");
 
   script("what you'll keep an eye on", [
     {
@@ -542,7 +552,16 @@ async function runStorefront(stage: Stage) {
     },
   ]);
   await setClock(app, at(1, 16, 40));
-  await call(page, "hireTeammate", storefront.id, "dependency-gardener");
+  const gardener = await call(
+    page,
+    "hireTeammate",
+    storefront.id,
+    "dependency-gardener"
+  );
+  if ("error" in gardener) {
+    throw new Error(gardener.error);
+  }
+  await replied(page, gardener.conversationId, "I'll check storefront's");
 }
 
 /** Wednesday morning: the standup, a second repo, and a group chat. */
@@ -555,17 +574,12 @@ async function nextMorning(stage: Stage, { writer }: { writer: string }) {
     },
   ]);
   await say(page, writer, "Write a changelog line for the coupon fix.");
+  await replied(page, writer, "Coupons now round");
 
   // The app's regular sweep sends the standup that's due at 9.
   await setClock(app, at(0, 9, 0));
   await call(page, "checkMerges");
-  await expect
-    .poll(async () =>
-      (await call(page, "listItems", stage.chief)).some(
-        (item) => item.kind === "bot" && item.text.startsWith("**Standup")
-      )
-    )
-    .toBe(true);
+  await replied(page, stage.chief, "**Standup for storefront");
 
   await setClock(app, at(0, 9, 18));
   const repo = makeRepo("warehouse", {
@@ -616,12 +630,7 @@ async function nextMorning(stage: Stage, { writer }: { writer: string }) {
     modder.conversation.id,
     "Can you show the standup as a panel in the chief's computer?"
   );
-  await until(page, ({ conversations }) =>
-    conversations.some(
-      ({ id, preview }) =>
-        id === modder.conversation.id && preview.startsWith("Yes.")
-    )
-  );
+  await replied(page, modder.conversation.id, "I'll write it as a mod");
 
   await setClock(app, at(0, 9, 31));
   const { bots } = await call(page, "bootstrap");
@@ -639,13 +648,7 @@ async function nextMorning(stage: Stage, { writer }: { writer: string }) {
     group.id,
     "@Writer can you turn Researcher's notes on payment retries into a short FAQ for support?"
   );
-  await expect
-    .poll(async () =>
-      (await call(page, "listItems", group.id)).some(
-        (item) => item.kind === "bot" && item.text.startsWith("Here's a first")
-      )
-    )
-    .toBe(true);
+  await replied(page, group.id, "Here's a first pass");
 }
 
 /**
@@ -998,9 +1001,18 @@ test("switcher", scene(switcher));
 /** Where bots think: Settings → Models, with the plans that take over and today's usage. */
 async function settingsModels(stage: Stage) {
   const { app, page } = stage;
+  await page
+    .getByTestId("pins")
+    .getByRole("button", { name: "Researcher" })
+    .click();
   await pickMenu(app, "Not Grok Bot", "Settings…");
   const settings = page.getByRole("dialog");
   await settings.getByRole("button", { name: "Models", exact: true }).click();
+  // Today's usage comes in after the page opens and makes it longer; scrolled
+  // before then, the page stops short.
+  await expect(
+    settings.getByText("Counted on this Mac. Nothing leaves it.")
+  ).toBeVisible();
   // Past the gateway form, whose address is the test's own server.
   await settings
     .getByText("When a plan runs out")
