@@ -3,17 +3,13 @@ title: Approvals and permission rules
 description: What waits for your OK, what never asks, and the rules you save along the way.
 ---
 
-Bots work on your real Mac, so anything risky waits for you. When a bot wants to run a command, it asks in its chat:
-
-> **Allow Builder to run a command?**
-> `npm test`
-> **Allow once** · **Always allow `npm test`** · **Deny**
-
-<Screenshot name="approval" alt="An approval card in a chat: the command, and Allow once, Always allow and Deny" />
+Bots work on your real Mac, so anything risky waits for you. When a bot wants to run a command, a card in its chat asks "Allow Builder to run a command?", shows the exact command, and offers three choices:
 
 - **Allow once** runs it this time.
-- **Always allow** saves a narrow rule (here `npm test`) so the same kind of command runs without asking from now on.
+- **Always allow** saves a narrow rule, so the same kind of command runs without asking from now on: allowing `npm test -- --watch` saves `npm test`.
 - **Deny** stops it. The bot is told not to retry and to find another way or ask you.
+
+<Screenshot name="approval" alt="A task bot's chat: its tests and git ran on their own, and a database migration waits for approval" />
 
 A chat waiting on an approval shows an orange dot and "Needs approval" in the sidebar, and the menu bar counts it. An approval you don't answer in 10 minutes expires, and so does one left open when the app quits.
 

@@ -4,8 +4,9 @@ import { asset } from "@/lib/shared";
 
 // The app in light and dark, as e2e/screenshots.spec.ts captures it into
 // .github/assets/ (scripts/copy-assets.ts brings them into public/screens/).
-// The page shows the one that matches the reader's theme. A scene that hasn't
-// been captured yet is left out rather than breaking the build.
+// The page shows the one that matches the reader's theme. They come framed as
+// Mac windows, shadow and all, so they're shown as they are. A scene that
+// hasn't been captured yet is left out rather than breaking the build.
 
 const SCREENS = join(process.cwd(), "public", "screens");
 
@@ -23,7 +24,7 @@ export function Screenshot({ name, alt, caption }: { name: string; alt: string; 
     // biome-ignore lint/performance/noImgElement: a static export has no image optimizer.
     <img
       alt={alt}
-      className={`border-fd-border w-full rounded-xl border ${className}`}
+      className={`w-full ${className}`}
       decoding="async"
       loading="lazy"
       src={asset(`screens/${file}`)}
