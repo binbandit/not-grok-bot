@@ -40,7 +40,7 @@ A macOS app of AI teammates you message like coworkers, on your Claude, ChatGPT 
 - **A team, not another agent harness.** Bots have a name, a look of their own, a job, memory and routines that outlast any one chat. You never juggle sessions, terminals or worktrees. A repo's chief owns all of that.
 - **Scale by delegation, not more screens.** Ask for one change or paste 30 issues. The chief runs task bots side by side (4 at a time by default, up to 12), reviews each one with a risk and a reason, and merges what your policy allows. You get a digest when a batch settles and a standup each morning. Only the calls that need you interrupt you.
 - **Any model, on plans you already pay for.** Claude through Claude Code, ChatGPT through Codex, GitHub Copilot through Copilot CLI, or any OpenAI-compatible gateway, from OpenRouter to Ollama. When one plan hits its limit, the next one takes the turn.
-- **Safe by default.** Commands ask first, and "Always allow" saves a narrow rule for that repo. Let a repo's tests, builds and everyday git run on their own, and the rest still waits for you. High-risk work always does.
+- **Safe by default.** Commands ask first, and "Always allow" saves a narrow rule for that repo. Let a repo's tests, builds and everyday git run on their own, and the rest still waits for you. High-risk work always does. Commands that print the environment always ask, and secret-looking values in what a command prints are masked before the model, the chat or the logs see them.
 - **Hackable.** Mods are files in a folder: a theme, tools for every bot, menu commands, panels and React components anywhere in the UI. Or ask the Modder bot and approve its draft. Share a bot as a file, and reach the team from your terminal, scripts, CI and other agents.
 - **Your data stays on your Mac.** Chats, memory and usage live in one SQLite file on your Mac. There's no account and no server of ours in between: bots talk straight to the models and tools you connect.
 - **Frugal with tokens.** Prompts are built to stay cached from turn to turn. Routines can watch for news with plain commands and only wake a model when something changed, and quick checks run on a light model. Six everyday scenarios each have a token budget the tests hold them to.
@@ -98,7 +98,7 @@ just install   # build the app and put it in ~/Applications
 just dev       # or run it from source, reloading as you edit
 ```
 
-On first run, onboarding looks for Claude Code, Codex and Copilot CLI on your Mac and starts on one that's signed in. An AI gateway is one click away. Projects need `git`, and pull requests need the GitHub CLI (`gh auth login`).
+On first run, onboarding looks for Claude Code, Codex and Copilot CLI on your Mac and starts on one that's signed in. An AI gateway is one click away. Projects need `git`, and pull requests need the GitHub CLI (`gh auth login`). Bots run commands with your login shell's environment, set up the way a new terminal tab is, so they find the same tools and settings you do.
 
 ## Docs
 
