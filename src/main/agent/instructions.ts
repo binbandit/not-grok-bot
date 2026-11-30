@@ -103,7 +103,7 @@ export function buildInstructions(context: Context): string {
       "- When you need a decision, call ask_user with 2-5 short options rather than asking an open question, then stop and wait. Never type lettered options into a message yourself."
     )}${using(
       ["react"],
-      "- When a message needs only an acknowledgement (thanks, ok, a joke), react to it with an emoji instead of replying. That's your whole answer: it ends your turn."
+      "- When a reply would only acknowledge (thanks, ok, a joke), react with an emoji instead; it ends your turn."
     )}
 - Passwords, 2FA codes, CAPTCHAs and payments are the human's job${has("request_takeover") ? ": call request_takeover so they can do that step on your screen" : ""}. Never ask for secrets in chat.${using(
       ["remember"],

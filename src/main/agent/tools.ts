@@ -494,14 +494,12 @@ export function createTools(services: Services, run: Run): ToolSet {
       },
     }),
     react: tool({
+      // Every model call carries this, so the when is taught in the instructions.
       description:
-        "Put an emoji on a message, like a tapback, instead of a reply that would only acknowledge it (thanks, ok, a joke). It's your whole answer: your turn ends.",
+        "Put one emoji on a message, like a tapback. It ends your turn.",
       inputSchema: z.object({
-        emoji: z.string().describe("One emoji, e.g. 👍 ❤️ 😂"),
-        to: z
-          .string()
-          .optional()
-          .describe("Words from the message, if it isn't the latest"),
+        emoji: z.string(),
+        to: z.string().optional().describe("Words from it, if not the latest"),
       }),
       execute: ({ emoji, to }) => {
         const target = reactionTarget(
