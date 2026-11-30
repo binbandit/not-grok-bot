@@ -8,6 +8,7 @@ import {
 import { PACK_VERSION, parsePack, serializePack } from "@/packs/format";
 import type { Installed } from "@/packs/install";
 import { planImport, previewOf } from "@/packs/install";
+import { readMark } from "@/shared/marks";
 import type { Bot, Connector, Routine, Skill } from "@/shared/types";
 
 const GITHUB_TOKEN = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join(
@@ -139,6 +140,57 @@ test("a pack round-trips through its file, without secrets or what the bot remem
   ]);
 });
 
+test("a pack of first looks stays version 1, so apps from before eyes still import it", () => {
+  const lookOf = (mark: Bot["mark"]) => {
+    const { pack } = buildPack({
+      ...source(false),
+      bots: [{ bot: { ...scout, mark }, routines: [], memories: [] }],
+    });
+    return { version: pack.version, mark: pack.bots[0]?.mark };
+  };
+  expect(lookOf({ color: "amber", shape: "hexagon", eyes: "slanted" })).toEqual(
+    { version: 1, mark: { color: "amber", shape: "hexagon" } }
+  );
+  // Eyes, or a color or shape the first apps don't have, need version 2.
+  for (const mark of [
+    { color: "amber", shape: "hexagon", eyes: "wink" },
+    { color: "navy", shape: "hexagon" },
+    { color: "amber", shape: "mochi" },
+  ] as const) {
+    expect(lookOf(mark)).toEqual({ version: PACK_VERSION, mark });
+  }
+  const { pack } = buildPack({
+    ...source(false),
+    bots: [
+      {
+        bot: {
+          ...scout,
+          mark: { color: "navy", shape: "mochi", eyes: "wink" },
+        },
+        routines: [],
+        memories: [],
+      },
+    ],
+  });
+  expect(parsePack(serializePack(pack))).toEqual({ ok: true, pack });
+});
+
+test("a look from a newer app becomes one this app draws, rather than a damaged pack", () => {
+  const { pack } = buildPack(source(false));
+  const newer = { color: "mint", shape: "rocket", eyes: "laser", glow: true };
+  const read = parsePack(
+    JSON.stringify({
+      ...pack,
+      version: PACK_VERSION,
+      bots: [{ ...pack.bots[0], mark: newer }],
+    })
+  );
+  expect(read.ok).toBe(true);
+  if (read.ok) {
+    expect(read.pack.bots[0]?.mark).toEqual(readMark(newer));
+  }
+});
+
 test("ticking 'Include what it remembers' brings memories and routine notes", () => {
   const { pack } = buildPack(source(true));
   expect(pack.bots[0]?.memories).toEqual(["Likes Sony"]);
@@ -181,7 +233,7 @@ test("the reader says what's wrong: not JSON, not a pack, too new, damaged", () 
     return result.ok ? "" : result.error;
   };
   expect(
-    damaged({ bots: [{ ...pack.bots[0], mark: { color: "plaid" } }] })
+    damaged({ bots: [{ ...pack.bots[0], mark: { color: 7, shape: "drop" } }] })
   ).toStartWith("This pack is damaged: bots[0].mark.color");
   expect(damaged({ bots: [{ ...pack.bots[0], connectors: ["Slack"] }] })).toBe(
     'This pack is damaged: bots[0].connectors uses a connector "Slack" that isn\'t in the pack.'

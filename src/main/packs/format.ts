@@ -2,8 +2,9 @@ import { z } from "zod";
 import { folderError } from "@/mods/definitions";
 import { placeholdersIn, SECRET_ID } from "@/packs/secrets";
 import { nextRun } from "@/scheduler";
-import type { MarkColor } from "@/shared/types";
-import { EFFORTS, MARK_COLORS, MARK_SHAPES, PROVIDERS } from "@/shared/types";
+import { isFirstLook, readMark } from "@/shared/marks";
+import type { Mark } from "@/shared/types";
+import { EFFORTS, PROVIDERS } from "@/shared/types";
 
 // A bot pack (.ngbbot) is one pretty-printed JSON file holding one or more
 // bots, so people share teammates the way they share dotfiles. README.md
@@ -12,9 +13,10 @@ import { EFFORTS, MARK_COLORS, MARK_SHAPES, PROVIDERS } from "@/shared/types";
 // A team pack (a repo's chief and its teammates) has `team`, and `{repo}`
 // in its bots' text stands for whichever repo it joins. A newer app that
 // changes the shape bumps `version`; this one refuses versions it doesn't know.
+// Version 2 brought eyes and more colors and shapes (packVersion).
 
 export const PACK_FORMAT = "not-grok-bot.pack";
-export const PACK_VERSION = 1;
+export const PACK_VERSION = 2;
 /** What stands for a team's repo in its pack's text. */
 export const REPO_PLACEHOLDER = "{repo}";
 
@@ -27,11 +29,15 @@ const text = z.string().max(200_000);
 const name = z.string().trim().min(1).max(120);
 const nonEmpty = z.string().min(1).max(4000);
 
-const colors = Object.keys(MARK_COLORS) as [MarkColor, ...MarkColor[]];
-const mark = z.strictObject({
-  color: z.enum(colors),
-  shape: z.enum(MARK_SHAPES),
-});
+/**
+ * A look by name. One from a newer app (a color, shape or eyes this one
+ * doesn't have, or a field it doesn't know) becomes a look this app can draw
+ * rather than failing the pack.
+ */
+const lookName = z.string().min(1).max(40);
+const mark = z
+  .object({ color: lookName, shape: lookName, eyes: lookName.optional() })
+  .transform(readMark);
 
 const model = z.strictObject({
   provider: z.enum(PROVIDERS),
@@ -164,7 +170,7 @@ const duplicates = (values: string[]) =>
 const pack = z
   .strictObject({
     format: z.literal(PACK_FORMAT),
-    version: z.literal(PACK_VERSION),
+    version: z.int().min(1).max(PACK_VERSION),
     exportedAt: z.iso.datetime(),
     app: z.string().max(100),
     /** A repo's team: `lead` names its chief among the bots; `repo` is the repo it was shared from. */
@@ -247,6 +253,14 @@ const where = (path: PropertyKey[]) =>
     }
     return at ? `${at}.${String(part)}` : String(part);
   }, "") || "the pack";
+
+/**
+ * The oldest version that can read a pack of these bots. Version 1 apps can't
+ * draw this one's newer looks and refuse them, so a pack only claims 2 when a
+ * bot needs it: then an older app asks to be updated instead of calling it damaged.
+ */
+export const packVersion = (bots: readonly { mark: Mark }[]) =>
+  bots.every((entry) => isFirstLook(entry.mark)) ? 1 : PACK_VERSION;
 
 /** Reads a .ngbbot file's text, or says plainly what's wrong with it. */
 export function parsePack(

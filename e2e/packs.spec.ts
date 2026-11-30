@@ -425,16 +425,38 @@ test("dropping a pack on the window previews it, and a file it can't read says w
       model: "mock-model",
     });
 
+    // A look from a newer app opens too, drawn as one this app has.
+    await drop(
+      page,
+      "Painter.ngbbot",
+      JSON.stringify({
+        ...HANDMADE,
+        version: 2,
+        bots: [
+          {
+            ...HANDMADE.bots[0],
+            name: "Painter",
+            mark: { color: "mint", shape: "rocket", eyes: "laser" },
+          },
+        ],
+      })
+    );
+    await expect(
+      page.getByRole("button", { name: "Add Painter to the team" })
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(sheet).toHaveCount(0);
+
     await drop(
       page,
       "Future.ngbbot",
-      JSON.stringify({ ...HANDMADE, version: 2 })
+      JSON.stringify({ ...HANDMADE, version: 3 })
     );
     const dialog = page.getByRole("alertdialog");
     await expect(dialog.getByText("Couldn't open this pack")).toBeVisible();
     await expect(
       dialog.getByText(
-        "This pack was made by a newer Not Grok Bot (pack version 2). Update the app to import it."
+        "This pack was made by a newer Not Grok Bot (pack version 3). Update the app to import it."
       )
     ).toBeVisible();
     await shot(page, "pack-too-new");

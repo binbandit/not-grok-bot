@@ -3,10 +3,11 @@ import {
   MAX_MOD_FILE_BYTES,
   MAX_MOD_FILES,
   PACK_FORMAT,
-  PACK_VERSION,
+  packVersion,
   REPO_PLACEHOLDER,
 } from "@/packs/format";
 import { scrubConnector, scrubText } from "@/packs/secrets";
+import { readMark } from "@/shared/marks";
 import type { Bot, Connector, Memory, Routine, Skill } from "@/shared/types";
 
 // Puts bots into a pack: who they are, how they think, their routines, the
@@ -99,7 +100,8 @@ export function buildPack(source: PackSource): {
     name: own(bot.name),
     role: own(bot.role),
     instructions: clean(bot.instructions, `${bot.name}'s instructions`),
-    mark: bot.mark,
+    // As stored (slanted eyes unset), and only looks this app knows.
+    mark: readMark(bot.mark),
     ...(bot.model ? { model: bot.model } : {}),
     ...(bot.workspace ? { workspace: bot.workspace } : {}),
     routines: routines.map((routine) => ({
@@ -178,7 +180,7 @@ export function buildPack(source: PackSource): {
   return {
     pack: {
       format: PACK_FORMAT,
-      version: PACK_VERSION,
+      version: packVersion(bots),
       exportedAt: source.now.toISOString(),
       app: source.app,
       ...(team
