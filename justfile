@@ -66,6 +66,14 @@ icon:
 marks dir:
     bun --tsconfig-override tsconfig.marks.json scripts/mark-sheet.tsx {{ dir }}
 
+# Runs the docs site locally, reloading as you edit (http://localhost:3000/not-grok-bot).
+docs:
+    cd docs && bun install && bun run dev
+
+# Builds the docs as the static site GitHub Pages serves, into docs/out.
+docs-build:
+    cd docs && bun install --frozen-lockfile && bun run build
+
 # Builds the macOS app into release/.
 package:
     bun run dist:dir

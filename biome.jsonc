@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "extends": ["ultracite/biome/core", "ultracite/biome/react"],
-  "files": { "includes": ["!out", "!release", "!test-results"] },
+  // The docs site (docs/) is its own package, with its own checks.
+  "files": { "includes": ["!out", "!release", "!test-results", "!docs"] },
   "linter": {
     "rules": {
       "style": {
