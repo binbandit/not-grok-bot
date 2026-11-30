@@ -58,7 +58,7 @@ bench:
 bench-tokens:
     bun run bench:tokens
 
-# Builds, then retakes the README's screenshots into .github/assets/ (pass -g hero for one). Not part of the gate.
+# Builds, then retakes the README's and docs' screenshots into .github/assets/ (pass -g hero for one). Not part of the gate.
 screenshots *args:
     bun run build
     bunx playwright test -c playwright.screenshots.config.ts {{ args }}

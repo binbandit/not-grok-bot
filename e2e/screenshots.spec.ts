@@ -10,7 +10,8 @@ import { launchApp, onboard, pickMenu } from "./helpers";
 import type { Reply } from "./mock-gateway";
 import { row } from "./project-helpers";
 
-// The README's screenshots, run by `just screenshots` (never by the gate).
+// The screenshots in the README and on the docs site (which copies them from
+// .github/assets/), run by `just screenshots`, never by the gate.
 // One scene is built through the app's own API on a throwaway profile, with
 // the mock gateway scripted to answer like a real team: Sam leads a few
 // teammates and two repos, whose chiefs run task bots. Each test below takes
@@ -360,6 +361,13 @@ async function hireTeam(stage: Stage) {
   const { app, page, script } = stage;
   await setClock(app, at(2, 8, 52));
   await onboard(page, stage.gateway.url);
+  // The model by the name the gateway form suggests, not the mock's own.
+  await call(page, "saveGateway", {
+    preset: "custom",
+    baseURL: stage.gateway.url,
+    model: "gpt-5.4-mini",
+    vision: false,
+  });
   const { conversations } = await call(page, "bootstrap");
   const chiefOfStaff = conversations[0]?.id ?? "";
   script("plan launch week", [
@@ -432,12 +440,12 @@ async function runStorefront(stage: Stage) {
     "src/checkout/charge.ts":
       "export async function charge(attempt: () => Promise<void>) {\n  for (;;) {\n    try {\n      return await attempt();\n    } catch {}\n  }\n}\n",
   });
-  const { chat, project: storefront } = await addProject(
+  const { chat: chief, project: storefront } = await addProject(
     stage,
     repo,
     "Hi Sam! I read through storefront and saved notes for the task bots: Bun, TypeScript, a test for every fix. What should we take on first?"
   );
-  stage.chief = chat;
+  stage.chief = chief;
   // Set in the chief's details when the repo was added.
   await call(page, "updateProject", storefront.id, {
     commandPolicy: "routine",
@@ -492,9 +500,9 @@ async function runStorefront(stage: Stage) {
       text: "That one's a product call, so it waits for you. The rest keeps going.",
     },
   ]);
-  await say(page, chat, STOREFRONT_LIST);
+  await say(page, chief, STOREFRONT_LIST);
   // Merging on its own loosens the policy, which asks Sam first.
-  await allow(page, chat);
+  await allow(page, chief);
   // Gone by the time the scene is dressed (see tidyUp), so its look is set now.
   await until(page, ({ bots }) =>
     bots.some(({ name }) => name === "coupon-rounding")
@@ -522,7 +530,7 @@ async function runStorefront(stage: Stage) {
   });
   await expect
     .poll(async () =>
-      (await call(page, "listItems", chat)).some(
+      (await call(page, "listItems", chief)).some(
         (item) => item.kind === "bot" && item.text.includes("The rest keeps")
       )
     )
@@ -694,9 +702,7 @@ async function tidyUp(stage: Stage) {
 
 /** Builds the whole scene, then pins the window's clock to just after it. */
 async function buildScene(): Promise<Stage> {
-  // Playwright forces color for its workers; the app as people open it doesn't
-  // pass that on, so the commands bots run print plain text.
-  const launched = await launchApp({ env: { FORCE_COLOR: "0" } });
+  const launched = await launchApp();
   const stage: Stage = {
     ...launched,
     script: (phrase, plan) => launched.gateway.script(phrase, plan),
@@ -982,3 +988,67 @@ test("hero", scene(hero));
 test("project", scene(project));
 test("approval", scene(approval));
 test("switcher", scene(switcher));
+
+// ---------------------------------------------------------------------------
+// Scenes for the docs site (docs/), each one a picture a docs page shows with
+// <Screenshot name="…">. Kept together here so the README's scenes above stay
+// the README's.
+// ---------------------------------------------------------------------------
+
+/** Where bots think: Settings → Models, with the plans that take over and today's usage. */
+async function settingsModels(stage: Stage) {
+  const { app, page } = stage;
+  await pickMenu(app, "Not Grok Bot", "Settings…");
+  const settings = page.getByRole("dialog");
+  await settings.getByRole("button", { name: "Models", exact: true }).click();
+  // Past the gateway form, whose address is the test's own server.
+  await settings
+    .getByText("When a plan runs out")
+    .evaluate((title) => title.scrollIntoView({ block: "start" }));
+  await snap(stage, "settings-models");
+  await settings.getByRole("button", { name: "Close settings" }).click();
+}
+
+/** Chats: the researcher's answer, as a chat reads. */
+async function chat(stage: Stage) {
+  await stage.page
+    .getByTestId("pins")
+    .getByRole("button", { name: "Researcher" })
+    .click();
+  await snap(stage, "chat");
+}
+
+/** A bot's details, with the look picker open on its colors. */
+async function details(stage: Stage) {
+  const { page } = stage;
+  await page
+    .getByTestId("pins")
+    .getByRole("button", { name: "Researcher" })
+    .click();
+  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByText("Change look").click();
+  await expect(page.getByTestId("look-picker")).toBeVisible();
+  await snap(stage, "details");
+  await page.getByRole("button", { name: "Details" }).click();
+}
+
+/** Bot packs: what sharing the researcher would carry. */
+async function shareBot(stage: Stage) {
+  const { page } = stage;
+  await page
+    .getByTestId("pins")
+    .getByRole("button", { name: "Researcher" })
+    .click();
+  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByText("Share bot…").click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText("In the pack")).toBeVisible();
+  await snap(stage, "share-bot");
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Details" }).click();
+}
+
+test("settings-models", scene(settingsModels));
+test("chat", scene(chat));
+test("details", scene(details));
+test("share-bot", scene(shareBot));
