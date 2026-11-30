@@ -41,7 +41,7 @@ type Message = {
   role: string;
   content?: string | { type: string; text?: string }[] | null;
 };
-type Reply =
+export type Reply =
   /**
    * `thoughts` streams first as reasoning, the way reasoning models send it.
    * `wordMs` spaces out the words, like a model writing a long answer.
@@ -623,6 +623,23 @@ function reply(messages: Message[]): Reply {
   return { text: "Got it." };
 }
 
+/** A test's own script for the prompt (see `script` below): its reply to this call, if the script covers it. */
+function scriptedReply(
+  scripts: Map<string, Reply[]>,
+  messages: Message[]
+): Reply | undefined {
+  const at = messages.findLastIndex((message) => message.role === "user");
+  const last = textOf(messages[at]);
+  const plan = [...scripts].findLast(([phrase]) => last.includes(phrase))?.[1];
+  if (!plan) {
+    return;
+  }
+  const answered = messages
+    .slice(at + 1)
+    .filter((message) => message.role === "assistant").length;
+  return plan[answered] ?? { text: "Done." };
+}
+
 const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
   `data: ${JSON.stringify({ id: "mock", object: "chat.completion.chunk", created: 0, model: "mock-model", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
 
@@ -675,12 +692,19 @@ export async function startMockGateway(): Promise<{
   bodies: string[];
   /** Holds back replies to prompts that mention `phrase` until the returned function is called. */
   pause: (phrase: string) => () => void;
+  /**
+   * Scripts the model for a test of its own: its replies to a prompt that
+   * mentions `phrase`, one per call in turn, ahead of the built-in script.
+   * End the plan on a text reply, which ends the turn.
+   */
+  script: (phrase: string, plan: Reply[]) => void;
 }> {
   const models: string[] = [];
   const headers: IncomingHttpHeaders[] = [];
   const requests: Message[][] = [];
   const bodies: string[] = [];
   const paused = new Map<string, Promise<void>>();
+  const scripts = new Map<string, Reply[]>();
   const server = createServer(async (request, response) => {
     headers.push(request.headers);
     if (request.url?.endsWith("/models")) {
@@ -737,7 +761,7 @@ export async function startMockGateway(): Promise<{
     }
     const answer = textOf(messages.at(-1)).includes("single word")
       ? { text: "ready" }
-      : reply(messages);
+      : (scriptedReply(scripts, messages) ?? reply(messages));
     if (!stream) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(
@@ -806,6 +830,9 @@ export async function startMockGateway(): Promise<{
     headers,
     requests,
     bodies,
+    script(phrase, plan) {
+      scripts.set(phrase, plan);
+    },
     pause(phrase) {
       const { promise, resolve } = Promise.withResolvers<void>();
       paused.set(phrase, promise);
