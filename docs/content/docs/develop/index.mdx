@@ -26,13 +26,14 @@ just dev     # the app from source, reloading as you edit
 | `just start` | Opens the last build (run `just build` first). |
 | `just check` | Lints and checks formatting (Ultracite, on Biome). |
 | `just fix` | Fixes what lint and formatting can fix on their own. |
-| `just typecheck` | Type-checks every part: main and preload, the renderer, the `ngb` command, and the UI bench. |
+| `just typecheck` | Type-checks every part: main and preload, the renderer, the `ngb` command, the UI bench and the mark sheet. |
 | `just test [paths]` | Runs the unit tests, or just the ones you name. |
 | `just e2e [args]` | Builds, then runs the end-to-end tests. Pass specs or Playwright flags. |
 | `just gate` | Everything that must pass before a commit: lint, types, unit and end-to-end tests. |
 | `just bench` | Measures the UI on a big seeded team. |
 | `just bench-tokens` | Measures token burn through the real engines, against local mock APIs. |
 | `just icon` | Renders `resources/icon.svg` into the app icon, `resources/icon.png`. |
+| `just marks <dir>` | Draws every mark shape, color and eyes, light and dark, into PNGs in a folder, for a close look. |
 | `just package` | Builds the macOS app into `release/`. |
 | `just dist` | Builds the `.dmg` to share. |
 | `just install` | Builds the app and puts it in `~/Applications`, quitting a running copy first. |

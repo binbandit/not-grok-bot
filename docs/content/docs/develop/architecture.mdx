@@ -6,21 +6,24 @@ description: The processes, the layout of src/, and where each part of the app l
 The main process is the source of truth. Everything a bot does (thinking, tools, approvals, routines, projects) happens there, and everything is saved there. The window is a view of it: it asks main for what it needs through one typed contract, and main pushes changes back as events.
 
 ```text
-┌──────────────────── main process (src/main) ────────────────────┐
-│  store (SQLite) ◀── runner ──▶ engines (gateway, Claude, Codex,  │
-│        ▲              │          Copilot)                        │
-│        │          tools, approvals, routines, projects, mods     │
-│        │              │                                          │
-│   typed Api ◀─────────┴──────────▶ local socket ◀── ngb, MCP     │
-└────────┼─────────────────────────────────────────────────────────┘
-         │ ipc (invoke, on)
-┌────────┴───── preload ─────┐     ┌──── offscreen Chromium ─────┐
-│  two functions, typed on   │     │  one screen per bot, one     │
-│  the renderer side         │     │  shared browser profile      │
-└────────┬───────────────────┘     └──────────────────────────────┘
-┌────────┴───── renderer (src/renderer) ─────┐
-│  React, Tailwind, Zustand; mods' ui.js      │
-└─────────────────────────────────────────────┘
+┌─ main process (src/main), the source of truth ─────────────┐
+│                                                            │
+│   runner ──> engines: gateway, Claude, Codex, Copilot      │
+│     ├──> tools, approvals, routines, projects, mods        │
+│     └──> store: one SQLite file                            │
+│                                                            │
+│   Api handlers                  local socket <── ngb, MCP  │
+└─────┬─────────────────────────────┬────────────────────────┘
+      │ IPC: invoke, on             │ drives
+┌─────┴─ preload ────────┐      ┌───┴─ offscreen Chromium ───┐
+│ two functions,         │      │ a screen per bot,          │
+│ nothing more           │      │ one browser profile        │
+└─────┬──────────────────┘      └────────────────────────────┘
+      │
+┌─────┴─ renderer (src/renderer) ──────┐
+│ React, Tailwind, Zustand,            │
+│ and mods' ui.js                      │
+└──────────────────────────────────────┘
 ```
 
 ## The layout of src/
@@ -67,7 +70,7 @@ The main process is the source of truth. Everything a bot does (thinking, tools,
 
 ### src/shared: the contract
 
-Types and pure logic both processes use: the domain model (`types.ts`), the typed `Api` and its events (`api.ts`), the mod API's types (`ngb.d.ts`), and policies that the UI explains and main enforces, like `approval-rules.ts`, `dev-commands.ts`, `policy.ts` and `models.ts`.
+Types and pure logic both processes use: the domain model (`types.ts`), the typed `Api` and its events (`api.ts`), the mod API's types (`ngb.d.ts`), and logic both sides need, like the policies the UI explains and main enforces (`approval-rules.ts`, `dev-commands.ts`, `policy.ts`, `models.ts`) and picking and reading bots' looks (`marks.ts`).
 
 ### src/preload
 

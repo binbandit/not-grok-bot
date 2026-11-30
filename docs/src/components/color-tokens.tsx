@@ -39,17 +39,20 @@ function tokens() {
   return [...light].map(([name, value]) => ({ name, light: value, dark: dark.get(name), role: roles.get(name) }));
 }
 
-/** A small square of the color, when the value is one (not a shadow or a number). */
-function Swatch({ value }: { value: string }) {
-  if (!(value.startsWith("#") || value.startsWith("rgb"))) {
-    return null;
-  }
+/** A color value with a small square of it; anything else (a shadow, a number) as plain code. */
+function Value({ value }: { value: string }) {
+  const color = value.startsWith("#") || value.startsWith("rgb");
   return (
-    <span
-      aria-hidden
-      className="border-fd-border mr-1.5 inline-block size-3 rounded-sm border align-[-1px]"
-      style={{ background: value }}
-    />
+    <code className={color ? "whitespace-nowrap" : "text-xs"}>
+      {color ? (
+        <span
+          aria-hidden
+          className="border-fd-border mr-1.5 inline-block size-2.5 rounded-sm border align-[-1px]"
+          style={{ background: value }}
+        />
+      ) : null}
+      {value}
+    </code>
   );
 }
 
@@ -59,32 +62,23 @@ export function ColorTokens() {
       <thead>
         <tr>
           <th>Token</th>
-          <th>Paints</th>
-          <th>Light</th>
-          <th>Dark</th>
+          {/* As narrow as their values, so what each token paints gets the room. */}
+          <th className="w-0">Light</th>
+          <th className="w-0">Dark</th>
+          <th className="min-w-36">Paints</th>
         </tr>
       </thead>
       <tbody>
         {tokens().map((token) => (
           <tr key={token.name}>
             <td>
-              <code>{token.name}</code>
+              <code className="whitespace-nowrap">{token.name}</code>
             </td>
+            <td>
+              <Value value={token.light} />
+            </td>
+            <td>{token.dark ? <Value value={token.dark} /> : "same"}</td>
             <td>{token.role}</td>
-            <td className="whitespace-nowrap">
-              <Swatch value={token.light} />
-              <code>{token.light}</code>
-            </td>
-            <td className="whitespace-nowrap">
-              {token.dark ? (
-                <>
-                  <Swatch value={token.dark} />
-                  <code>{token.dark}</code>
-                </>
-              ) : (
-                "same"
-              )}
-            </td>
           </tr>
         ))}
       </tbody>

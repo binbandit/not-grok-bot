@@ -24,27 +24,46 @@ Each one comes with instructions you can read and change. For a git repo, add a 
 
 ## Making your own
 
-**New chat → Create a bot** asks for three things:
+**New chat → Create a bot** opens the **New bot** sheet. At the top is the bot's mark, already a look that stands out from the rest of the team, with the [look picker](#the-look-picker) under it if you'd like another. Then three things:
 
 - **Name**, like "Sous Chef".
 - **Job**, a short label shown under its name, like "Meal prepping".
 - **Instructions**: what it should do, and how. Write them the way you'd brief a new coworker. "Help me prepare a meal prep and the groceries I need to buy every week."
 
-It gets a mark nobody else on the team has, and says hi.
+**Create bot**, and it says hi.
 
 You can also **Import a bot…** someone shared as a `.ngbbot` file, or drop one on the window; see [Bot packs](/docs/packs).
 
 ## Marks
 
-Every bot has a mark: a colored shape with two eyes. It's how you tell bots apart at a glance, in the sidebar, in chats, and in the menu bar. There are eight shapes:
+Every bot has a mark: a colored shape with two eyes. It's how you tell bots apart at a glance, in the sidebar, in chats, and in the menu bar. A mark is three choices, and together they make 2,688 looks.
+
+**Sixteen shapes:**
 
 <MarkRow show="shapes" />
 
-and eleven colors:
+**Twenty-one colors**, around the color wheel, bright then deep:
 
 <MarkRow show="colors" />
 
-**Change look** in a bot's details picks another color and shape.
+**Eight kinds of eyes:**
+
+<MarkRow show="eyes" />
+
+Marks come alive a little: a bot's mark hops and blinks when you open its chat (a wink closes just one eye, and sparkly eyes twinkle), and its eyes glance up when your pointer comes near.
+
+### The look picker
+
+**Change look** in a bot's details opens the look picker, and the **New bot** sheet has it too. It shows one part at a time, each drawn on the bot as it is now:
+
+- **Color**, **Shape** or **Eyes**: pick a part, then the one you like. Hover over a choice for its name.
+- **Shuffle** deals a whole new look that stands out from the rest of the team.
+
+A change shows everywhere at once.
+
+### Looks that stand out
+
+A new bot gets a look nobody on the team has. Color tells marks apart best at a glance, so it goes for a color nobody uses first, then a color and shape nobody shares, then the least used shape and eyes. Hiring a second of the same ready-made bot keeps its shape and gives it a look of its own. A project's chief is always a drop.
 
 ## A bot's details
 
@@ -54,7 +73,7 @@ Open a bot's details with <kbd>⌘</kbd><kbd>I</kbd>, or the button at the top r
 
 From the top:
 
-- **Name and job.** Click either to edit it. **Change look** picks its mark.
+- **Name and job.** Click either to edit it. **Change look** opens the [look picker](#the-look-picker).
 - **Instructions.** What it does and how. Changes apply from its next turn.
 - **Thinks with.** The team's default, or a model of its own, with an effort; see [Where bots think](/docs/models).
 - **Open computer.** Its browser screen, terminal and folder; see [The computer](/docs/computer).

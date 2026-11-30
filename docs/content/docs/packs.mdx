@@ -64,12 +64,12 @@ Importing a team pack asks which git repo it joins, and fills that repo's name i
 
 ## The .ngbbot format
 
-The file is pretty-printed JSON, so it diffs and reviews well. Version 1:
+The file is pretty-printed JSON, so it diffs and reviews well:
 
 ```jsonc title="deal-scout.ngbbot"
 {
   "format": "not-grok-bot.pack",
-  "version": 1,
+  "version": 2,
   "exportedAt": "2026-11-26T09:41:00.000Z",
   "app": "0.1.0",
   "bots": [
@@ -77,7 +77,7 @@ The file is pretty-printed JSON, so it diffs and reviews well. Version 1:
       "name": "Deal Scout",
       "role": "Tracks prices",
       "instructions": "…",
-      "mark": { "color": "amber", "shape": "hexagon" },
+      "mark": { "color": "navy", "shape": "mochi", "eyes": "wink" }, // eyes optional
       "model": { "provider": "claude", "model": "opus", "effort": "high" }, // optional
       "routines": [
         {
@@ -117,6 +117,17 @@ The file is pretty-printed JSON, so it diffs and reviews well. Version 1:
 }
 ```
 
+### Versions
+
+A pack says the oldest version of the format that can read it:
+
+- **Version 1** packs have only the first looks: eleven colors, eight shapes and the slanted eyes, with no `eyes` field.
+- **Version 2** brought eyes and the fuller set of colors and shapes. A pack claims it only when one of its bots needs it, so a bot with a first-set look still opens in an older app.
+
+An app refuses a pack of a newer version than it knows, and asks to be updated instead. A look it doesn't know (a color, shape or eyes from a newer app) is drawn as one it does, the same one every time, rather than failing the pack.
+
+### What's checked
+
 The rules the app checks on import:
 
 - **A team pack** also has `"team": { "repo": "anvil", "lead": "{repo} Chief" }`: the repo it was shared from, and which bot is its chief.
@@ -124,6 +135,5 @@ The rules the app checks on import:
 - **Every `{{secret:<id>}}`** must be listed in its connector's `secrets`.
 - **Mod files** are plain relative paths (no hidden files, `node_modules` or `status.json`), at most 2 MB each and 500 per mod. Text files carry `text`, others `base64`.
 - **Routines** must have a schedule the app can run.
-- **A newer `version`** than the app knows is refused.
 
 When something's wrong, the import says what.
