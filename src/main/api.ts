@@ -6,6 +6,7 @@ import { backgroundHold } from "@/agent/background-work";
 import { builtinSkills } from "@/agent/builtin-skills";
 import { createProviderChecks } from "@/agent/engines/checks";
 import { createPlans } from "@/agent/engines/plans";
+import { hostSkills } from "@/agent/host-skills";
 import type { Runner } from "@/agent/runner";
 import { draftSkill } from "@/agent/teach";
 import { settleWaiter } from "@/agent/waiters";
@@ -469,6 +470,23 @@ export function createApi(
     },
 
     deleteSkill: (id) => store.skills.delete(id),
+    hostSkills: async () => {
+      const { skills, skipped } = await hostSkills.rescan();
+      return {
+        skills: skills.map(({ dir: _dir, ...skill }) => skill),
+        skipped,
+      };
+    },
+    // By name, from the latest scan: the renderer never hands main a path to open.
+    openHostSkill: async (name) => {
+      const { skills } = await hostSkills.current();
+      const skill = skills.find(
+        (candidate) => candidate.name.toLowerCase() === name.toLowerCase()
+      );
+      if (skill) {
+        await shell.openPath(skill.dir);
+      }
+    },
 
     saveConnector: async (id, draft) => {
       const connector = store.connectors.put({

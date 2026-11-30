@@ -1,7 +1,9 @@
 import {
   Bot as BotIcon,
   Cable,
+  CheckCheck,
   ChevronRight,
+  CircleAlert,
   Database,
   FolderOpen,
   KeyRound,
@@ -36,6 +38,7 @@ import {
   inputClass,
   Row,
   Segmented,
+  Toggle,
   textareaClass,
   useEscape,
 } from "@/components/ui";
@@ -44,7 +47,7 @@ import { api } from "@/lib/bridge";
 import { useSlot } from "@/lib/mod-ui";
 import type { SettingsTab } from "@/lib/store";
 import { actions, useStore } from "@/lib/store";
-import type { ConnectorDraft, DataInfo } from "@/shared/api";
+import type { ConnectorDraft, DataInfo, HostSkillsInfo } from "@/shared/api";
 import type { BotItem, Connector, UserItem } from "@/shared/types";
 
 const KEY_VALUE_SEPARATOR = /[:=]/u;
@@ -487,45 +490,141 @@ function Skills() {
   const skills = useStore((state) => state.skills);
   const builtin = useStore((state) => state.builtinSkills);
   return (
-    <Group caption="A skill is a recipe for a task, such as how you file expenses. Cite one with / in any chat and the bot follows it. Teach one by recording a task in a bot's computer view. Built-in skills come with the app, for tools installed on this Mac.">
-      {/* They ship with the app, so they're read, not edited. A saved skill with the same name takes over. */}
-      {builtin.map((skill) => (
-        <Row data-testid="builtin-skill" key={skill.id}>
-          <Sparkles className="text-fg-2" size={16} />
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5">
-              {skill.name}
-              <Chip>Built in</Chip>
+    <>
+      <Group caption="A skill is a recipe for a task, such as how you file expenses. Cite one with / in any chat and the bot follows it. Teach one by recording a task in a bot's computer view. Built-in skills come with the app, for tools installed on this Mac.">
+        {/* They ship with the app, so they're read, not edited. A saved skill, or one on this Mac that's on, takes over its name. */}
+        {builtin.map((skill) => (
+          <Row data-testid="builtin-skill" key={skill.id}>
+            <Sparkles className="text-fg-2" size={16} />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5">
+                {skill.name}
+                <Chip>Built in</Chip>
+              </span>
+              <span className="text-fg-3 block truncate text-[12px]">
+                {skill.description}
+              </span>
             </span>
-            <span className="text-fg-3 block truncate text-[12px]">
+          </Row>
+        ))}
+        {skills.map((skill) => (
+          <Row
+            key={skill.id}
+            onClick={() =>
+              actions.openModal({ kind: "skill", skillId: skill.id })
+            }
+          >
+            <Sparkles className="text-fg-2" size={16} />
+            <span className="min-w-0 flex-1">
+              <span className="block">{skill.name}</span>
+              <span className="text-fg-3 block truncate text-[12px]">
+                {skill.description}
+              </span>
+            </span>
+            <ChevronRight className="text-fg-3" size={16} />
+          </Row>
+        ))}
+        <Row
+          className="text-link"
+          onClick={() => actions.openModal({ kind: "skill", skillId: null })}
+        >
+          <Plus size={16} /> New skill
+        </Row>
+      </Group>
+      <HostSkills />
+    </>
+  );
+}
+
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Skills other agent tools installed on this Mac. Off until turned on; Settings keeps their names. */
+function HostSkills() {
+  const on = useStore((state) => state.settings.hostSkills);
+  const [found, setFound] = useState<HostSkillsInfo | null>(null);
+  // Looks again whenever the tab opens, so a skill installed since shows up.
+  useEffect(() => {
+    void api.hostSkills().then(setFound);
+  }, []);
+  if (!found) {
+    return null;
+  }
+  const isOn = (name: string) => on.some((each) => sameName(each, name));
+  const save = (hostSkills: string[]) => void api.saveSettings({ hostSkills });
+  const allOn = found.skills.every((skill) => isOn(skill.name));
+  return (
+    <Group
+      caption="Skills you installed for other agent tools, like Claude Code and Codex. Bots see only the ones you turn on, and run their scripts like any other command. A saved skill with the same name comes first."
+      title="Skills on this Mac"
+    >
+      {found.skills.length === 0 && found.skipped.length === 0 ? (
+        <Row className="text-fg-3 justify-center text-center">
+          No skills in ~/.claude/skills, ~/.agents/skills or other agent tools'
+          folders.
+        </Row>
+      ) : null}
+      {found.skills.map((skill) => (
+        <Row data-testid="host-skill" key={skill.path}>
+          <Sparkles className="text-fg-2 shrink-0" size={16} />
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="max-w-[60%] shrink-0 truncate">
+                {skill.name}
+              </span>
+              <span
+                className="text-fg-3 min-w-0 truncate text-[12px]"
+                title={skill.path}
+              >
+                {skill.path}
+              </span>
+            </span>
+            <span
+              className="text-fg-3 block truncate text-[12px]"
+              title={skill.description}
+            >
               {skill.description}
+            </span>
+          </span>
+          <IconButton
+            label="Show in Finder"
+            onClick={() => void api.openHostSkill(skill.name)}
+          >
+            <FolderOpen className="text-fg-2" size={16} />
+          </IconButton>
+          <Toggle
+            checked={isOn(skill.name)}
+            label={skill.name}
+            onChange={(next) =>
+              save(
+                next
+                  ? [...on, skill.name]
+                  : on.filter((each) => !sameName(each, skill.name))
+              )
+            }
+          />
+        </Row>
+      ))}
+      {found.skipped.map((skipped) => (
+        <Row data-testid="skipped-host-skill" key={skipped.path}>
+          <CircleAlert className="text-fg-3 shrink-0" size={16} />
+          <span className="min-w-0 flex-1">
+            <span className="text-fg-2 block truncate">{skipped.path}</span>
+            <span className="text-fg-3 block text-[12px]">
+              Can't use it. {skipped.reason}
             </span>
           </span>
         </Row>
       ))}
-      {skills.map((skill) => (
+      {found.skills.length > 1 ? (
         <Row
-          key={skill.id}
+          className="text-link"
           onClick={() =>
-            actions.openModal({ kind: "skill", skillId: skill.id })
+            save(allOn ? [] : found.skills.map((skill) => skill.name))
           }
         >
-          <Sparkles className="text-fg-2" size={16} />
-          <span className="flex-1">
-            <span className="block">{skill.name}</span>
-            <span className="text-fg-3 block truncate text-[12px]">
-              {skill.description}
-            </span>
-          </span>
-          <ChevronRight className="text-fg-3" size={16} />
+          <CheckCheck size={16} /> {allOn ? "Turn all off" : "Use all"}
         </Row>
-      ))}
-      <Row
-        className="text-link"
-        onClick={() => actions.openModal({ kind: "skill", skillId: null })}
-      >
-        <Plus size={16} /> New skill
-      </Row>
+      ) : null}
     </Group>
   );
 }

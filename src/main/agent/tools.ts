@@ -6,10 +6,10 @@ import { Cron } from "croner";
 import { z } from "zod";
 import { isAcknowledgement } from "@/agent/acknowledgements";
 import { placeFor } from "@/agent/approvals";
-import { builtinSkills, withBuiltins } from "@/agent/builtin-skills";
+import { usableSkills } from "@/agent/builtin-skills";
+import { readHostSkill } from "@/agent/host-skills";
 import { waitFor } from "@/agent/waiters";
 import { formatSnapshot } from "@/computer/page-script";
-import { isInstalled } from "@/env";
 import { redact } from "@/redact";
 import { watchCommands, watchProblem } from "@/routine-watch";
 import type { Services } from "@/services";
@@ -124,6 +124,27 @@ export function createTools(services: Services, run: Run): ToolSet {
   const { bot, conversationId, signal } = run;
   // Mod code and theme.css are drafts here (or off limits), so no bot can change what runs without the human.
   const workspace = services.mods.filesFor(services.workspaceFor(bot));
+
+  /** read_skill: a skill's instructions, or for one on this Mac, a file in its folder. */
+  const readSkill = async (name: string, file?: string) => {
+    const skills = await usableSkills(
+      store.skills.all(),
+      store.settings().hostSkills
+    );
+    const skill = skills.find(
+      (candidate) => candidate.name.toLowerCase() === name.toLowerCase()
+    );
+    if (!skill) {
+      return `No skill named "${name}". Skills:\n${skills.map((each) => `- ${each.name}: ${each.description}`).join("\n")}`;
+    }
+    // Only skills on this Mac have a folder; saved and built-in ones are all instructions.
+    if ("dir" in skill) {
+      return readHostSkill(skill, file);
+    }
+    return file
+      ? `${skill.name} has no folder, so there's no ${file} to open. Leave out file for its instructions.`
+      : skill.body;
+  };
 
   const event = (
     icon: EventIcon,
@@ -652,24 +673,27 @@ export function createTools(services: Services, run: Run): ToolSet {
         return "Deleted.";
       },
     }),
-    read_skill: tool({
-      description:
-        "Load a skill's step-by-step instructions (saved or built in). A name that doesn't match lists every skill.",
-      inputSchema: z.object({ name: z.string() }),
-      execute: ({ name }) => {
-        const skills = withBuiltins(
-          store.skills.all(),
-          builtinSkills(isInstalled)
-        );
-        const skill = skills.find(
-          (candidate) => candidate.name.toLowerCase() === name.toLowerCase()
-        );
-        return (
-          skill?.body ??
-          `No skill named "${name}". Skills:\n${skills.map((each) => `- ${each.name}: ${each.description}`).join("\n")}`
-        );
-      },
-    }),
+    // Only skills on this Mac have folders to open files in, so nobody pays for `file` until one is on.
+    read_skill:
+      store.settings().hostSkills.length > 0
+        ? tool({
+            description:
+              "Load a skill's step-by-step instructions. With file, opens a file in the skill's folder that they point at. A name that doesn't match lists every skill.",
+            inputSchema: z.object({
+              name: z.string(),
+              file: z
+                .string()
+                .optional()
+                .describe("Such as references/guide.md"),
+            }),
+            execute: ({ name, file }) => readSkill(name, file),
+          })
+        : tool({
+            description:
+              "Load a skill's step-by-step instructions. A name that doesn't match lists every skill.",
+            inputSchema: z.object({ name: z.string() }),
+            execute: ({ name }) => readSkill(name),
+          }),
     recall: tool({
       description:
         "Search your older memories (the newest are already in your instructions) for any of these words.",

@@ -616,6 +616,8 @@ export type Settings = {
   commandPolicy: "ask" | "allow";
   /** Keeps the Mac from sleeping while bots work or a routine is about to run. */
   keepAwake: boolean;
+  /** Skills other agent tools installed on this Mac that bots may use, by name. None until the human turns one on. */
+  hostSkills: string[];
 };
 
 export type TerminalEntry = {

@@ -1,10 +1,12 @@
+import { hostSkills, turnedOn } from "@/agent/host-skills";
+import { isInstalled } from "@/env";
 import type { Skill } from "@/shared/types";
 
 // Skills that ship with the app, for tools bots can use when they're installed
 // on this Mac. A bot sees one line each in its instructions (only for tools it
 // can actually run, so nobody pays for the rest) and reads the body with
 // read_skill when a task calls for it. A skill the human saved under the same
-// name wins.
+// name wins, and so does one on this Mac they turned on (see host-skills.ts).
 
 type BuiltinSkill = Skill & {
   /** The command it teaches; the skill is offered only when it's on the PATH. */
@@ -84,14 +86,39 @@ export const builtinSkills = (installed: (program: string) => boolean) =>
     ({ program: _program, ...skill }): Skill => skill
   );
 
-/** Saved skills first; a built-in one shows only when no saved skill has its name. */
-export function withBuiltins(
+/**
+ * One list from saved skills, the ones on this Mac the human turned on, and
+ * built-in ones. On a name clash the first wins in that order, and the list
+ * keeps it too, so the prompt's cap cuts the human's own skills last.
+ */
+export function mergeSkills<
+  Saved extends { name: string },
+  Host extends { name: string },
+  Builtin extends { name: string },
+>(
+  saved: readonly Saved[],
+  host: readonly Host[],
+  builtins: readonly Builtin[]
+): (Saved | Host | Builtin)[] {
+  const taken = new Set<string>();
+  return [...saved, ...host, ...builtins].filter((skill) => {
+    const name = skill.name.toLowerCase();
+    if (taken.has(name)) {
+      return false;
+    }
+    taken.add(name);
+    return true;
+  });
+}
+
+/** The skills bots can use now. `hostNames` are the ones on this Mac turned on in Settings; none means no scan at all. */
+export async function usableSkills(
   saved: readonly Skill[],
-  builtins: readonly Skill[]
+  hostNames: readonly string[]
 ) {
-  const names = new Set(saved.map((skill) => skill.name.toLowerCase()));
-  return [
-    ...builtins.filter((skill) => !names.has(skill.name.toLowerCase())),
-    ...saved,
-  ];
+  const host =
+    hostNames.length > 0
+      ? turnedOn((await hostSkills.current()).skills, hostNames)
+      : [];
+  return mergeSkills(saved, host, builtinSkills(isInstalled));
 }

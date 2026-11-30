@@ -83,6 +83,7 @@ export const useStore = create<State>()(() => ({
     copilot: { model: "" },
     commandPolicy: "ask",
     keepAwake: true,
+    hostSkills: [],
   },
   bots: [],
   conversations: [],

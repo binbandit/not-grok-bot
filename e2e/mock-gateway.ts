@@ -151,13 +151,35 @@ function routineCheck(last: string, step: number): Reply | null {
   return null;
 }
 
-/** A turn of steps, the second slow to come, so a test can pause the team in between (see always-on.spec.ts). */
+/** A bot loading a skill on this Mac, a file it points at, and one outside its folder, in one step (see host-skills.spec.ts). */
+function hostSkillReply(last: string, step: number): Reply | null {
+  if (!last.includes("Use the release notes skill")) {
+    return null;
+  }
+  return step === 0
+    ? {
+        calls: [
+          { tool: "read_skill", args: { name: "release-notes" } },
+          {
+            tool: "read_skill",
+            args: { name: "release-notes", file: "references/style.md" },
+          },
+          {
+            tool: "read_skill",
+            args: { name: "release-notes", file: "../../secret.txt" },
+          },
+        ],
+      }
+    : { text: "Read the skill." };
+}
+
+/** A turn of steps, the second slow to come, so a test can pause the team in between (see always-on.spec.ts), or a skill's reads. */
 function stepByStep(last: string, step: number): Reply | null {
   if (last.includes("The team was paused partway through")) {
     return { text: "Picked it back up." };
   }
   if (!last.includes("Write the notes step by step")) {
-    return null;
+    return hostSkillReply(last, step);
   }
   const plan: Reply[] = [
     { tool: "write_file", args: { path: "one.txt", content: "one" } },

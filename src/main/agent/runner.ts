@@ -6,7 +6,7 @@ import {
   waitedMidway,
   withWaitedNote,
 } from "@/agent/background-work";
-import { builtinSkills, withBuiltins } from "@/agent/builtin-skills";
+import { usableSkills } from "@/agent/builtin-skills";
 import type { Engine, TurnPart, TurnRequest } from "@/agent/engines/types";
 import { historyLines, producedSince } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
@@ -38,7 +38,6 @@ import {
   scopeHistory,
 } from "@/agent/turns";
 import type { Chat } from "@/chat";
-import { isInstalled } from "@/env";
 import { describeError } from "@/errors";
 import { isTaskBot } from "@/projects";
 import type { Services } from "@/services";
@@ -376,7 +375,7 @@ export function createRunner(services: Services) {
     };
 
     const workspaceDir = services.workspaceFor(bot).root;
-    const skills = withBuiltins(store.skills.all(), builtinSkills(isInstalled));
+    const skills = await usableSkills(store.skills.all(), settings.hostSkills);
     const memories = store.memories
       .all()
       .filter((memory) => memory.botId === bot.id);

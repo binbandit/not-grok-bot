@@ -52,7 +52,8 @@ const CONNECTED = /Connected · replied “ready”/u;
 
 /**
  * Launches the built app with a throwaway profile and home folder, pointed at a
- * scripted gateway. `env` adds to its environment (NGB_HOME picks another home);
+ * scripted gateway. `env` adds to its environment (NGB_HOME picks another home,
+ * NGB_SKILLS_HOME a home whose agent tools' skills it finds);
  * `path` puts more folders of fakes on its PATH, after the plan CLIs' (a fake gh, say);
  * `before` puts folders ahead of the plan CLIs' fakes (the token bench's real CLIs);
  * `args` go to Electron (Chromium switches, say).
@@ -98,6 +99,8 @@ export async function launchApp({
         NGB_SAFE_MODE: "0",
         // Never the human's own Claude Code settings (their gateway and its token).
         NGB_CLAUDE_CONFIG_DIR: join(dataDir, "claude-code"),
+        // Nor the skills on this Mac: Settings → Skills looks in an empty home unless a test brings one.
+        NGB_SKILLS_HOME: join(dataDir, "skills-home"),
         ...env,
         NGB_DATA_DIR: dataDir,
       },

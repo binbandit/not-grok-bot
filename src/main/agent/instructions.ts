@@ -57,7 +57,8 @@ type Context = {
   groupWith: Bot[] | null;
   memories: Memory[];
   routines: Routine[];
-  skills: Skill[];
+  /** Each is one line, its name and description; read_skill loads the rest. */
+  skills: Pick<Skill, "name" | "description">[];
   /** The tools this turn has; lines about a tool go only to bots that have it. All of them when unset. */
   toolNames?: readonly string[];
   userName: string;

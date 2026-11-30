@@ -55,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   copilot: { model: "" },
   commandPolicy: "ask",
   keepAwake: true,
+  hostSkills: [],
 };
 
 export const directConversationId = (botId: string) => `dm:${botId}`;

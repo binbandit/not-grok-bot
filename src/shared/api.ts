@@ -96,6 +96,20 @@ export type LoginItem = {
 /** Where the app keeps its things, for Settings → Data. */
 export type DataInfo = { dataDir: string; logFile: string; version: string };
 
+/** A skill installed on this Mac for another agent tool (Claude Code, Codex and the like), for Settings → Skills. */
+export type HostSkillInfo = {
+  name: string;
+  description: string;
+  /** Its folder, with ~ for the home folder. */
+  path: string;
+};
+
+export type HostSkillsInfo = {
+  skills: HostSkillInfo[];
+  /** Folders with a SKILL.md the app can't use, and why. */
+  skipped: { path: string; reason: string }[];
+};
+
 /** A folder in the home folder's mods/, for Settings → Mods. */
 export type ModInfo = {
   /** Its folder name, which identifies it. */
@@ -205,6 +219,7 @@ export type Api = {
         | "codex"
         | "copilot"
         | "keepAwake"
+        | "hostSkills"
       >
     >
   ) => Promise<void>;
@@ -337,6 +352,10 @@ export type Api = {
 
   saveSkill: (id: string | null, draft: SkillDraft) => Promise<Skill>;
   deleteSkill: (id: string) => Promise<void>;
+  /** Looks again for skills other agent tools installed on this Mac. Bots use the ones in `settings.hostSkills`. */
+  hostSkills: () => Promise<HostSkillsInfo>;
+  /** Opens a skill on this Mac's folder in the Finder, by its name. */
+  openHostSkill: (name: string) => Promise<void>;
 
   saveConnector: (
     id: string | null,
