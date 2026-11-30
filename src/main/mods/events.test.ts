@@ -9,7 +9,7 @@ import { directConversationId, openStore } from "@/store";
 type Delivered = { [E in keyof ModEvents]: [E, ModEvents[E]] }[keyof ModEvents];
 
 /** A store whose emits go through the feed, as main's do, and what the feed delivered. */
-function setup() {
+function setup(since = 0) {
   const delivered: Delivered[] = [];
   let feed: ReturnType<typeof createEventFeed> | null = null;
   const store = openStore(":memory:", (event, payload) =>
@@ -21,8 +21,10 @@ function setup() {
     instructions: "",
     mark: { color: "blue", shape: "circle" },
   });
-  feed = createEventFeed(store, (event, payload) =>
-    delivered.push([event, payload] as Delivered)
+  feed = createEventFeed(
+    store,
+    (event, payload) => delivered.push([event, payload] as Delivered),
+    since
   );
   const emit = <K extends keyof Events>(event: K, payload: Events[K]) =>
     feed?.(event, payload);
@@ -75,6 +77,20 @@ test("a message goes out once it's finished, and only once", () => {
   });
   const [, second] = delivered[1] ?? [];
   expect(second).toMatchObject({ from: { id: bot.id, name: "Researcher" } });
+});
+
+test("a reaction on a message from before mods started doesn't make it news", () => {
+  const { store, bot, delivered } = setup(10);
+  store.items.put({
+    id: "old",
+    conversationId: directConversationId(bot.id),
+    createdAt: 5,
+    kind: "user",
+    text: "Find flights",
+    attachments: [],
+    reactions: [{ emoji: "👍", botId: bot.id, at: 12 }],
+  });
+  expect(delivered).toEqual([]);
 });
 
 test("a turn's end carries everything the bot said in it", () => {

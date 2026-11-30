@@ -21,7 +21,15 @@ type Observers = {
 const REMEMBERED_MESSAGES = 2000;
 const TURN_ITEMS = 60;
 
-export function createEventFeed(store: Store, deliver: Deliver) {
+/**
+ * `startedAt` is when mods started: a message from before then (re-saved
+ * because someone reacted to it, say) isn't news.
+ */
+export function createEventFeed(
+  store: Store,
+  deliver: Deliver,
+  startedAt = Date.now()
+) {
   const delivered = new Set<string>();
   // Task bots already waiting when mods start aren't news.
   const reviewing = new Set(
@@ -114,7 +122,7 @@ export function createEventFeed(store: Store, deliver: Deliver) {
       for (const item of upserts) {
         const finished =
           item.kind === "user" || (item.kind === "bot" && !item.streaming);
-        if (!finished || delivered.has(item.id)) {
+        if (!finished || delivered.has(item.id) || item.createdAt < startedAt) {
           continue;
         }
         const conversation = store.conversations.get(conversationId);
