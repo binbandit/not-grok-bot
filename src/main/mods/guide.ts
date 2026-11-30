@@ -338,6 +338,10 @@ is a message too.
   \`Group\` and \`Row\` (grouped lists), \`Field\`, \`Chip\`, \`Toggle\`, \`Segmented\`,
   \`MarkGlyph\` and \`BotAvatar\` (a bot's mark), \`Markdown\`, \`Icon\` (names in
   \`UiIconName\`), \`inputClass\`, \`textareaClass\` and \`cx\`.
+- A mark (\`ModMark\`) is a \`color\`, a \`shape\` and \`eyes\`, by name; unset
+  \`eyes\` are the slanted ones. Pass \`bot.mark\` as it is, or make one up
+  (\`{ color: "navy", shape: "mochi", eyes: "wink" }\`); a name this version
+  doesn't have is drawn as one it does.
 - \`ngb.hooks\`: \`useBots\`, \`useConversations\`, \`useOpenChat\`, \`useMessages(id)\`,
   \`useSettings\`, \`useWorking\`. Read-only, and React hooks: call them while a
   component renders.

@@ -277,14 +277,33 @@
   }
 }
 
+/* Sparkly eyes twinkle instead: a quarter turn as they shrink and grow back. */
+@keyframes mark-twinkle {
+  0%,
+  24%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: rotate(45deg) scale(0.45);
+  }
+}
+
+/* A group's marks take turns: each sets --mark-delay (mark.tsx). */
 .mark-react {
   transform-origin: 50% 92%;
   animation: mark-hop 0.52s cubic-bezier(0.3, 0.7, 0.4, 1) both;
+  animation-delay: var(--mark-delay, 0s);
 }
-.mark-react .mark-eyes {
+/* Each eye blinks about its own middle; a wink's closed eye isn't one (mark.tsx). */
+.mark-react .mark-eye {
   transform-origin: center;
   transform-box: fill-box;
   animation: mark-blink 0.52s ease-in-out both;
+  animation-delay: var(--mark-delay, 0s);
+}
+.mark-react [data-eyes="sparkle"] .mark-eye {
+  animation-name: mark-twinkle;
 }
 /* Its eyes glance up when the pointer comes near. */
 .mark-gaze {
@@ -296,7 +315,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mark-react,
-  .mark-react .mark-eyes {
+  .mark-react .mark-eye {
     animation: none;
   }
   .mark-gaze {

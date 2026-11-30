@@ -19,7 +19,17 @@ export type MarkColor =
   | "blue"
   | "purple"
   | "pink"
-  | "gray";
+  | "gray"
+  | "lime"
+  | "sky"
+  | "magenta"
+  | "wine"
+  | "tan"
+  | "olive"
+  | "forest"
+  | "navy"
+  | "plum"
+  | "slate";
 
 export type MarkShape =
   | "circle"
@@ -29,10 +39,31 @@ export type MarkShape =
   | "triangle"
   | "hexagon"
   | "cloud"
-  | "drop";
+  | "drop"
+  | "heart"
+  | "star"
+  | "diamond"
+  | "flower"
+  | "mochi"
+  | "bear"
+  | "burst"
+  | "capsule";
 
-/** How a bot looks everywhere: a colored shape with two eyes. */
-export type ModMark = { color: MarkColor; shape: MarkShape };
+export type MarkEyes =
+  | "slanted"
+  | "dots"
+  | "happy"
+  | "wink"
+  | "glance"
+  | "sleepy"
+  | "sparkle"
+  | "wide";
+
+/**
+ * How a bot looks everywhere: a colored shape with two eyes. `eyes` unset is
+ * "slanted". A name this version doesn't know is drawn as one it does.
+ */
+export type ModMark = { color: MarkColor; shape: MarkShape; eyes?: MarkEyes };
 
 /** A bot, as mods see it. */
 export type ModBot = {
@@ -328,7 +359,7 @@ export type UiIconName =
 /** The app's own building blocks, so mods look native. */
 export type UiKit = {
   Button: UiComponent<{
-    variant?: "primary" | "secondary" | "ghost" | "danger";
+    variant?: "primary" | "secondary" | "mochi" | "danger";
     size?: "sm" | "md" | "lg";
     onClick?: () => void;
     disabled?: boolean;

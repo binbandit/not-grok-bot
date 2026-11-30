@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { addBot, freshMark } from "@/bots";
 import { remoteUrl } from "@/git";
+import { sameLook } from "@/shared/marks";
 import type {
   TeammateTemplate,
   TeammateTemplateId,
@@ -60,16 +61,12 @@ export async function hireTeammate(
   };
   const taken = store.bots
     .all()
-    .some(
-      (bot) =>
-        bot.mark.color === template.mark.color &&
-        bot.mark.shape === template.mark.shape
-    );
+    .some((bot) => sameLook(bot.mark, template.mark));
   const { bot: hired } = addBot(store, {
     name,
     role: template.role,
     instructions: fillTemplate(template.instructions, facts),
-    // Another repo's teammate of the same kind gets a color of its own.
+    // Another repo's teammate of the same kind gets a look of its own.
     mark: taken ? freshMark(store, template.mark.shape) : template.mark,
     projectId: project.id,
   });

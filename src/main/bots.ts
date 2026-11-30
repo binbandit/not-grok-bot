@@ -1,24 +1,17 @@
 import { randomUUID } from "node:crypto";
-import type { Bot, Mark, MarkColor, MarkShape } from "@/shared/types";
-import { MARK_COLORS, MARK_SHAPES } from "@/shared/types";
+import { suggestMark } from "@/shared/marks";
+import type { Bot, Mark, MarkShape } from "@/shared/types";
 import type { Store } from "@/store";
 import { directConversationId } from "@/store";
 
 // Creating and removing a bot touches several collections; these keep them consistent.
 
-const pick = <T>(options: readonly T[], fallback: T) =>
-  options[Math.floor(Math.random() * options.length)] ?? fallback;
-
-/** A mark in a color nobody on the team has yet, when one is left. */
-export function freshMark(store: Store, shape?: MarkShape): Mark {
-  const colors = Object.keys(MARK_COLORS) as MarkColor[];
-  const used = new Set(store.bots.all().map((bot) => bot.mark.color));
-  const unused = colors.filter((color) => !used.has(color));
-  return {
-    color: pick(unused.length > 0 ? unused : colors, "green"),
-    shape: shape ?? pick(MARK_SHAPES, "circle"),
-  };
-}
+/** A look that stands out from the team's (suggestMark), keeping `shape` when given. */
+export const freshMark = (store: Store, shape?: MarkShape): Mark =>
+  suggestMark(
+    store.bots.all().map((bot) => bot.mark),
+    { shape }
+  );
 
 /** Adds a bot along with its direct chat. */
 export function addBot(

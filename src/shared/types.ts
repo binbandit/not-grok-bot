@@ -1,17 +1,30 @@
 // The domain model shared by the main process (source of truth) and the renderer.
 
+// A bot's look. Names and colors never change once shipped, since bots, packs
+// and mods keep them; marks from before eyes have none and get slanted ones.
+// The order is the look picker's: colors around the wheel, bright then deep.
 export const MARK_COLORS = {
-  black: "#1c1c1e",
-  brown: "#8e5f3f",
   red: "#e5484d",
   orange: "#ef7a2c",
   amber: "#f2a93b",
+  lime: "#8fbf3c",
   green: "#5bbd78",
   teal: "#4fb3a7",
+  sky: "#3aa6e2",
   blue: "#4a7cf6",
   purple: "#8b5cf0",
+  magenta: "#c04fd0",
   pink: "#e0559c",
+  wine: "#91304a",
+  brown: "#8e5f3f",
+  tan: "#c29970",
+  olive: "#888f3d",
+  forest: "#31825a",
+  navy: "#2c4a86",
+  plum: "#66428a",
+  slate: "#5c718a",
   gray: "#6e6e73",
+  black: "#1c1c1e",
 } as const;
 export type MarkColor = keyof typeof MARK_COLORS;
 
@@ -20,15 +33,40 @@ export const MARK_SHAPES = [
   "blob",
   "square",
   "pill",
+  "capsule",
   "triangle",
+  "diamond",
   "hexagon",
   "cloud",
   "drop",
+  "heart",
+  "star",
+  "flower",
+  "burst",
+  "mochi",
+  "bear",
 ] as const;
 export type MarkShape = (typeof MARK_SHAPES)[number];
 
+export const MARK_EYES = [
+  "slanted",
+  "dots",
+  "wide",
+  "glance",
+  "happy",
+  "sleepy",
+  "wink",
+  "sparkle",
+] as const;
+export type MarkEyes = (typeof MARK_EYES)[number];
+
 /** How a bot looks everywhere: a colored shape with two eyes. */
-export type Mark = { color: MarkColor; shape: MarkShape };
+export type Mark = {
+  color: MarkColor;
+  shape: MarkShape;
+  /** Unset is the slanted eyes every mark started with. */
+  eyes?: MarkEyes;
+};
 
 export type Bot = {
   id: string;
