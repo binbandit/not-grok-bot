@@ -369,7 +369,7 @@ export type UiIconName =
 /** The app's own building blocks, so mods look native. */
 export type UiKit = {
   Button: UiComponent<{
-    variant?: "primary" | "secondary" | "mochi" | "danger";
+    variant?: "primary" | "secondary" | "ghost" | "danger";
     size?: "sm" | "md" | "lg";
     onClick?: () => void;
     disabled?: boolean;
