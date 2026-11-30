@@ -344,7 +344,9 @@ is a message too.
   doesn't have is drawn as one it does.
 - \`ngb.hooks\`: \`useBots\`, \`useConversations\`, \`useOpenChat\`, \`useMessages(id)\`,
   \`useSettings\`, \`useWorking\`. Read-only, and React hooks: call them while a
-  component renders.
+  component renders. A message (from \`useMessages\`, or a slot's \`message\`)
+  has \`reactions\`: the emoji on it like tapbacks, one per person, oldest
+  first (\`botId\` is null for the human).
 - \`ngb.actions\`: \`openChat(id)\`, \`openSettings(tab)\`, \`openComputer(botId)\`,
   \`send(conversationId, text)\` (as the human), \`runCommand(id)\` (this mod's).
 - \`ngb.call(name, input)\` runs this mod's \`main.js\` handler and resolves with

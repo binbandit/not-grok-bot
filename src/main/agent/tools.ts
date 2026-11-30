@@ -14,11 +14,13 @@ import { redact } from "@/redact";
 import { watchCommands, watchProblem } from "@/routine-watch";
 import type { Services } from "@/services";
 import { commandRuleFor, readsOnly } from "@/shared/approval-rules";
+import { emojiOf, reactionTarget } from "@/shared/reactions";
 import type { Bot, EventIcon } from "@/shared/types";
 
 /** How a message to a teammate went: answered, or (with a note for the sender) queued, delivered without a reply, or refused. */
 export type Delegated =
-  | { status: "replied"; reply: string }
+  /** `reaction` is the emoji they put on the message, when that was their answer. */
+  | { status: "replied"; reply: string; reaction?: string }
   | { status: "queued" | "delivered" | "refused"; note: string };
 
 export type Run = {
@@ -28,6 +30,8 @@ export type Run = {
   vision: boolean;
   /** Bots waiting on this one's reply (they asked it for something). */
   waitingOnMe: string[];
+  /** The outside caller's message this turn answers (an `ngb ask`), if any. */
+  answering?: string;
   /** Hands a message to a teammate and resolves with their reply. */
   delegate: (to: Bot, message: string) => Promise<Delegated>;
   /** Notes that this task bot reported to its chief during the turn. */
@@ -65,6 +69,8 @@ const hostOf = (url: string) => {
 
 const OPTION_LETTER = /^\s*\(?[A-Ja-j1-9]\s*[).:\]-]\s+/u;
 const NOT_LETTERS = /[^\p{L}\p{N}]+/u;
+/** How far back a bot's reaction looks for the message it's for. */
+const REACT_LOOKBACK = 40;
 /** Memories one recall returns, newest first. */
 const RECALL_LIMIT = 20;
 const LEADING_AT = /^@/u;
@@ -487,6 +493,30 @@ export function createTools(services: Services, run: Run): ToolSet {
         return "Question posted. End your turn now; their answer will arrive as a new message.";
       },
     }),
+    react: tool({
+      description:
+        "Put an emoji on a message, like a tapback, instead of a reply that would only acknowledge it (thanks, ok, a joke). It's your whole answer: your turn ends.",
+      inputSchema: z.object({
+        emoji: z.string().describe("One emoji, e.g. 👍 ❤️ 😂"),
+        to: z
+          .string()
+          .optional()
+          .describe("Words from the message, if it isn't the latest"),
+      }),
+      execute: ({ emoji, to }) => {
+        const target = reactionTarget(
+          store.items.recent(conversationId, REACT_LOOKBACK),
+          { self: bot.id, words: to, answering: run.answering }
+        );
+        if (!target) {
+          return "There's no message to react to.";
+        }
+        // The turn ends either way, so a name ("thumbs up") or no emoji at all still says something.
+        const chosen = emojiOf(emoji) ?? "👍";
+        chat.react(target.id, { emoji: chosen, botId: bot.id });
+        return `Reacted ${chosen}.`;
+      },
+    }),
     request_takeover: tool({
       description:
         "Hand your browser screen to the human for a step only they should do (signing in, 2FA, CAPTCHAs, payments). Waits until they hand it back.",
@@ -726,11 +756,13 @@ export function createTools(services: Services, run: Run): ToolSet {
         if (result.status !== "replied") {
           return result.note;
         }
+        // A teammate whose whole answer was a reaction said that much.
+        const reacted = result.reaction ? `Reacted ${result.reaction}` : "";
         event("message-in", `Message from ${target.name}`, {
-          detail: result.reply,
+          detail: result.reply || reacted,
           targetBotId: target.id,
         });
-        return result.reply || `${target.name} didn't reply.`;
+        return result.reply || reacted || `${target.name} didn't reply.`;
       },
     }),
   };

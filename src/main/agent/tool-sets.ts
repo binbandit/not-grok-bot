@@ -36,6 +36,7 @@ const LEFT_OUT: Record<ToolRole, readonly string[]> = {
   // A task bot is temporary and answers to its chief: routines, memories and
   // skills would outlive it, what it learns goes in its report, and it
   // reports blocked instead of asking the human or handing them its screen.
+  // Nobody thanks it in a chat of its own, so it never needs to react.
   task: [
     "create_routine",
     "delete_routine",
@@ -43,6 +44,7 @@ const LEFT_OUT: Record<ToolRole, readonly string[]> = {
     "recall",
     "save_skill",
     "ask_user",
+    "react",
     "send_file",
     "request_takeover",
   ],

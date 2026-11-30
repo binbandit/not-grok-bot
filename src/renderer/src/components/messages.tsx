@@ -28,8 +28,9 @@ import { DraftChangesView } from "@/components/draft-changes";
 import { BotAvatar, MarkGlyph } from "@/components/mark";
 import { Markdown } from "@/components/markdown";
 import type { MenuEntry } from "@/components/menu";
-import { closeMenu, openMenu } from "@/components/menu";
+import { openMenu } from "@/components/menu";
 import { modMenuEntries, replaceable } from "@/components/mod-ui";
+import { TapbackPicker, WithReactions } from "@/components/reactions";
 import { Button, cx } from "@/components/ui";
 import { api } from "@/lib/bridge";
 import { splitFences } from "@/lib/fences";
@@ -46,6 +47,7 @@ import {
 } from "@/lib/store";
 import { splitMentions } from "@/shared/mentions";
 import { modMessage } from "@/shared/mod-views";
+import { canReact } from "@/shared/reactions";
 import type {
   ApprovalItem,
   BotItem,
@@ -61,7 +63,6 @@ import type {
 } from "@/shared/types";
 
 const LETTERS = "ABCDEFGHIJ";
-const REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮"];
 
 /** What "Copy" puts on the clipboard for each kind of message. */
 function copyText(item: Item) {
@@ -102,7 +103,7 @@ function speechEntries(item: Item): MenuEntry[] {
   return [entry];
 }
 
-/** Reactions, Reply, Copy, Read aloud and Mark as unread, like a long-press in Messages. */
+/** Tapbacks, Reply, Copy, Read aloud and Mark as unread, like a long-press in Messages. */
 export function messageMenu(event: React.MouseEvent, item: Item) {
   const text = copyText(item);
   const fromMods = modMenuEntries(item);
@@ -132,40 +133,11 @@ export function messageMenu(event: React.MouseEvent, item: Item) {
         ? [{ separator: true } as const, ...fromMods]
         : []),
     ],
-    <div className="border-line mb-1 flex gap-0.5 border-b px-1 pb-1.5">
-      {REACTIONS.map((emoji) => (
-        <button
-          className={cx(
-            "flex size-9 items-center justify-center rounded-full text-[19px] transition hover:scale-110 hover:bg-surface",
-            item.reaction === emoji && "bg-surface-strong"
-          )}
-          key={emoji}
-          onClick={() => {
-            void api.react(item.id, item.reaction === emoji ? null : emoji);
-            closeMenu();
-          }}
-          type="button"
-        >
-          {emoji}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Reaction({ emoji, side }: { emoji?: string; side: "left" | "right" }) {
-  if (!emoji) {
-    return null;
-  }
-  return (
-    <span
-      className={cx(
-        "absolute -top-3 flex size-7 items-center justify-center rounded-full bg-raised text-[15px] shadow-float ring-1 ring-line",
-        side === "right" ? "-left-3" : "-right-3"
-      )}
-    >
-      {emoji}
-    </span>
+    canReact(item) ? (
+      <div className="border-line mb-1 border-b px-1 pb-1.5">
+        <TapbackPicker item={item} />
+      </div>
+    ) : undefined
   );
 }
 
@@ -215,24 +187,35 @@ export function UserBubble({
   item: UserItem;
   quoted?: Item;
 }) {
+  // Reactions go on the text, or on the last file when there's only files.
+  const files = item.text ? item.attachments : item.attachments.slice(0, -1);
+  const lastFile = item.text ? undefined : item.attachments.at(-1);
   return (
     <div className="flex flex-col items-end gap-1">
-      {item.attachments.map((file) => (
+      {files.map((file) => (
         <FileChip align="right" file={file} key={file.path} />
       ))}
+      {lastFile ? (
+        <WithReactions item={item} side="left">
+          <div data-item-id={item.id}>
+            <FileChip align="right" file={lastFile} />
+          </div>
+        </WithReactions>
+      ) : null}
       {item.text ? (
-        <div
-          className="bubble-user selectable bg-bubble-user chat-bubble text-chat relative max-w-[72%] break-words whitespace-pre-wrap text-white"
-          data-item-id={item.id}
-        >
-          {quoted ? (
-            <div className="text-chat-xs mb-1 truncate border-l-2 border-white/40 pl-2 text-white/75">
-              {quotedText(quoted)}
-            </div>
-          ) : null}
-          <UserText text={item.text} />
-          <Reaction emoji={item.reaction} side="right" />
-        </div>
+        <WithReactions className="max-w-[72%]" item={item} side="left">
+          <div
+            className="bubble-user selectable bg-bubble-user chat-bubble text-chat break-words whitespace-pre-wrap text-white"
+            data-item-id={item.id}
+          >
+            {quoted ? (
+              <div className="text-chat-xs mb-1 truncate border-l-2 border-white/40 pl-2 text-white/75">
+                {quotedText(quoted)}
+              </div>
+            ) : null}
+            <UserText text={item.text} />
+          </div>
+        </WithReactions>
       ) : null}
       {/* Sent with ngb (a terminal, a script, another agent), like "Delivered" in Messages. */}
       {item.source ? (
@@ -259,14 +242,13 @@ function quotedText(item: Item) {
 function BuiltInBotBubble({ item }: { item: BotItem }) {
   return (
     <div
-      className="bg-bubble chat-bubble text-chat relative max-w-[72%] break-words"
+      className="bg-bubble chat-bubble text-chat break-words"
       data-item-id={item.id}
     >
       <Markdown text={item.text} />
       {item.streaming ? (
         <span className="bg-fg-2 ml-0.5 inline-block h-[0.965em] w-[2px] translate-y-[0.14em] animate-[blink_1s_steps(1)_infinite]" />
       ) : null}
-      <Reaction emoji={item.reaction} side="left" />
     </div>
   );
 }
@@ -306,11 +288,20 @@ export function ThoughtsLine({ item }: { item: ThoughtsItem }) {
   );
 }
 
-export const BotBubble = replaceable(
+const ModdableBotBubble = replaceable(
   "message.bot",
   BuiltInBotBubble,
   ({ item }) => ({ message: modMessage(item) })
 );
+
+/** A bot's bubble (or a mod's in its place), with its reactions on the far corner. */
+export function BotBubble({ item }: { item: BotItem }) {
+  return (
+    <WithReactions className="max-w-[72%]" item={item} side="right">
+      <ModdableBotBubble item={item} />
+    </WithReactions>
+  );
+}
 
 export function FileChip({
   file,
@@ -350,9 +341,11 @@ export function FileChip({
 
 export function FileMessage({ item }: { item: FileItem }) {
   return (
-    <div data-item-id={item.id}>
-      <FileChip file={item.file} />
-    </div>
+    <WithReactions item={item} side="right">
+      <div data-item-id={item.id}>
+        <FileChip file={item.file} />
+      </div>
+    </WithReactions>
   );
 }
 

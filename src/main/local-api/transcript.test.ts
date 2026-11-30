@@ -139,3 +139,27 @@ test("a turn's reply carries its files, an open question, or its failure", () =>
     error: "Gateway down",
   });
 });
+
+test("reactions ride along on their lines, and answer an ask that only got one", () => {
+  const [line] = chatLines(
+    [
+      {
+        ...base(),
+        kind: "user",
+        text: "thanks",
+        attachments: [],
+        reactions: [{ emoji: "👍", botId: "qa", at: 2 }],
+      },
+    ],
+    names,
+    "Sam"
+  );
+  expect(line?.reactions).toEqual([{ emoji: "👍", by: "QA" }]);
+  expect(replyFrom("QA", "", [], "👍")).toEqual({
+    bot: "QA",
+    status: "replied",
+    text: "",
+    files: [],
+    reaction: "👍",
+  });
+});

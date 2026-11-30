@@ -170,7 +170,11 @@ export function formatChat(
       );
     }
     const from = line.source ? ` · from ${line.source}` : "";
-    return `${style.bold(line.author ?? "")}${style.dim(`${from} · ${when}`)}\n${line.text}`;
+    // Under the message, the way a tapback hangs off its bubble.
+    const reactions = line.reactions?.length
+      ? `\n${style.dim(line.reactions.map(({ emoji, by }) => `${emoji} ${by}`).join("  "))}`
+      : "";
+    return `${style.bold(line.author ?? "")}${style.dim(`${from} · ${when}`)}\n${line.text}${reactions}`;
   });
   const footer = bot.working ? ["", style.dim(`${bot.name} is working…`)] : [];
   return [...blocks.join("\n\n").split("\n"), ...footer].join("\n");
@@ -187,6 +191,9 @@ export function formatReply(
   hint: { chat: string; answer: string }
 ) {
   const parts = [reply.text.trim()];
+  if (reply.reaction) {
+    parts.push(`${reply.bot} reacted ${reply.reaction} to your message.`);
+  }
   if (reply.files.length > 0) {
     parts.push(reply.files.map((file) => `Sent ${file}`).join("\n"));
   }

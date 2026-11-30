@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { dialog, shell } from "electron";
+import { app, dialog, shell } from "electron";
 
 import { backgroundHold } from "@/agent/background-work";
 import { builtinSkills } from "@/agent/builtin-skills";
@@ -9,6 +9,7 @@ import { createPlans } from "@/agent/engines/plans";
 import type { Runner } from "@/agent/runner";
 import { draftSkill } from "@/agent/teach";
 import { settleWaiter } from "@/agent/waiters";
+import { background } from "@/background";
 import { addBot, freshMark, removeBot } from "@/bots";
 import { createDataControls } from "@/data";
 import { isInstalled } from "@/env";
@@ -26,6 +27,7 @@ import type { Services } from "@/services";
 import type { Handlers } from "@/shared/api";
 import { modelFor } from "@/shared/models";
 import { addUsage, NO_USAGE } from "@/shared/plans";
+import { firstEmoji } from "@/shared/reactions";
 import type { Item, Snapshot } from "@/shared/types";
 import { directConversationId } from "@/store";
 import { hireTeammate } from "@/teammates";
@@ -369,11 +371,19 @@ export function createApi(
       }
     },
 
+    // The human's tapback: no bot wakes for it, and bots read it next turn.
     react: (itemId, emoji) => {
-      const item = store.items.get(itemId);
-      if (item) {
-        const { reaction: _previous, ...rest } = item;
-        store.items.put(emoji ? { ...rest, reaction: emoji } : (rest as Item));
+      const chosen = emoji === null ? null : firstEmoji(emoji);
+      if (emoji === null || chosen) {
+        chat.react(itemId, { emoji: chosen });
+      }
+    },
+
+    // Messages' "any emoji" opens the Mac's emoji picker. A test run's window
+    // stays out of sight, so the panel (which would come to the front) doesn't open.
+    showEmojiPanel: () => {
+      if (!background) {
+        app.showEmojiPanel();
       }
     },
 

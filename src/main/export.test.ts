@@ -213,3 +213,31 @@ test("file names swap out path separators and reserved characters", () => {
   expect(exportFileName("Q3: plans/ideas")).toBe("Q3- plans-ideas.md");
   expect(exportFileName("  ")).toBe("Chat.md");
 });
+
+test("reactions go under their message, the human's as theirs", () => {
+  const markdown = chatMarkdown(
+    {
+      conversation: direct,
+      items: [
+        {
+          ...base,
+          id: "r",
+          kind: "bot",
+          createdAt: at("2026-11-20T09:20:00Z"),
+          botId: "ada",
+          text: "Booked it.",
+          reactions: [
+            { emoji: "❤️", at: 1 },
+            { emoji: "👍", botId: "rex", at: 2 },
+          ],
+        },
+      ],
+      names,
+      userName: "Sam",
+    },
+    clock
+  );
+  expect(markdown).toContain(
+    "**Ada** · 9:20 AM\n\nBooked it.\n\n*Reactions: ❤️ Sam, 👍 Rex*"
+  );
+});

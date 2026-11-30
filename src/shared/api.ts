@@ -314,7 +314,10 @@ export type Api = {
     decision: "once" | "always" | "deny"
   ) => Promise<void>;
   resolveTakeover: (itemId: string) => Promise<void>;
+  /** Puts your reaction on a message, replacing yours; null takes it off. */
   react: (itemId: string, emoji: string | null) => Promise<void>;
+  /** Opens the Mac's emoji picker over the focused field, to react with any emoji. */
+  showEmojiPanel: () => Promise<void>;
   pickAttachments: () => Promise<FileRef[]>;
 
   /** `state` replaces the routine's notes for its next run; null clears them, leaving it out keeps them. */

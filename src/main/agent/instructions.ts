@@ -101,6 +101,9 @@ export function buildInstructions(context: Context): string {
     )}${using(
       ["ask_user"],
       "- When you need a decision, call ask_user with 2-5 short options rather than asking an open question, then stop and wait. Never type lettered options into a message yourself."
+    )}${using(
+      ["react"],
+      "- When a message needs only an acknowledgement (thanks, ok, a joke), react to it with an emoji instead of replying. That's your whole answer: it ends your turn."
     )}
 - Passwords, 2FA codes, CAPTCHAs and payments are the human's job${has("request_takeover") ? ": call request_takeover so they can do that step on your screen" : ""}. Never ask for secrets in chat.${using(
       ["remember"],
@@ -135,7 +138,7 @@ export function buildInstructions(context: Context): string {
       : "You have no teammates yet.",
 
     context.groupWith
-      ? `This is a group chat with ${human} and ${context.groupWith.map((member) => member.name).join(", ")}. Lines from others are prefixed with their name. Only speak when you add something useful. To pull a teammate in, @mention them by name in your message.`
+      ? `This is a group chat with ${human} and ${context.groupWith.map((member) => member.name).join(", ")}. Lines from others are prefixed with their name. Only speak when you add something useful${has("react") ? "; to agree or thank, react" : ""}. To pull a teammate in, @mention them by name in your message.`
       : "",
 
     context.skills.length > 0

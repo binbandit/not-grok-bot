@@ -37,7 +37,8 @@ test("a bot's thoughts sit above its reply, open and fold, and stay out of its h
     await expect(timeline.getByText("Weighing it up")).toHaveCount(0);
 
     // The bot's next turn sees its reply but never what it thought.
-    await composer.fill("Thanks");
+    // (Plain thanks would get a reaction, see reactions.spec.ts.)
+    await composer.fill("And tomorrow?");
     await composer.press("Enter");
     await expect(timeline.getByText("Got it.")).toBeVisible();
     const sent = JSON.stringify(gateway.requests.at(-1));

@@ -68,6 +68,11 @@ export const modMessage = (item: Item): ModMessage => ({
   text: messageText(item),
   streaming: "streaming" in item && item.streaming === true,
   createdAt: item.createdAt,
+  reactions: (item.reactions ?? []).map((reaction) => ({
+    emoji: reaction.emoji,
+    botId: reaction.botId ?? null,
+    at: reaction.at,
+  })),
 });
 
 /** A bot by id, or by name in any case (what mods pass as `bot`). */

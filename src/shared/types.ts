@@ -265,11 +265,23 @@ export type EventIcon =
   /** A note a mod posted. */
   | "mod";
 
+/**
+ * An emoji on a message, like a tapback in Messages: one per person, the
+ * human's or a bot's. Reacting again replaces it.
+ */
+export type Reaction = {
+  emoji: string;
+  /** The bot that reacted; absent for the human. */
+  botId?: string;
+  at: number;
+};
+
 type ItemBase = {
   id: string;
   conversationId: string;
   createdAt: number;
-  reaction?: string;
+  /** Oldest first. Only messages (yours, a bot's, a file it sent) get them. */
+  reactions?: Reaction[];
 };
 
 export type UserItem = ItemBase & {

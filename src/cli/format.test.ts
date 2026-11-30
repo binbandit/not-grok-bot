@@ -137,3 +137,34 @@ test("a reply that didn't happen says why", () => {
     text: "QA finished without saying anything.",
   });
 });
+
+test("reactions hang under their message, and can be a whole reply", () => {
+  const now = Date.parse("2026-11-26T10:05:00");
+  expect(
+    formatChat(
+      {
+        bot: info("QA"),
+        lines: [
+          {
+            at: now,
+            kind: "user",
+            author: "Sam",
+            text: "thanks",
+            reactions: [
+              { emoji: "👍", by: "QA" },
+              { emoji: "❤️", by: "Ada" },
+            ],
+          },
+        ],
+      },
+      PLAIN,
+      now
+    )
+  ).toEndWith("\nthanks\n👍 QA  ❤️ Ada");
+  expect(
+    formatReply(
+      { bot: "QA", status: "replied", text: "", files: [], reaction: "👍" },
+      hint
+    )
+  ).toEqual({ ok: true, text: "QA reacted 👍 to your message." });
+});

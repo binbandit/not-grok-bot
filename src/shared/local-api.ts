@@ -64,7 +64,12 @@ export type ChatLine = {
   text: string;
   /** Where a message sent from outside the app came from. */
   source?: string;
+  /** Emoji people and bots put on it, oldest first. */
+  reactions?: ChatReaction[];
 };
+
+/** Who put which emoji on a message ("You" for the human). */
+export type ChatReaction = { emoji: string; by: string };
 
 /** How a bot's turn went, for `ngb ask` and the MCP `ask_bot` tool. */
 export type Reply = {
@@ -79,6 +84,8 @@ export type Reply = {
   files: string[];
   question?: { text: string; options: string[] };
   error?: string;
+  /** The emoji the bot put on the message, often its whole answer to thanks. */
+  reaction?: string;
 };
 
 export type Status = {

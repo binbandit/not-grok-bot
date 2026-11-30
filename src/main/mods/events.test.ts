@@ -56,7 +56,7 @@ test("a message goes out once it's finished, and only once", () => {
     ...reply,
     text: "Looking now",
     streaming: false,
-    reaction: "👍",
+    reactions: [{ emoji: "👍", at: 3 }],
   });
 
   expect(

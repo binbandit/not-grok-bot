@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { plainText } from "@/shared/plain-text";
+import { canReact, withReaction } from "@/shared/reactions";
 import type { Item } from "@/shared/types";
 import type { Store } from "@/store";
 
@@ -159,6 +160,24 @@ export function createChat(store: Store, hooks: Hooks) {
           }
         },
       };
+    },
+
+    /**
+     * Puts the human's reaction (or bot `botId`'s) on a message, replacing
+     * theirs, or takes it off when `emoji` is null. Like a tapback it's
+     * quiet: the chat isn't marked unread, its preview stays, nobody is
+     * notified and no bot wakes. Returns the message, or nothing when it
+     * can't take reactions.
+     */
+    react(itemId: string, change: { emoji: string | null; botId?: string }) {
+      const item = store.items.get(itemId);
+      if (!(item && canReact(item))) {
+        return;
+      }
+      return store.items.put({
+        ...item,
+        reactions: withReaction(item.reactions, { ...change, at: Date.now() }),
+      });
     },
 
     /** Saves a changed item; pass `quiet` for streaming updates that shouldn't hit disk. */

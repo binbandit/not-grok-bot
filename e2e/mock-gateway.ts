@@ -22,6 +22,11 @@ const CHANGED_BOT = /\[(?<name>\S+)'s work changed after you approved it/u;
 const SEND_BACK = /send (?<name>\S+) back/iu;
 /** The note the app ends each turn's latest message with: "[Now: …]". */
 const TIME_NOTE = /\s*\[Now: [^\]]*\]$/u;
+/** A message that only says thanks, maybe from someone in a group ("Sam: thanks!"). */
+const THANKS = /^(?:[^:\n]+: )?thanks!?$/iu;
+/** A line from the app (a turn's note, why it started) rather than from someone in the chat. */
+const APP_NOTE = /^\[.*\]$/u;
+const SENT_FROM = /^\[Sent from [^\]]+\] /u;
 /** The gap between streamed words of reasoning, so "Thinking…" lasts long enough to see. */
 const REASONING_DELTA_MS = 120;
 /** A long Markdown answer of about 640 words, written a word every few milliseconds. */
@@ -419,6 +424,45 @@ function projectReply(
   }
 }
 
+/**
+ * Messages a reaction answers (see reactions.spec.ts): thanks get a 👍, and
+ * in a group, one bot's joke gets a laugh from the other.
+ */
+function reaction(last: string, step: number): Reply | null {
+  if (step > 0) {
+    return null;
+  }
+  // The newest message of the latest turn: not the app's notes, nor where it was sent from.
+  const latest =
+    last
+      .split("\n")
+      .map((line) => line.trim())
+      .findLast((line) => line && !APP_NOTE.test(line))
+      ?.replace(SENT_FROM, "") ?? "";
+  if (THANKS.test(latest)) {
+    return { tool: "react", args: { emoji: "👍" } };
+  }
+  if (latest.endsWith("cheer on the Researcher")) {
+    return { text: "@Researcher that otter joke made my day" };
+  }
+  if (latest.endsWith("otter joke made my day")) {
+    return { tool: "react", args: { emoji: "😂" } };
+  }
+  return null;
+}
+
+/** The parts of the script that come before the rest. */
+function firstReply(last: string, step: number): Reply | null {
+  if (last.includes("The app closed while you were in the middle")) {
+    return { text: "Back on it." };
+  }
+  // Several bots writing at once, for the UI benchmark (ui.bench.ts).
+  if (last.includes("Stream a long reply")) {
+    return { text: LONG_REPLY, wordMs: LONG_REPLY_WORD_MS };
+  }
+  return reaction(last, step) ?? stepByStep(last, step);
+}
+
 /** The script: what the "model" says given the conversation so far. */
 function reply(messages: Message[]): Reply {
   const last = textOf(messages.findLast((message) => message.role === "user"));
@@ -431,16 +475,9 @@ function reply(messages: Message[]): Reply {
   const answered = messages
     .slice(messages.findLastIndex((message) => message.role === "user") + 1)
     .filter((message) => message.role === "assistant").length;
-  if (last.includes("The app closed while you were in the middle")) {
-    return { text: "Back on it." };
-  }
-  // Several bots writing at once, for the UI benchmark (ui.bench.ts).
-  if (last.includes("Stream a long reply")) {
-    return { text: LONG_REPLY, wordMs: LONG_REPLY_WORD_MS };
-  }
-  const stepped = stepByStep(last, step);
-  if (stepped) {
-    return stepped;
+  const first = firstReply(last, step);
+  if (first) {
+    return first;
   }
   // A hand-off that keeps the teammate busy (see resume.spec.ts).
   if (last.includes("Hand this to the Researcher") && step === 0) {

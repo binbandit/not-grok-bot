@@ -218,7 +218,10 @@ export function createLocalHandlers(
               "botId" in item &&
               item.botId === bot.id
           );
-        return replyFrom(bot.name, end.reply, posted);
+        const reaction = store.items
+          .get(id)
+          ?.reactions?.find((each) => each.botId === bot.id)?.emoji;
+        return replyFrom(bot.name, end.reply, posted, reaction);
       } finally {
         clearInterval(watching);
         reply.release();

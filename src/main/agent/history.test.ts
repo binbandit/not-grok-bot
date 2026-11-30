@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { ModelMessage } from "ai";
-import { asMessages, compactOldPages, historyLines } from "@/agent/history";
+import {
+  asMessages,
+  compactOldPages,
+  historyLines,
+  producedSince,
+} from "@/agent/history";
+import { continueThread, noteLine } from "@/agent/threads";
 import type { Bot, Item } from "@/shared/types";
 
 const bot = (id: string, name: string): Bot => ({
@@ -207,6 +213,111 @@ describe("historyLines", () => {
       },
       { role: "user", text: "B: Vegetarian" },
     ]);
+  });
+});
+
+describe("reactions", () => {
+  const reading = { userName: "Sam", group: false };
+  const roles = (items: Item[], self = slm) =>
+    historyLines(items, self, bots, reading).map(({ role, text }) => ({
+      role,
+      text,
+    }));
+
+  test("each is a line of its own where it happened, worded for whoever reads it", () => {
+    const reply = {
+      ...base(),
+      kind: "bot" as const,
+      botId: "slm",
+      text: "Booked the **10am** table for two.",
+    };
+    const thanks = {
+      ...base(),
+      kind: "user" as const,
+      text: "thanks",
+      attachments: [],
+    };
+    const later = {
+      ...base(),
+      kind: "user" as const,
+      text: "And Friday?",
+      attachments: [],
+    };
+    const items: Item[] = [
+      { ...reply, reactions: [{ emoji: "❤️", at: later.createdAt }] },
+      {
+        ...thanks,
+        reactions: [{ emoji: "👍", botId: "slm", at: thanks.createdAt }],
+      },
+      later,
+    ];
+    expect(roles(items)).toEqual([
+      { role: "assistant", text: "Booked the **10am** table for two." },
+      { role: "user", text: "thanks" },
+      { role: "assistant", text: '[Reacted 👍 to "thanks"]' },
+      { role: "user", text: "And Friday?" },
+      // After the message it reacted to was answered: it goes where it happened.
+      {
+        role: "user",
+        text: '[Sam reacted ❤️ to your message "Booked the 10am table for two."]',
+      },
+    ]);
+    // A teammate reads the same reactions as someone else's.
+    expect(roles(items, cos).slice(2)).toEqual([
+      { role: "user", text: '[SLMob reacted 👍 to "thanks"]' },
+      { role: "user", text: "And Friday?" },
+      {
+        role: "user",
+        text: '[Sam reacted ❤️ to "Booked the 10am table for two."]',
+      },
+    ]);
+  });
+
+  test("one on a message the bot was already shown carries its thread on, so the prompt starts the same", () => {
+    const reply: Item = { ...base(), kind: "bot", botId: "slm", text: "Done." };
+    const shown = historyLines([reply], slm, bots, reading);
+    const thread = {
+      anchor: reply.id,
+      lines: [...shown, noteLine(1, "[Now: Monday]")],
+      produced: [],
+      by: { provider: "gateway" as const, model: "m" },
+    };
+    const reacted: Item = {
+      ...reply,
+      reactions: [{ emoji: "👍", at: reply.createdAt + 5 }],
+    };
+    const carried = continueThread(
+      thread,
+      historyLines([reacted], slm, bots, reading)
+    );
+    expect(carried?.lines.slice(0, 2)).toEqual(thread.lines);
+    expect(carried?.since.map((line) => line.text)).toEqual([
+      '[Sam reacted 👍 to your message "Done."]',
+    ]);
+  });
+
+  test("what a bot produced in a turn includes its reactions, and no one else's", () => {
+    const start = clock + 1;
+    const thanks: Item = {
+      ...base(),
+      kind: "user",
+      text: "thanks",
+      attachments: [],
+      reactions: [
+        { emoji: "👍", botId: "slm", at: start + 1 },
+        { emoji: "😂", botId: "cos", at: start + 1 },
+      ],
+    };
+    const earlier: Item = {
+      ...base(),
+      kind: "user",
+      text: "older",
+      attachments: [],
+      reactions: [{ emoji: "❤️", botId: "slm", at: start - 10 }],
+    };
+    expect(producedSince([earlier, thanks], slm, bots, reading, start)).toEqual(
+      [`reaction:${thanks.id}:slm`]
+    );
   });
 });
 

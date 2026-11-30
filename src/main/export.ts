@@ -101,6 +101,19 @@ export function chatMarkdown(chat: ChatExport, clock: Clock = {}): string {
   const message = (author: string, at: number, ...body: string[]) =>
     [`**${author}** · ${time(at)}`, ...body.filter(Boolean)].join("\n\n");
 
+  /** "*Reactions: ❤️ You, 👍 Ada*" under a message people reacted to. */
+  const reactions = (item: Item) =>
+    item.reactions?.length
+      ? italic(
+          `Reactions: ${item.reactions
+            .map(
+              (reaction) =>
+                `${reaction.emoji} ${reaction.botId ? who(reaction.botId) : you}`
+            )
+            .join(", ")}`
+        )
+      : "";
+
   /** "> Ada: the start of what you replied to" */
   const quote = (id: string | undefined) => {
     const quoted = id ? byId.get(id) : undefined;
@@ -121,11 +134,17 @@ export function chatMarkdown(chat: ChatExport, clock: Clock = {}): string {
           item.createdAt,
           quote(item.replyTo),
           item.text.trim(),
-          ...item.attachments.map((file) => `File: ${code(file.path)}`)
+          ...item.attachments.map((file) => `File: ${code(file.path)}`),
+          reactions(item)
         );
       case "bot":
         return item.text.trim()
-          ? message(who(item.botId), item.createdAt, item.text.trim())
+          ? message(
+              who(item.botId),
+              item.createdAt,
+              item.text.trim(),
+              reactions(item)
+            )
           : "";
       // An export is the conversation itself; thoughts were only ever an aside.
       case "thoughts":
@@ -134,7 +153,8 @@ export function chatMarkdown(chat: ChatExport, clock: Clock = {}): string {
         return message(
           who(item.botId),
           item.createdAt,
-          `File: ${code(item.file.path)}`
+          `File: ${code(item.file.path)}`,
+          reactions(item)
         );
       case "choice":
         return message(

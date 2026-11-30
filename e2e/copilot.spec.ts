@@ -147,9 +147,10 @@ test("GitHub Copilot: sign in through Terminal, think with only the bot's tools,
     expect(tools.availableTools).toEqual(
       expect.arrayContaining(["custom:write_file", "custom:run_command"])
     );
+    // Asking and reacting each end the turn.
     expect(
       tools.definitions.filter((tool) => tool.isTerminal).map((t) => t.name)
-    ).toEqual(["ask_user"]);
+    ).toEqual(["ask_user", "react"]);
     expect(
       requestsTo(home).findLast(
         ({ method }) => method === "session.options.update"

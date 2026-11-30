@@ -1,5 +1,5 @@
 import { redact } from "@/redact";
-import type { ChatLine, Reply } from "@/shared/local-api";
+import type { ChatLine, ChatReaction, Reply } from "@/shared/local-api";
 import type { Item } from "@/shared/types";
 
 // Chat items worded for a terminal or another agent: who said what, with
@@ -21,6 +21,15 @@ export function chatLines(
   const you = userName.trim() || "You";
   const who = (botId: string | null) =>
     (botId ? names.get(botId) : undefined) ?? "A bot";
+  const reacted = (item: Item): { reactions?: ChatReaction[] } =>
+    item.reactions?.length
+      ? {
+          reactions: item.reactions.map((reaction) => ({
+            emoji: reaction.emoji,
+            by: reaction.botId ? who(reaction.botId) : you,
+          })),
+        }
+      : {};
   const lineFor = (item: Item): ChatLine[] => {
     const at = item.createdAt;
     switch (item.kind) {
@@ -34,6 +43,7 @@ export function chatLines(
             author: you,
             text,
             ...(item.source ? { source: item.source } : {}),
+            ...reacted(item),
           },
         ];
       }
@@ -45,6 +55,7 @@ export function chatLines(
                 kind: "bot",
                 author: who(item.botId),
                 text: item.text.trim(),
+                ...reacted(item),
               },
             ]
           : [];
@@ -58,6 +69,7 @@ export function chatLines(
             kind: "bot",
             author: who(item.botId),
             text: `[Sent ${item.file.path}]`,
+            ...reacted(item),
           },
         ];
       case "choice": {
@@ -101,19 +113,31 @@ export function chatLines(
   return items.flatMap(lineFor);
 }
 
-/** What a bot posted during one turn, gathered into the answer for `ngb ask`. */
+/**
+ * What a bot posted during one turn, gathered into the answer for `ngb ask`,
+ * with the emoji it put on the message, if it reacted.
+ */
 export function replyFrom(
   bot: string,
   reply: string,
-  posted: readonly Item[]
+  posted: readonly Item[],
+  reaction?: string
 ): Reply {
   const files = posted.flatMap((item) =>
     item.kind === "file" ? [item.file.path] : []
   );
+  const reacted = reaction ? { reaction } : {};
   const question = posted.findLast((item) => item.kind === "choice");
   const error = posted.findLast((item) => item.kind === "error");
   if (error) {
-    return { bot, status: "failed", text: reply, files, error: error.text };
+    return {
+      bot,
+      status: "failed",
+      text: reply,
+      files,
+      error: error.text,
+      ...reacted,
+    };
   }
   if (question?.kind === "choice" && question.answer === null) {
     return {
@@ -122,7 +146,8 @@ export function replyFrom(
       text: reply,
       files,
       question: { text: question.question, options: question.options },
+      ...reacted,
     };
   }
-  return { bot, status: "replied", text: reply, files };
+  return { bot, status: "replied", text: reply, files, ...reacted };
 }

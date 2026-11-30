@@ -120,6 +120,16 @@ export type ModMessage = {
   /** True while a bot is still writing it. */
   streaming: boolean;
   createdAt: number;
+  /** Emoji people and bots put on it, like tapbacks, oldest first. One each. */
+  reactions: ModReaction[];
+};
+
+/** An emoji on a message. */
+export type ModReaction = {
+  emoji: string;
+  /** The bot that reacted; null for the human. */
+  botId: string | null;
+  at: number;
 };
 
 // ---------------------------------------------------------------------------

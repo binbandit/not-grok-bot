@@ -73,6 +73,16 @@ export function openStore(file: string, emit: Emit) {
     );
     CREATE INDEX IF NOT EXISTS items_by_conversation ON items (conversation_id, created_at);
   `);
+  // A message used to hold one reaction, always the human's; now everyone's are a list.
+  db.exec(`
+    UPDATE items SET data = json_remove(
+      json_set(data, '$.reactions', json_array(json_object(
+        'emoji', json_extract(data, '$.reaction'),
+        'at', json_extract(data, '$.createdAt')
+      ))),
+      '$.reaction'
+    ) WHERE json_extract(data, '$.reaction') IS NOT NULL;
+  `);
 
   const kvGet = db.prepare("SELECT value FROM kv WHERE key = ?");
   const kvPut = db.prepare(

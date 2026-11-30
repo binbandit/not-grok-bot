@@ -1,6 +1,8 @@
 import type { ModelMessage } from "ai";
 import { redact } from "@/redact";
-import type { Bot, Item } from "@/shared/types";
+import type { Reactable } from "@/shared/reactions";
+import { canReact, quoteOf } from "@/shared/reactions";
+import type { Bot, Item, Reaction } from "@/shared/types";
 
 // Bots see a conversation as a transcript built from the chat items, not as raw
 // tool-call logs. That keeps history compact, works with any provider, and lets
@@ -119,6 +121,42 @@ export type HistoryLine = {
   text: string;
 };
 
+/** A reaction's line: one per person per message. */
+export const reactionLineId = (itemId: string, reaction: Reaction) =>
+  `reaction:${itemId}:${reaction.botId ?? "human"}`;
+
+/** "[Reacted 👍 to "thanks"]" for the bot's own, "[Sam reacted ❤️ to your message "…"]" for anyone else's. */
+function describeReaction(
+  item: Reactable,
+  reaction: Reaction,
+  self: Bot,
+  bots: Names,
+  userName: string
+): Line {
+  const quote = `"${quoteOf(item)}"`;
+  if (reaction.botId === self.id) {
+    return {
+      role: "assistant",
+      text: `[Reacted ${reaction.emoji} to ${quote}]`,
+    };
+  }
+  const who = reaction.botId
+    ? bots.get(reaction.botId)?.name || "A teammate"
+    : userName;
+  const yours =
+    "botId" in item && item.botId === self.id ? "your message " : "";
+  return {
+    role: "user",
+    text: `[${who} reacted ${reaction.emoji} to ${yours}${quote}]`,
+  };
+}
+
+/**
+ * The chat as a bot reads it. A reaction is a line of its own where it
+ * happened, after everything older, rather than part of its message's line:
+ * a message the bot was shown never changes, so a reaction adds on at the
+ * end like any message and the prompt still starts the same way.
+ */
 export function historyLines(
   items: readonly Item[],
   self: Bot,
@@ -126,12 +164,68 @@ export function historyLines(
   options: { userName: string; group: boolean }
 ): HistoryLine[] {
   const userName = options.userName || "The human";
-  return items
-    .filter((item) => !(item.kind === "bot" && item.streaming))
-    .flatMap((item) => {
-      const line = describe(item, self, bots, userName, options.group);
-      return line && line.text.trim() !== "" ? [{ id: item.id, ...line }] : [];
-    });
+  const shown = items.filter(
+    (item) => !(item.kind === "bot" && item.streaming)
+  );
+  const reactions = shown
+    .flatMap((item) =>
+      canReact(item)
+        ? (item.reactions ?? []).map((reaction) => ({ item, reaction }))
+        : []
+    )
+    .toSorted((a, b) => a.reaction.at - b.reaction.at);
+  const lines: HistoryLine[] = [];
+  let next = 0;
+  /** Adds the reactions from before `at`. */
+  const reactedBefore = (at: number) => {
+    for (; next < reactions.length; next++) {
+      const { item, reaction } = reactions[next] ?? {};
+      if (!(item && reaction) || reaction.at >= at) {
+        return;
+      }
+      lines.push({
+        id: reactionLineId(item.id, reaction),
+        ...describeReaction(item, reaction, self, bots, userName),
+      });
+    }
+  };
+  for (const item of shown) {
+    reactedBefore(item.createdAt);
+    const line = describe(item, self, bots, userName, options.group);
+    if (line && line.text.trim() !== "") {
+      lines.push({ id: item.id, ...line });
+    }
+  }
+  reactedBefore(Number.POSITIVE_INFINITY);
+  return lines;
+}
+
+/**
+ * The ids of the lines `self` added to a chat since `since`: what it posted
+ * and the reactions it left.
+ */
+export function producedSince(
+  items: readonly Item[],
+  self: Bot,
+  bots: Names,
+  options: { userName: string; group: boolean },
+  since: number
+): string[] {
+  const mine = new Set(
+    items.flatMap((item) => [
+      ...("botId" in item && item.botId === self.id && item.createdAt >= since
+        ? [item.id]
+        : []),
+      ...(item.reactions ?? [])
+        .filter(
+          (reaction) => reaction.botId === self.id && reaction.at >= since
+        )
+        .map((reaction) => reactionLineId(item.id, reaction)),
+    ])
+  );
+  return historyLines(items, self, bots, options)
+    .filter((line) => mine.has(line.id))
+    .map((line) => line.id);
 }
 
 /**

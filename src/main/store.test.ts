@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { openStore } from "@/store";
 
 test("thoughts don't use up the window of items a bot's history is built from", () => {
@@ -65,4 +69,43 @@ test("deleting a chat's items says which ones went, so a window showing it empti
   // An empty chat has nothing to say.
   store.items.deleteConversation("c");
   expect(events).toHaveLength(1);
+});
+
+test("a message's one reaction from before is the human's in the list now", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ngb-store-"));
+  try {
+    const file = join(dir, "data.db");
+    const before = new DatabaseSync(file);
+    before.exec(
+      "CREATE TABLE items (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL)"
+    );
+    before.prepare("INSERT INTO items VALUES (?, ?, ?, ?)").run(
+      "old",
+      "c",
+      7,
+      JSON.stringify({
+        id: "old",
+        conversationId: "c",
+        createdAt: 7,
+        kind: "bot",
+        botId: "ada",
+        text: "Done.",
+        reaction: "👍",
+      })
+    );
+    before.close();
+    const store = openStore(file, () => undefined);
+    expect(store.items.get("old")).toEqual({
+      id: "old",
+      conversationId: "c",
+      createdAt: 7,
+      kind: "bot",
+      botId: "ada",
+      text: "Done.",
+      reactions: [{ emoji: "👍", at: 7 }],
+    });
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

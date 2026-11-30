@@ -8,7 +8,7 @@ import {
 } from "@/agent/background-work";
 import { builtinSkills, withBuiltins } from "@/agent/builtin-skills";
 import type { Engine, TurnPart, TurnRequest } from "@/agent/engines/types";
-import { historyLines } from "@/agent/history";
+import { historyLines, producedSince } from "@/agent/history";
 import type { ProjectRole } from "@/agent/instructions";
 import { buildInstructions, turnNote } from "@/agent/instructions";
 import { createLightModels } from "@/agent/light-models";
@@ -338,19 +338,15 @@ export function createRunner(services: Services) {
     const startedAt = Date.now();
     /** Remembers what this attempt was shown and what the bot added, once it has run to the end. */
     const remember = () => {
-      const produced = store.items
-        .history(conversationId, HISTORY_ITEMS)
-        .filter(
-          (item) =>
-            "botId" in item &&
-            item.botId === bot.id &&
-            item.createdAt >= startedAt
-        );
       threads.set(key, {
         anchor: window.items[0]?.id,
         lines: [...history, noteLine(++notes, note)],
-        produced: historyLines(produced, bot, names, reading).map(
-          (line) => line.id
+        produced: producedSince(
+          store.items.history(conversationId, HISTORY_ITEMS),
+          bot,
+          names,
+          reading,
+          startedAt
         ),
         by: { provider, model },
       });
@@ -372,6 +368,7 @@ export function createRunner(services: Services) {
       signal,
       vision,
       waitingOnMe: chain,
+      answering: job?.messageId,
       markReported: () => reportedAt.set(bot.id, Date.now()),
       delegate: (to, message) =>
         delegate(bot, to, message, signal, [...chain, bot.id], background),
@@ -429,8 +426,9 @@ export function createRunner(services: Services) {
             () => pausable.abort(PAUSED)
           )
         : tools,
-      // A task bot's report is its last word on the work; the chief takes it from there.
-      endsTurn: ["ask_user", "nothing_to_report", "report_to_chief"],
+      // A task bot's report is its last word on the work; the chief takes it
+      // from there. A reaction is the whole answer to what it reacts to.
+      endsTurn: ["ask_user", "nothing_to_report", "report_to_chief", "react"],
       maxSteps: MAX_STEPS,
       cwd: workspaceDir,
       signal,
@@ -594,7 +592,7 @@ export function createRunner(services: Services) {
       targetBotId: from.id,
     });
     // Between a project's bots, messages are their business, not the human's.
-    chat.post(
+    const posted = chat.post(
       { kind: "bot", conversationId, botId: from.id, text: message },
       { silent: to.projectId !== undefined || thanks }
     );
@@ -670,7 +668,14 @@ export function createRunner(services: Services) {
     )
       .then(({ reply, waiting }): Delegated => {
         if (!waiting) {
-          return { status: "replied", reply };
+          const reaction = store.items
+            .get(posted.id)
+            ?.reactions?.find((each) => each.botId === to.id)?.emoji;
+          return {
+            status: "replied",
+            reply,
+            ...(reaction ? { reaction } : {}),
+          };
         }
         // Their plan ran out partway: the message waits in line until it's back.
         const hold = providerTurns.hold(to);
