@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   commandRuleFor,
   plainWords,
+  printsEnvironment,
   readsOnly,
   ruleAllows,
 } from "@/shared/approval-rules";
@@ -281,5 +282,55 @@ describe("ruleAllows", () => {
       false
     );
     expect(allows("npm test", "npm test", null, "project-a")).toBe(false);
+  });
+});
+
+describe("printsEnvironment", () => {
+  const printing = [
+    "env",
+    "env -0",
+    "printenv",
+    "printenv GITHUB_TOKEN",
+    "set",
+    "export",
+    "export -p",
+    "declare -x",
+    "typeset -x",
+    "readonly",
+    "ps eww",
+    "ps -E -p 42",
+    "ps -axE",
+  ];
+
+  test("commands that print the environment always ask: never looking, never a rule", () => {
+    for (const command of printing) {
+      expect(printsEnvironment(command)).toBe(true);
+      expect(readsOnly(command)).toBe(false);
+      expect(commandRuleFor(command)).toBeUndefined();
+    }
+  });
+
+  test("rules saved before never cover them either", () => {
+    expect(allows("ps", "ps aux")).toBe(true);
+    expect(allows("ps", "ps eww")).toBe(false);
+    expect(allows("printenv", "printenv")).toBe(false);
+    expect(allows("export", "export -p")).toBe(false);
+  });
+
+  test("ps without the environment, and everyday commands, don't count", () => {
+    for (const command of [
+      "ps aux",
+      "ps -ef",
+      "ps -o pid,command",
+      "git status",
+    ]) {
+      expect(printsEnvironment(command)).toBe(false);
+    }
+    expect(commandRuleFor("ps aux")).toBe("ps");
+  });
+
+  test("zsh's precommand modifiers never become a rule for whatever follows", () => {
+    expect(commandRuleFor("noglob ls")).toBeUndefined();
+    expect(commandRuleFor("nocorrect ls")).toBeUndefined();
   });
 });

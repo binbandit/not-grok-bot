@@ -109,7 +109,10 @@ const NEVER_GENERALIZE = new Set([
   "lua",
   "nc",
   "nice",
+  // zsh's precommand modifiers, like command and exec: a rule for one would cover any command after it.
+  "nocorrect",
   "node",
+  "noglob",
   "nohup",
   "npx",
   "open",
@@ -135,6 +138,37 @@ const NEVER_GENERALIZE = new Set([
   "xargs",
   "zsh",
 ]);
+
+/**
+ * Builtins and programs that print variables, the human's tokens among them:
+ * commands run with the human's own environment. What they print is masked,
+ * but they still always ask: no rule covers them and they never count as
+ * only looking.
+ */
+const PRINTS_VARIABLES = new Set([
+  "compgen",
+  "declare",
+  "env",
+  "export",
+  "float",
+  "integer",
+  "local",
+  "printenv",
+  "readonly",
+  "set",
+  "typeset",
+]);
+/** ps -E, or BSD-style e as in ps eww, adds every process's environment. */
+const PS_ENVIRONMENT = /^(?:-[A-Za-z]*E|[A-Za-z]*e)[A-Za-z]*$/u;
+
+/** Whether a command prints the environment (env, printenv, set, export, declare -x, ps eww). */
+export function printsEnvironment(command: string) {
+  const [program = "", ...args] = plainWords(command.trim()) ?? [];
+  return (
+    PRINTS_VARIABLES.has(program) ||
+    (program === "ps" && args.some((arg) => PS_ENVIRONMENT.test(arg)))
+  );
+}
 
 /**
  * Splits a command into its words, or returns null when it has anything beyond
@@ -345,6 +379,9 @@ const READ_ONLY_GH: Record<string, readonly string[]> = {
  * that name paths need `place`; without it they ask.
  */
 export function readsOnly(command: string, place?: Place): boolean {
+  if (printsEnvironment(command)) {
+    return false;
+  }
   const words = plainWords(command.trim()) ?? [];
   const [program = "", subcommand = "", ...args] = words;
   if (program === "pwd") {
@@ -376,7 +413,12 @@ export function readsOnly(command: string, place?: Place): boolean {
 export function commandRuleFor(command: string): string | undefined {
   const [program, subcommand, action] = plainWords(command.trim()) ?? [];
   // A path program (./build.sh) is something a bot can rewrite after it's allowed.
-  if (!program || program.includes("/") || NEVER_GENERALIZE.has(program)) {
+  if (
+    !program ||
+    program.includes("/") ||
+    NEVER_GENERALIZE.has(program) ||
+    printsEnvironment(command)
+  ) {
     return;
   }
   if (!SUBCOMMAND_PROGRAMS.has(program)) {
@@ -413,6 +455,10 @@ export function ruleAllows(
   }
   if (request.tool !== "run_command") {
     return rule.match === request.detail.trim();
+  }
+  // Even a rule saved for ps never covers ps eww.
+  if (printsEnvironment(request.detail)) {
+    return false;
   }
   const words = plainWords(request.detail.trim());
   const ruleWords = rule.match.split(" ");
